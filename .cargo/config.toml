@@ -1,0 +1,5 @@
+# MSVC release builds statically link CRT (+crt-static) so OOBE-phase binaries
+# (WSHub.exe, windsys-cli.exe, Windsys Studio.exe) have zero VCRUNTIME140.dll dependency,
+# alongside WebView2LoaderStatic.lib (zero WebView2Loader.dll dependency).
+[target.'cfg(all(target_os = "windows", target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

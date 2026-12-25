@@ -1,0 +1,169 @@
+# 所有非常见 / 底层选项的结构化中文说明（供 Windsys Studio 原生 Popover 详情浮层渲染）
+items:
+  - id: wshub
+    title: WSHub 轻量开源助手
+    what: 本项目用 Tauri v2（Rust + Win11 原生 WebView2）忠实复刻原版界面的轻量可选组件（约 4 MB，零 VBS 依赖；MSVC 静态 Release 无需额外 DLL，本地 MinGW GNU 构建随附 157 KB WebView2Loader.dll）。包含 800×400 部署监控进度窗口与 900×500「关于系统」窗口（读取 Windows\Windsys.ini 与硬件/激活/UEFI 信息）。
+    recommended: 默认关闭以保持极简；若你希望展示镜像版本页与部署监控界面可开启。
+    notes: 已预编译存放于 runtime/wshub/（MSVC 静态 Release 仅需 WSHub.exe，本地 MinGW GNU 构建同时随附 WebView2Loader.dll）。
+
+  - id: outDateWarning
+    title: OutDate 过期弹窗提示（开源可自定义）
+    what: 使用内置零依赖开源脚本 deploy/Show-OutDateWarning.ps1 替代原闭源 OutDate.exe。部署阶段自动读取 Windows\Windsys.ini 与 ModernOpt\config.json，支持按“构建后 N 天”或“指定截止日期”触发，并支持自定义标题、正文模板变量（${buildDate}/${elapsedDays}/${expireDays}/${code}/${version}/${website}）、跳转按钮与自动倒计时。
+    recommended: 个人长期自用建议关闭；面向他人分发或定期维护时建议开启并在界面内预览效果。
+    notes: 启用后脚本会随 deploy\ 自动打包进镜像，不依赖任何闭源第三方程序。
+
+  - id: oobeBlackTheme
+    title: 部署背景深色风格
+    what: 启用 WTDR 的深色背景进度条界面（BlackTheme=1），视觉更接近现代 Windows 安装体验。
+    recommended: 建议开启。
+    notes: 不影响系统安装后的主题与外观。
+
+  - id: driveLetterRestore
+    title: 盘符自动理顺/恢复
+    what: 读取提前通过工具箱 DriveLetterNote.exe 生成的记录文件，在重装系统后自动按历史习惯重新分配 D/E/F 等数据盘盘符。
+    recommended: 多硬盘/多分区台式机建议开启。
+    notes: 如未生成记录文件，WTDR 会自动跳过，不会乱改盘符。
+
+  - id: osUpdateHook
+    title: 接管大版本覆盖升级 (OSUpdate)
+    what: 当未来通过 ISO 进行跨版本就地升级（如 24H2 升 25H2）时，自动重新应用 TIS 与 ModernOpt 优化策略及标记了 OSUpdate=1 的软件包。
+    recommended: 建议开启。
+    notes: 不会干扰正常的每月累计安全补丁。
+
+  - id: cleanupSetupDir
+    title: 首次进桌面后自动清理 C:\Windsys_Setup
+    what: 在全部部署任务、软件包安装与优化完成后，由 WTDR 自动删除临时目录 C:\Windsys_Setup 释放磁盘空间。
+    recommended: 强烈建议开启。
+    notes: 如需调试部署日志，日志文件位于 C:\Windows\Temp\WindsysModernOpt.log，不会被此项删除。
+
+  - id: hostnameMode
+    title: 主机名生成模式与字符规则
+    what: 模式 1 使用固定自定义主机名（1–15 字符，不可纯数字）；模式 2 由 WTDR 自动生成“年月日+随机数”（无需填写名称）；模式 3 使用“前缀-年月日+随机数”补满 15 位（前缀 1–7 字符）。
+    recommended: 多台设备装机推荐模式 3（避免局域网重名）。
+    notes: 仅允许 ASCII 字母 (A-Z, a-z)、数字 (0-9) 和连字符 (-)，且不能以连字符开头或结尾；禁止空格、中文、下划线及 {|}~[\]^':;<=>?@!"#$%`()+/.*&, 等符号。
+
+  - id: uacLevel
+    title: UAC 用户账户控制等级
+    what: 决定执行需要管理员权限的操作时是否弹窗及是否调暗桌面。等级 2 为“通知但不降低桌面亮度”。
+    recommended: 推荐等级 2 或 3。
+    notes: 切勿轻易设为“1 - 关闭”，否则部分现代应用与 Edge/Store 沙箱可能异常。
+
+  - id: drvBoot
+    title: 注入驱动到 boot.wim 卷 2
+    what: 将 assets/drivers 下的驱动注入安装程序 PE 环境（boot.wim Index 2）。
+    recommended: Intel 11–14 代及 Core Ultra 平台强烈建议开启。
+    notes: 关键用于解决开启 Intel VMD/RST 后安装界面“找不到任何驱动器”。
+
+  - id: drvInstall
+    title: 注入驱动到 install.wim
+    what: 将 assets/drivers 中的 .inf 驱动预装进目标系统 DriverStore。
+    recommended: 建议开启。
+    notes: 仅建议放置必要存储/网卡驱动，避免把体积巨大的显卡驱动塞进镜像。
+
+  - id: drvIso
+    title: 同时复制驱动到 ISO\drivers
+    what: 在生成的 ISO 根目录保留一份未打包驱动副本，方便在 PE 中手动浏览加载。
+    recommended: 建议开启，体积影响很小。
+    notes: 不影响系统安装速度。
+
+  - id: eeaEnabled
+    title: 欧盟 / EEA 区域合规模式
+    what: 基于欧盟《数字市场法》区域合规政策，通过纯注册表写入 DeviceRegion 将系统识别为欧盟区域设备，从而解锁卸载 Edge、移除部分强制推荐等系统级特性。
+    recommended: 默认关闭；有卸载 Edge 或体验 EEA 权益需求时开启。
+    notes: 绝不修改受数字签名保护的系统文件 IntegratedServicesRegionPolicySet.json，系统更新后依然安全可靠。
+
+  - id: eeaCountry
+    title: 目标欧盟国家 (GeoID)
+    what: 指定写入 DeviceRegion 注册表的欧盟国家编号（爱尔兰 IE=68、德国 DE=94、法国 FR=84）。
+    recommended: 默认 IE（爱尔兰，英文友好且标准 EEA）。
+    notes: 仅影响区域合规标识，不会把系统界面改成爱尔兰语/德语/法语。
+
+  - id: eeaSyncGeo
+    title: 同步默认/当前用户区域为欧盟
+    what: 在桌面阶段同步 HKCU\Control Panel\International\Geo 为对应欧盟国家，降低 OOBE 或商店重置 DeviceRegion 的概率。
+    recommended: 启用 EEA 后建议视情况勾选；系统显示语言仍为中文，时区仍保持东八区。
+    notes: 部分依赖区域判断的国内软件（如天气、视频地区版权）可能受影响。
+
+  - id: eeaUninstallEdge
+    title: 部署后自动卸载 Edge 本体
+    what: 在首次进入桌面阶段调用 Edge 官方系统级卸载程序移除浏览器本体。
+    recommended: 仅在已预装 Chrome 或其他备用浏览器时勾选。
+    notes: 严格保留 EdgeWebView2 运行时，不会影响依赖 WebView2 的系统组件、Windsys Studio 与第三方客户端。
+
+  - id: builtinSudoMode
+    title: 原生 Windows 11 sudo 模式
+    what: 启用 Win11 24H2+ 系统内置的 sudo 命令（完全替代已移除的第三方 gsudo）：inline=直接在当前终端内联提权运行；disableInput=新会话但禁用输入；newWindow=弹出新提权窗口。
+    recommended: 开发者与高级用户推荐 inline。
+    notes: 仅在通过“设置 -> 系统 -> 开发者选项”或注册表启用后生效。
+
+  - id: removeRecall
+    title: 离线禁用 Windows Recall (回顾) 可选特性
+    what: 在构建镜像时通过 DISM 离线禁用 Win11 24H2+ 引入的 AI 屏幕记忆快照可选功能（Recall），并配合组策略阻止其重新开启或分析屏幕数据。
+    recommended: 注重隐私与低后台占用的用户强烈建议开启。
+    notes: 普通非 Copilot+ PC 本身也无法启用 Recall，但提前禁用可防止未来系统更新自动挂载该 AI 组件，且完全不影响截图、搜索等基础功能。
+
+  - id: likeLtscPause
+    title: 类 LTSC：锁定当前版本（暂停功能更新）
+    what: 通过官方 Windows Update 组策略写入 TargetReleaseVersion=1 与 TargetReleaseVersionInfo，使专业版停留在当前大版本（如 25H2），只接收安全与质量补丁，不推送年度大版本升级。
+    recommended: 追求长期稳定不折腾的办公机/主力机可开启。
+    notes: 未来想升级新大版本时，只需清空该组策略或修改 TargetReleaseVersionInfo 即可。
+
+  - id: likeLtscTargetVer
+    title: 锁定目标版本号
+    what: 填入例如 24H2 / 25H2 / 26H2；留空时构建引擎会自动从你传入的源镜像注册表读取其 DisplayVersion。
+    recommended: 推荐留空自动探测，避免填错导致锁定失效。
+    notes: 仅在开启“类 LTSC”时生效。
+
+  - id: bypassHardware
+    title: 双端 LabConfig 硬件绕过
+    what: 同时在 boot.wim 卷 2（安装程序 PE）与 install.wim（系统升级）写入 5 项 LabConfig 绕过项（TPM / SecureBoot / RAM / CPU / Storage）及 MoSetup 允许升级标识。
+    recommended: 强烈建议开启，兼容虚拟机与老电脑。
+    notes: 绕过检查不影响已具备 TPM 2.0 和安全启动的新电脑正常运行。
+
+  - id: bypassBitLocker
+    title: 禁用 BitLocker 自动设备加密
+    what: Win11 24H2+ 默认在全新安装登录微软账户时自动开启系统盘 BitLocker 加密，若用户未保存恢复密钥可能导致主板变更或重装时数据丢失。此项写入 PreventDeviceEncryption=1。
+    recommended: 强烈建议开启。
+    notes: 如你确实需要加密，装好系统后仍可随时手动开启 BitLocker。
+
+  - id: bypassNro
+    title: 离线写入 OOBE\BypassNRO = 1
+    what: 微软在最新 Win11 预览/正式版中移除了内置 BypassNRO.cmd 脚本，但系统仍识别该注册表项，离线写入后可在 OOBE 联网页点击“我没有 Internet 连接”直接创建本地账户。
+    recommended: 强烈建议开启。
+    notes: 双卷中的“新建账户”卷受益最大；Admin 卷本身已跳过 OOBE。
+
+  - id: bypassWatermark
+    title: 隐藏不支持硬件桌面水印
+    what: 在未满足 TPM/CPU 要求的旧硬件上隐藏桌面右下角“未满足系统要求”水印与设置页提醒。
+    recommended: 建议开启。
+    notes: 纯视觉提醒隐藏，不影响更新机制。
+
+  - id: appxKeepMode
+    title: 已知清单反向差集（勾选 = 保留）
+    what: 你只需勾选想保留的应用；构建时仅移除“目录中已知且未勾选”的应用与你手动追加的 extraRemoveList。未来新版 Windows 11 新加入的未知系统组件默认安全保留。
+    recommended: 建议保持默认，无需担心升级新系统时误删新依赖。
+    notes: 在下方可按分组、搜索框快速筛选或一键套用预设。
+
+  - id: appxImageScan
+    title: 源镜像 UWP 预扫描（免管理员 / 免挂载）
+    what: 直接利用 wimlib（回退 7-Zip）只读读取 .iso / .wim / .esd 内 \Program Files\WindowsApps 清单（自动过滤 VCLibs/UI.Xaml/NET.Native/WindowsAppRuntime 等运行库框架），与静态目录智能合并展示真实预装包。
+    recommended: 在「1. 源镜像与方案起点」选择、拖入新版 UUP 镜像（如 25H2 / 26H2 / 27H2）或切换源卷后会自动完成只读扫描；手动输入路径或挂载盘符时按回车或点击「读取」即可。随后可直接前往「4. 预装 UWP 应用」查看真实预装包与未收录新包。
+    notes: 对于“本镜像新发现”分组中的应用，默认勾选保留；取消勾选会自动加入 extraRemoveList，在正式构建时移除。扫描完全只读，不修改原镜像文件。
+
+  - id: vcredistMode
+    title: VC++ 运行库安装模式
+    what: modern_only 使用 /ai9 /gm2 仅安装现代 Visual C++ v14 (2015–2026)，速度快体积小；full_aio 会在部署期先装 2010–2026 再在桌面期补装 2005/2008（避免部署卡住超过 5 分钟）。
+    recommended: 日常软件与新游戏选 modern_only；经常玩极老单机或用老工业软件选 full_aio。
+    notes: 绝不会误用 /aiR 参数（该参数会卸载已有运行库）。
+
+  - id: customImportModes
+    title: 三合一本地软件导入说明
+    what: 1) 便携工具：解压/复制到工具箱并自动生成开始菜单快捷方式；2) 自动静默安装包：自动检测 MSI/Inno/NSIS 静默参数并封装为标准 WTDR.Pack 在装机时自动安装；3) 原样存工具箱：不做静默安装，放入工具箱供装机后手动双击安装。
+    recommended: 绿色软件选“便携工具”；需要装机即用选“自动静默安装包”；参数不明的复杂安装包选“原样存工具箱”。
+    notes: 所有用户导入内容保存在本地 assets/ 下，不会被 Git 提交。
+
+  - id: outputThreads
+    title: wimlib 压缩线程数 (output.threads)
+    what: 控制 [5/5] 阶段 wimlib 执行 LZX 优化与 LZMS 固实 ESD 压缩的线程上限。auto 模式下：LZX 直接使用本机全部逻辑 CPU 线程；ESD 固实压缩（64M chunk）按 min(CPU 线程数, floor((实时可用内存GB - 2) / 1.5)) 动态计算，不再设固定 6/8 封顶。
+    recommended: 推荐保持 auto（低配防 0xC0000005 内存崩溃，32 GB+ 内存/多核高配机器可自动跑满）。
+    notes: 手动填写正整数时会钳制在本机逻辑 CPU 线程数以内；无论自动或手动，一旦 wimlib 异常退出仍会自动降线程重试（--threads=2），最终失败则自动回退原生 DISM。

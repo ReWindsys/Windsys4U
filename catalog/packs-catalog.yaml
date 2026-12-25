@@ -1,0 +1,161 @@
+packs:
+  - id: vcredist
+    name: Visual C++ 运行库 (abbodi1406 AIO)
+    category: runtime
+    packFilePattern: "VisualCppRedist_*_abbodi1406_Pack.7z"
+    packNameTemplate: "VisualCppRedist_{version}_abbodi1406_Pack.7z"
+    defaultPackFile: "VisualCppRedist_AIO_abbodi1406_Pack.7z"
+    sourceType: github_release
+    repo: abbodi1406/vcredist
+    manualDownloadUrl: "https://github.com/abbodi1406/vcredist/releases/latest"
+    assetRegex: 'VisualCppRedist_AIO_x86_x64.*\.zip$'
+    innerExe: "VisualCppRedist_AIO_x86_x64.exe"
+    firstDesktop: false
+    osUpdate: true
+    defaultEnabled: true
+    supportsMode: true
+    defaultMode: modern_only
+    modes:
+      modern_only: "仅安装现代 VC++ v14 (2015-2026) [/ai9 /gm2]"
+      full_aio: "完整 2005-2026 全家桶 (部署期 /aiX239TE + 桌面期 /ai58 防卡死)"
+    description: 现代软件与游戏必备运行库，默认仅装 v14 最快且无冗余。
+
+  - id: directx9
+    name: DirectX 9.0c 运行库 (June 2010)
+    category: runtime
+    packFilePattern: "DirectX_Redist_*_Pack.7z"
+    defaultPackFile: "DirectX_Redist_(June 2010)_Pack.7z"
+    sourceType: esd_legacy
+    firstDesktop: false
+    osUpdate: false
+    defaultEnabled: false
+    description: 仅 2010 年前的老单机游戏需要（d3dx9_xx 等旧 DLL），现代场景可关闭。
+
+  - id: 7zip
+    name: 7-Zip (x64)
+    category: utility
+    packFilePattern: "7Zip*_X64_Pack.7z"
+    packNameTemplate: "7Zip-{version}_X64_Pack.7z"
+    defaultPackFile: "7Zip_X64_Pack.7z"
+    sourceType: github_release
+    repo: ip7z/7zip
+    manualDownloadUrl: "https://github.com/ip7z/7zip/releases/latest"
+    assetRegex: '^7z\d+-x64\.exe$'
+    silentArgs: "/S"
+    extraRegFromCore: "7zip_ext.reg"
+    firstDesktop: false
+    osUpdate: true
+    defaultEnabled: true
+    description: 免费开源解压缩软件，沿用原版 ext.reg 关联规则。
+
+  - id: openhashtab
+    name: OpenHashTab
+    category: utility
+    packFilePattern: "OpenHashTab*_X64_Pack.7z"
+    packNameTemplate: "OpenHashTab_{version}_X64_Pack.7z"
+    defaultPackFile: "OpenHashTab_X64_Pack.7z"
+    sourceType: github_release
+    repo: namazso/OpenHashTab
+    manualDownloadUrl: "https://github.com/namazso/OpenHashTab/releases/latest"
+    assetRegex: '^OpenHashTab_Machine_x64\.msi$|^OpenHashTab_setup\.exe$'
+    isMsi: true
+    msiArgs: "/qn /norestart"
+    exeFallbackArgs: "/VERYSILENT /NORESTART"
+    firstDesktop: true
+    osUpdate: false
+    defaultEnabled: true
+    description: 文件属性页集成哈希校验外壳扩展（SHA256/MD5/SHA1/CRC32）。
+
+  - id: imageglass
+    name: ImageGlass (自包含 MSI)
+    category: app
+    packFilePattern: "ImageGlass*_X64_Pack.7z"
+    packNameTemplate: "ImageGlass_{version}_X64_Pack.7z"
+    defaultPackFile: "ImageGlass_X64_Pack.7z"
+    sourceType: github_release
+    repo: d2phap/ImageGlass
+    manualDownloadUrl: "https://github.com/d2phap/ImageGlass/releases/latest"
+    assetRegex: '^ImageGlass_.*_win-x64\.msi$|^ImageGlass_.*_x64\.msi$'
+    isMsi: true
+    msiArgs: "/qn /norestart ALLUSERS=2 MSIINSTALLPERUSER=\"\""
+    firstDesktop: true
+    osUpdate: false
+    defaultEnabled: true
+    description: 现代化开源看图软件，官方 MSI 已自包含运行库，替代停更的 Honeyview。
+
+  - id: chrome
+    name: Google Chrome (64 位离线安装包)
+    category: app
+    packFilePattern: "Chrome*_X64_Pack.7z"
+    defaultPackFile: "Chrome_Standalone_X64_Pack.7z"
+    sourceType: direct_url
+    downloadUrl: "https://dl.google.com/chrome/install/ChromeStandaloneSetup64.exe"
+    fallbackDownloadUrl: "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi"
+    manualDownloadUrl: "https://www.google.cn/chrome/?standalone=1&platform=win64"
+    fileName: "ChromeStandaloneSetup64.exe"
+    isMsi: false
+    silentArgs: "/silent /install"
+    msiArgs: "/qn /norestart"
+    firstDesktop: true
+    osUpdate: true
+    defaultEnabled: false
+    description: 官方 64 位 Standalone 离线安装包（亦支持手动替换为企业版 MSI）；若启用欧盟区域并卸载 Edge，建议勾选 Chrome 作为备用浏览器。
+
+  - id: potplayer
+    name: PotPlayer (x64)
+    category: app
+    packFilePattern: "PotPlayer*_X64_Pack.7z"
+    defaultPackFile: "PotPlayer_X64_Pack.7z"
+    sourceType: direct_url
+    downloadUrl: "https://t1.daumcdn.net/potplayer/PotPlayer/Version/Latest/PotPlayerSetup64.exe"
+    manualDownloadUrl: "https://potplayer.daum.net/"
+    fileName: "PotPlayerSetup64.exe"
+    silentArgs: "/S"
+    firstDesktop: false
+    osUpdate: false
+    defaultEnabled: false
+    description: 强大的 Windows 本地影音播放器，替代原版 VLC。
+
+  - id: win32calc
+    name: Win32 经典计算器 (去 VBS 现代化版)
+    category: utility
+    packFilePattern: "Win32Calc_X64_Pack.7z"
+    defaultPackFile: "Win32Calc_X64_Pack.7z"
+    sourceType: esd_legacy_modernized
+    firstDesktop: false
+    osUpdate: true
+    defaultEnabled: true
+    description: 经典 Win32 版计算器，已用纯 PowerShell 替换原包中的 .vbs 快捷方式脚本。
+
+  - id: notepad_open
+    name: 右键“使用记事本打开”
+    category: utility
+    packFilePattern: "Notepad_Open_Pack.7z"
+    defaultPackFile: "Notepad_Open_Pack.7z"
+    sourceType: esd_legacy
+    firstDesktop: false
+    osUpdate: true
+    defaultEnabled: true
+    description: 为文件右键菜单添加“用记事本打开”项。
+
+  - id: userdirchanger
+    name: UserDirChanger (用户目录迁移到 D 盘)
+    category: utility
+    packFilePattern: "UserDirChanger_Pack.7z"
+    defaultPackFile: "UserDirChanger_Pack.7z"
+    sourceType: esd_legacy
+    firstDesktop: true
+    osUpdate: false
+    defaultEnabled: true
+    description: 首次进入桌面时可选将桌面/文档/下载/图片等目录迁移至 D 盘。
+
+  - id: windsystool
+    name: WindsysTool 定制版工具箱
+    category: toolbox
+    packFilePattern: "WindsysTool_Custom_X64_Pack.7z"
+    defaultPackFile: "WindsysTool_Custom_X64_Pack.7z"
+    sourceType: toolbox_builder
+    firstDesktop: false
+    osUpdate: true
+    defaultEnabled: true
+    description: 按 catalog/toolbox-catalog.yaml 逐项勾选并自动更新打包的便携工具箱。

@@ -1,0 +1,251 @@
+/* Windsys Studio Design Tokens — Precision Desktop (ALCOM/shadcn New York + MD3 Surface Hierarchy) */
+:root {
+  color-scheme: light dark;
+
+  /* Raw Light Tokens */
+  --l-bg-canvas: #f5f6f8;
+  --l-bg-shell: #eef0f4;
+  --l-bg-surface: #ffffff;
+  --l-bg-subtle: #f8f9fb;
+  --l-bg-hover: #e7eaf0;
+  --l-bg-selected: rgb(37 99 235 / 0.10);
+  --l-bg-elevated: #ffffff;
+  --l-border: #e1e5ec;
+  --l-border-strong: #c7cedb;
+  --l-text-primary: #14181f;
+  --l-text-secondary: #475061;
+  --l-text-muted: #697386;
+
+  --l-primary: #2563eb;
+  --l-primary-hover: #1d4ed8;
+  --l-primary-soft: rgb(37 99 235 / 0.10);
+  --l-success: #15803d;
+  --l-success-soft: rgb(21 128 61 / 0.10);
+  --l-warning: #b45309;
+  --l-warning-soft: rgb(180 83 9 / 0.11);
+  --l-danger: #b91c1c;
+  --l-danger-soft: rgb(185 28 28 / 0.10);
+  --l-info: #0369a1;
+  --l-info-soft: rgb(3 105 161 / 0.10);
+  --l-terminal-bg: #14181f;
+  --l-terminal-fg: #e2e8f0;
+  --l-shadow-popover: 0 6px 20px rgb(15 23 42 / 0.10), 0 1px 3px rgb(15 23 42 / 0.06);
+  --l-shadow-dialog: 0 18px 44px rgb(15 23 42 / 0.18), 0 2px 8px rgb(15 23 42 / 0.08);
+  --l-scrollbar-track: #eef0f4;
+  --l-scrollbar-thumb: #94a0b2;
+
+  /* Raw Dark Tokens */
+  --d-bg-canvas: #0c0e12;
+  --d-bg-shell: #11141a;
+  --d-bg-surface: #161a22;
+  --d-bg-subtle: #1b202a;
+  --d-bg-hover: #222835;
+  --d-bg-selected: rgb(59 130 246 / 0.15);
+  --d-bg-elevated: #1e232e;
+  --d-border: #252b38;
+  --d-border-strong: #343d4f;
+  --d-text-primary: #eef1f6;
+  --d-text-secondary: #a4aebf;
+  --d-text-muted: #747f94;
+
+  --d-primary: #3b82f6;
+  --d-primary-hover: #60a5fa;
+  --d-primary-soft: rgb(59 130 246 / 0.15);
+  --d-success: #4ade80;
+  --d-success-soft: rgb(74 222 128 / 0.14);
+  --d-warning: #fbbf24;
+  --d-warning-soft: rgb(251 191 36 / 0.14);
+  --d-danger: #f87171;
+  --d-danger-soft: rgb(248 113 113 / 0.14);
+  --d-info: #7dd3fc;
+  --d-info-soft: rgb(125 211 252 / 0.13);
+  --d-terminal-bg: #090b0f;
+  --d-terminal-fg: #d8dee9;
+  --d-shadow-popover: 0 8px 24px rgb(0 0 0 / 0.42), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --d-shadow-dialog: 0 22px 52px rgb(0 0 0 / 0.62), 0 0 0 1px rgb(255 255 255 / 0.06);
+  --d-scrollbar-track: #11141a;
+  --d-scrollbar-thumb: #4b5568;
+
+  /* Semantic Adaptive Tokens (fallback first, then light-dark()) */
+  --bg-canvas: var(--l-bg-canvas);
+  --bg-shell: var(--l-bg-shell);
+  --bg-surface: var(--l-bg-surface);
+  --bg-subtle: var(--l-bg-subtle);
+  --bg-hover: var(--l-bg-hover);
+  --bg-selected: var(--l-bg-selected);
+  --bg-elevated: var(--l-bg-elevated);
+  --border: var(--l-border);
+  --border-strong: var(--l-border-strong);
+  --text-primary: var(--l-text-primary);
+  --text-secondary: var(--l-text-secondary);
+  --text-muted: var(--l-text-muted);
+
+  --primary: var(--l-primary);
+  --primary-hover: var(--l-primary-hover);
+  --primary-soft: var(--l-primary-soft);
+  --success: var(--l-success);
+  --success-soft: var(--l-success-soft);
+  --warning: var(--l-warning);
+  --warning-soft: var(--l-warning-soft);
+  --danger: var(--l-danger);
+  --danger-soft: var(--l-danger-soft);
+  --info: var(--l-info);
+  --info-soft: var(--l-info-soft);
+  --terminal-bg: var(--l-terminal-bg);
+  --terminal-fg: var(--l-terminal-fg);
+  --shadow-popover: var(--l-shadow-popover);
+  --shadow-dialog: var(--l-shadow-dialog);
+  --scrollbar-track: var(--l-scrollbar-track);
+  --scrollbar-thumb: var(--l-scrollbar-thumb);
+
+  /* Typography */
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  /* Spacing & Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  /* Motion */
+  --motion-fast: 120ms;
+  --motion-base: 160ms;
+  --motion-panel: 200ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+  accent-color: var(--primary);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg-canvas: var(--d-bg-canvas);
+    --bg-shell: var(--d-bg-shell);
+    --bg-surface: var(--d-bg-surface);
+    --bg-subtle: var(--d-bg-subtle);
+    --bg-hover: var(--d-bg-hover);
+    --bg-selected: var(--d-bg-selected);
+    --bg-elevated: var(--d-bg-elevated);
+    --border: var(--d-border);
+    --border-strong: var(--d-border-strong);
+    --text-primary: var(--d-text-primary);
+    --text-secondary: var(--d-text-secondary);
+    --text-muted: var(--d-text-muted);
+    --primary: var(--d-primary);
+    --primary-hover: var(--d-primary-hover);
+    --primary-soft: var(--d-primary-soft);
+    --success: var(--d-success);
+    --success-soft: var(--d-success-soft);
+    --warning: var(--d-warning);
+    --warning-soft: var(--d-warning-soft);
+    --danger: var(--d-danger);
+    --danger-soft: var(--d-danger-soft);
+    --info: var(--d-info);
+    --info-soft: var(--d-info-soft);
+    --terminal-bg: var(--d-terminal-bg);
+    --terminal-fg: var(--d-terminal-fg);
+    --shadow-popover: var(--d-shadow-popover);
+    --shadow-dialog: var(--d-shadow-dialog);
+    --scrollbar-track: var(--d-scrollbar-track);
+    --scrollbar-thumb: var(--d-scrollbar-thumb);
+  }
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-canvas: var(--l-bg-canvas);
+  --bg-shell: var(--l-bg-shell);
+  --bg-surface: var(--l-bg-surface);
+  --bg-subtle: var(--l-bg-subtle);
+  --bg-hover: var(--l-bg-hover);
+  --bg-selected: var(--l-bg-selected);
+  --bg-elevated: var(--l-bg-elevated);
+  --border: var(--l-border);
+  --border-strong: var(--l-border-strong);
+  --text-primary: var(--l-text-primary);
+  --text-secondary: var(--l-text-secondary);
+  --text-muted: var(--l-text-muted);
+  --primary: var(--l-primary);
+  --primary-hover: var(--l-primary-hover);
+  --primary-soft: var(--l-primary-soft);
+  --success: var(--l-success);
+  --success-soft: var(--l-success-soft);
+  --warning: var(--l-warning);
+  --warning-soft: var(--l-warning-soft);
+  --danger: var(--l-danger);
+  --danger-soft: var(--l-danger-soft);
+  --info: var(--l-info);
+  --info-soft: var(--l-info-soft);
+  --terminal-bg: var(--l-terminal-bg);
+  --terminal-fg: var(--l-terminal-fg);
+  --shadow-popover: var(--l-shadow-popover);
+  --shadow-dialog: var(--l-shadow-dialog);
+  --scrollbar-track: var(--l-scrollbar-track);
+  --scrollbar-thumb: var(--l-scrollbar-thumb);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-canvas: var(--d-bg-canvas);
+  --bg-shell: var(--d-bg-shell);
+  --bg-surface: var(--d-bg-surface);
+  --bg-subtle: var(--d-bg-subtle);
+  --bg-hover: var(--d-bg-hover);
+  --bg-selected: var(--d-bg-selected);
+  --bg-elevated: var(--d-bg-elevated);
+  --border: var(--d-border);
+  --border-strong: var(--d-border-strong);
+  --text-primary: var(--d-text-primary);
+  --text-secondary: var(--d-text-secondary);
+  --text-muted: var(--d-text-muted);
+  --primary: var(--d-primary);
+  --primary-hover: var(--d-primary-hover);
+  --primary-soft: var(--d-primary-soft);
+  --success: var(--d-success);
+  --success-soft: var(--d-success-soft);
+  --warning: var(--d-warning);
+  --warning-soft: var(--d-warning-soft);
+  --danger: var(--d-danger);
+  --danger-soft: var(--d-danger-soft);
+  --info: var(--d-info);
+  --info-soft: var(--d-info-soft);
+  --terminal-bg: var(--d-terminal-bg);
+  --terminal-fg: var(--d-terminal-fg);
+  --shadow-popover: var(--d-shadow-popover);
+  --shadow-dialog: var(--d-shadow-dialog);
+  --scrollbar-track: var(--d-scrollbar-track);
+  --scrollbar-thumb: var(--d-scrollbar-thumb);
+}
+
+/* Note: CSS light-dark() only accepts <color> values; <shadow> tokens above are switched via prefers-color-scheme & [data-theme]. */
+@supports (color: light-dark(white, black)) {
+  :root {
+    --bg-canvas: light-dark(var(--l-bg-canvas), var(--d-bg-canvas));
+    --bg-shell: light-dark(var(--l-bg-shell), var(--d-bg-shell));
+    --bg-surface: light-dark(var(--l-bg-surface), var(--d-bg-surface));
+    --bg-subtle: light-dark(var(--l-bg-subtle), var(--d-bg-subtle));
+    --bg-hover: light-dark(var(--l-bg-hover), var(--d-bg-hover));
+    --bg-selected: light-dark(var(--l-bg-selected), var(--d-bg-selected));
+    --bg-elevated: light-dark(var(--l-bg-elevated), var(--d-bg-elevated));
+    --border: light-dark(var(--l-border), var(--d-border));
+    --border-strong: light-dark(var(--l-border-strong), var(--d-border-strong));
+    --text-primary: light-dark(var(--l-text-primary), var(--d-text-primary));
+    --text-secondary: light-dark(var(--l-text-secondary), var(--d-text-secondary));
+    --text-muted: light-dark(var(--l-text-muted), var(--d-text-muted));
+    --primary: light-dark(var(--l-primary), var(--d-primary));
+    --primary-hover: light-dark(var(--l-primary-hover), var(--d-primary-hover));
+    --primary-soft: light-dark(var(--l-primary-soft), var(--d-primary-soft));
+    --success: light-dark(var(--l-success), var(--d-success));
+    --success-soft: light-dark(var(--l-success-soft), var(--d-success-soft));
+    --warning: light-dark(var(--l-warning), var(--d-warning));
+    --warning-soft: light-dark(var(--l-warning-soft), var(--d-warning-soft));
+    --danger: light-dark(var(--l-danger), var(--d-danger));
+    --danger-soft: light-dark(var(--l-danger-soft), var(--d-danger-soft));
+    --info: light-dark(var(--l-info), var(--d-info));
+    --info-soft: light-dark(var(--l-info-soft), var(--d-info-soft));
+    --terminal-bg: light-dark(var(--l-terminal-bg), var(--d-terminal-bg));
+    --terminal-fg: light-dark(var(--l-terminal-fg), var(--d-terminal-fg));
+    --scrollbar-track: light-dark(var(--l-scrollbar-track), var(--d-scrollbar-track));
+    --scrollbar-thumb: light-dark(var(--l-scrollbar-thumb), var(--d-scrollbar-thumb));
+  }
+}

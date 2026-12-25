@@ -1,0 +1,536 @@
+# 强制禁止启用的危险/过时/冲突 TIS 规则（模板渲染器会强制将其 apply 置为 0）
+forcedDisabledTisKeys:
+  - Optimize/DeleteScheduledDefrag
+  - Optimize/EnableUltimatePerformancePowerPlan
+  - Optimize/Less_AutoEndTasks_AppTimeout
+  - Security/DisableSpectreMeltdownPatch
+  - Security/EnableIntelTSX
+  - Security/Network_EnableOldSecureProtocols
+  - Service/DisableHomeGroupService
+  - Shell/Explorer/DismPP_Attributes_2962489612
+  - Shell/DismPP_HidePeopleBar
+  - Shell/DismPP_HideTaskBarCortana
+  - IE/DismPP_DisbaleSuggestedSites
+  - IE/DismPP_EnableFormSuggest
+  - IE/DismPP_OpenInForeground_1
+  - IE/DismPP_PopupsUseNewWindow_2
+  - IE/DismPP_ShortcutBehavior_1
+  - IE/DismPP_SkipFirstRunSettings
+  - IE/EnableClearType
+  - IE/EnableDotNotTrack
+  - IE/EnableWarnOnClose
+  - IE/SetStartPageBlank
+
+# 全部可配置调优与安全开关元数据（供构建引擎与本地可视化配置器共用）
+tweaks:
+  # --- 安全与权限 ---
+  - id: defender
+    group: security
+    target: offline_reg
+    name: Windows Defender 实时防护
+    description: 保留并开启 Defender；关闭时请确保自行安装第三方杀毒软件。
+    detail:
+      what: 控制 Windows Defender 防病毒与实时监控。设为 enabled 时确保不被遗留组策略禁用；设为 disabled 时写入禁用策略（受系统篡改防护制约）。
+      recommended: 强烈建议保持 enabled。
+      notes: 现代 Win11 的 Defender 资源占用已较低，若关闭必须自行安装可信第三方杀毒软件。
+    risk: security
+    type: enum
+    options: [enabled, disabled]
+    defaultValue: enabled
+  - id: firewall
+    group: security
+    target: deploy_ps1
+    name: Windows 防火墙网络配置
+    description: 选择 disabled_profiles 时保持 mpssvc 服务运行，仅关闭域/专用/公用防火墙，避免破坏商店和 WSL2。
+    detail:
+      what: 管理域/专用/公用三个网络配置文件的防火墙开关，但始终保持底层 mpssvc 服务运行。
+      recommended: 家用内网或开发机可选 disabled_profiles；经常连接公共 Wi-Fi 的笔记本推荐 enabled。
+      notes: 切勿直接禁用 mpssvc 服务，否则会导致微软商店、WSL2、Hyper-V 网络异常。
+    risk: security
+    type: enum
+    options: [enabled, disabled_profiles]
+    defaultValue: disabled_profiles
+  - id: smartScreen
+    group: security
+    target: offline_reg
+    name: SmartScreen 应用与文件筛选
+    description: 关闭后运行未签名小工具时不再弹出蓝色拦截提示。
+    detail:
+      what: 微软云端信誉检查机制，会在运行未知/未签名程序时弹出“Windows 已保护你的电脑”蓝框。
+      recommended: 熟悉装机工具的用户可设为 disabled 减少误拦；普通用户推荐 enabled。
+      notes: 关闭 SmartScreen 不影响 Defender 本地病毒查杀。
+    risk: security
+    type: enum
+    options: [enabled, disabled]
+    defaultValue: disabled
+  - id: disableExecuteRiskWarn
+    group: security
+    target: tis
+    tisKey: Security/DisableExecuteRiskWarn
+    name: 关闭打开程序的安全警告
+    description: 运行从网络下载的 exe 时不再弹出区域安全确认框。
+    risk: caution
+    type: bool
+    defaultValue: true
+  - id: disableRemoteRegistry
+    group: security
+    target: tis
+    tisKey: Security/DisableRemoteRegistry
+    name: 禁用远程修改注册表服务
+    description: 增强局域网安全。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableAutoRun
+    group: security
+    target: tis
+    tisKey: Security/DisbaleAutoRun
+    name: 禁止 U 盘和光驱自动播放
+    description: 防止自动运行恶意程序。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: filterAdminToken
+    group: security
+    target: tis
+    tisKey: Security/EnableFilterAdministratorToken
+    name: 为内置 Administrator 启用管理员批准模式
+    description: 必须开启，否则内置 Administrator 账户下无法正常打开商店/现代应用。
+    detail:
+      what: 写入 FilterAdministratorToken=1，使内置 Administrator 账户也走标准 UAC 令牌分离机制。
+      recommended: 使用 Admin 卷时务必保持开启。
+      notes: 关闭后微软商店、设置页部分现代界面、截图工具与 Edge 会拒绝在 Administrator 下启动。
+    risk: safe
+    type: bool
+    defaultValue: true
+
+  # --- Win11 24H2-26H2 现代治理 ---
+  - id: disableCopilot
+    group: win11_modern
+    target: deploy_ps1
+    name: 策略禁用 Windows Copilot
+    description: 通过官方组策略隐藏并禁用 Copilot AI 侧栏与入口。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableRecall
+    group: win11_modern
+    target: deploy_ps1
+    name: 禁用 Windows Recall (回顾)
+    description: 离线禁用 Recall 可选功能并通过策略禁止 AI 屏幕数据分析。
+    detail:
+      what: 同时写入 WindowsAI 组策略 DisableAIDataAnalysis=1 与 AllowRecallEnablement=0，阻止 Recall 对屏幕内容做 AI 快照索引。
+      recommended: 强烈建议开启。
+      notes: 与 Tab 2 的“离线禁用 Recall 可选特性”配合实现双重彻底禁用，不影响系统其他功能。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableWidgetsPolicy
+    group: win11_modern
+    target: deploy_ps1
+    name: 禁用任务栏小组件与资讯流
+    description: 禁止资讯/天气小组件后台拉取数据。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disablePersonalDataExportNotice
+    group: win11_modern
+    target: tis
+    tisKey: OOBE/SetPersonalDataExportIsShow_230627
+    name: 屏蔽“你的数据将在所在国家/地区之外处理”提示
+    description: 解决微软 KB5028723 更新后首次登录弹出的跨境数据提示窗。
+    detail:
+      what: 预先写入 PersonalDataExportedNoticeShown=1，抑制 KB5028723 补丁引入的全屏数据跨境合规弹窗。
+      recommended: 中国大陆用户建议开启。
+      notes: 仅屏蔽一次性提示，不改变任何账号同步或隐私设置。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableOneDriveAutoInstall
+    group: win11_modern
+    target: tis
+    tisKey: OOBE/DisableFristLoginInstallOD
+    name: 禁止首次登录自动安装 OneDrive
+    description: 清除默认用户 Run 中的 OneDriveSetup，阻止自动静默安装。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableSearchBoxSuggestions
+    group: win11_modern
+    target: tis
+    tisKey: Settings/DisableSearchBoxSuggestions
+    name: 关闭搜索框网页与 Bing 推荐
+    description: 加快开始菜单本地搜索响应并消除网络推广结果。
+    risk: safe
+    type: bool
+    defaultValue: true
+
+  # --- 性能与电源 ---
+  - id: powerPlan
+    group: performance
+    target: desktop_ps1
+    name: 电源计划策略
+    description: auto=标准 S3 台式机自动启卓越性能，现代待机(S0ix)/笔记本/AMD 双 CCD X3D 保持平衡；ultimate=强制卓越性能；balanced=保持平衡。
+    detail:
+      what: 桌面阶段自动检测 powercfg /a、电池状态及 CPU 型号：仅在无电池、无 S0ix、非双 CCD X3D 的 S3 台式机开启“卓越性能”，其余保持“平衡”。
+      recommended: 强烈推荐 auto。
+      notes: 双 CCD X3D（7900X3D/7950X3D/9900X3D/9950X3D）强开卓越性能会干扰核心停靠调度导致游戏降帧；笔记本强开会显著增加续航消耗。
+    risk: caution
+    type: enum
+    options: [auto, ultimate, balanced]
+    defaultValue: auto
+  - id: disableReservedStorage
+    group: performance
+    target: deploy_ps1
+    name: 禁用系统保留存储空间
+    description: 释放约 7GB 预留给 Windows Update 的磁盘空间。
+    detail:
+      what: 执行 DISM /Set-ReservedStorageState /State:Disabled 取消系统为更新预占的 7GB 保留空间。
+      recommended: C 盘紧张（≤128GB）时可开启，常规大硬盘保持默认关闭即可。
+      notes: 关闭后安装年度大版本更新时仍需要确保 C 盘有足够临时剩余空间。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: disableBandwidthLimit
+    group: performance
+    target: tis
+    tisKey: Optimize/DisbaleNonBestEffortLimit
+    name: 禁用 QoS 带宽保留限制
+    description: 将 QoS 可保留带宽百分比设为 0%。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableWer
+    group: performance
+    target: tis
+    tisKey: Optimize/DisbaleWindowsErrorReporting
+    name: 禁用 Windows 错误报告
+    description: 减少崩溃后向微软上传报告的卡顿等待。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableHibernate
+    group: performance
+    target: tis
+    tisKey: Optimize/DisableHibernate
+    name: 关闭系统休眠 (删除 hiberfil.sys)
+    description: 台式机可节省数 GB 至数十 GB 系统盘空间；笔记本若需休眠请勿开启。
+    risk: caution
+    type: bool
+    defaultValue: false
+  - id: disableStartupDelay
+    group: performance
+    target: deploy_ps1
+    name: 禁用开机应用启动延迟
+    description: 设置 StartupDelayInMSec=0，加速进入桌面后自启软件加载。
+    risk: safe
+    type: bool
+    defaultValue: true
+
+  # --- 隐私与去广告 ---
+  - id: disableTelemetry
+    group: privacy
+    target: deploy_ps1
+    name: 禁用遥测服务与计划任务
+    description: 替代旧版 WPD 2021，禁用 DiagTrack、CEIP 与遥测计划任务（绝不触碰 SSD TRIM 与磁盘检查）。
+    detail:
+      what: 由透明 PowerShell 脚本写入 DataCollection/CEIP/AppCompat 策略，禁用 DiagTrack 服务及安全遥测计划任务。
+      recommended: 建议开启。
+      notes: 绝不会禁用 defragsvc / ScheduledDefrag，完整保留 SSD TRIM 优化与 BootExecute 磁盘检查。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableAdsAndTips
+    group: privacy
+    target: tis
+    tisKey: Shell/DismPP_DisableWinSomePromotionTips
+    name: 关闭开始菜单推广、应用推荐与技巧提示
+    description: 屏蔽 ContentDeliveryManager 广告推送与锁屏推广。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disablePrivacyExperience
+    group: privacy
+    target: deploy_ps1
+    name: 登录时不显示隐私设置体验页
+    description: 阻止更新后弹出全屏隐私确认引导。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableSiufFeedback
+    group: privacy
+    target: desktop_ps1
+    name: 禁用“Windows 询问反馈意见”弹窗
+    description: 设置 NumberOfSIUFInPeriod=0。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: runOOSU10
+    group: privacy
+    target: deploy_ps1
+    name: 部署后额外调用 OOSU10++ 静音应用隐私配置
+    description: 可选使用 runtime/privacy/OOSU10.exe + ooshutup10.cfg。
+    detail:
+      what: 在 ModernOpt 策略之外额外调用 O&O ShutUp10++ 静音导入随附的 ooshutup10.cfg 配置文件。
+      recommended: 仅在进阶隐私加固场景开启；常规使用 ModernOpt 内置策略已足够。
+      notes: 过高强度的规则可能会影响语音输入、剪贴板云同步或商店应用推送。
+    risk: caution
+    type: bool
+    defaultValue: false
+
+  # --- 资源管理器与桌面 ---
+  - id: showFileExt
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_ShowFileExtName
+    name: 显示所有文件扩展名
+    description: 方便识别真实文件类型，提升安全性与效率。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: openExplorerThisPC
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_OpenExplorerShowThisPC
+    name: 打开资源管理器时默认显示“此电脑”
+    description: 不再默认停留在“主页/快速访问”。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: showThisPCIcon
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/ThisPCLnk
+    name: 桌面显示“此电脑”图标
+    description: 经典装机习惯。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: showUserFolderIcon
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/UserLnk
+    name: 桌面显示“用户文件夹”图标
+    description: 方便访问文档/下载/桌面目录。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: removeShortcutArrow
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_RemoveShotcutArrowIcon
+    name: 隐藏快捷方式图标小箭头
+    description: 如遇白块图标可关闭该项并重建图标缓存。
+    risk: caution
+    type: bool
+    defaultValue: false
+  - id: newShortcutNoSuffix
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_NewShortcutNotAddNotes
+    name: 创建快捷方式时不添加“- 快捷方式”后缀
+    description: 保持桌面命名整洁。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: hideQuickAccessRecent
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_ShowRecent_0
+    name: 快速访问不显示最近使用的文件
+    description: 保护本地隐私。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: hideQuickAccessFrequent
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_ShowFrequent_0
+    name: 快速访问不显示常用文件夹
+    description: 减少侧边/主页视觉干扰。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: enableClassicContextMenu
+    group: explorer
+    target: desktop_ps1
+    name: 恢复 Win11 经典完整右键菜单
+    description: 默认保持现代菜单，开启后直接展开传统右键菜单。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: disableStartMenuNewAppHighlight
+    group: explorer
+    target: tis
+    tisKey: Shell/DismPP_DisableStartMenuNotifyNewApps
+    name: 关闭突出显示新安装的程序
+    description: 保持开始菜单简洁。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: highQualityWallpaper
+    group: explorer
+    target: tis
+    tisKey: Shell/DismPP_SetWallpaperHighQuality
+    name: 桌面壁纸禁用 JPEG 二次压缩 (高质量)
+    description: 将 JPEGImportQuality 提升至 100%。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableCommDucking
+    group: explorer
+    target: desktop_ps1
+    name: 检测到通信活动时不自动降低音量
+    description: 避免语音软件开启时游戏/音乐音量骤降。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: enablePhotoViewer
+    group: explorer
+    target: tis
+    tisKey: Settings/DismPP_EnableWindowsPhotoViewer
+    name: 启用经典 Windows 照片查看器关联
+    description: 保留作为备选图片查看器。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: numLockOnLogin
+    group: explorer
+    target: tis
+    tisKey: Settings/DismPP_EnableKeypad
+    name: 登录界面默认开启小键盘 (NumLock)
+    description: 方便台式机数字键盘输入 PIN/密码。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: enableDeveloperMode
+    group: explorer
+    target: tis
+    tisKey: Settings/EnableDeveloperMode
+    name: 开启开发人员模式
+    description: 方便侧载应用及开发调试（使用符号链接无需管理员）。
+    risk: caution
+    type: bool
+    defaultValue: false
+  - id: disableOfflineFilesMenu
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_OfflineFiles
+    name: 移除右键“始终脱机可用”菜单项
+    description: 精简多余右键项。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableSharingMenu
+    group: explorer
+    target: tis
+    tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_Sharing
+    name: 移除右键“授予访问权限”菜单项
+    description: 精简多余右键项。
+    risk: safe
+    type: bool
+    defaultValue: true
+
+  # --- 任务栏 ---
+  - id: taskbarAlign
+    group: taskbar
+    target: desktop_ps1
+    name: 任务栏对齐方式
+    description: 选择系统默认(居中)或经典左对齐。
+    risk: safe
+    type: enum
+    options: [default, center, left]
+    defaultValue: default
+  - id: taskbarSearchMode
+    group: taskbar
+    target: desktop_ps1
+    name: 任务栏搜索样式
+    description: 设置隐藏、仅图标、图标和标签或完整搜索框。
+    risk: safe
+    type: enum
+    options: [iconOnly, hide, iconAndLabel, bar]
+    defaultValue: iconOnly
+  - id: hideTaskView
+    group: taskbar
+    target: desktop_ps1
+    name: 隐藏任务视图按钮
+    description: 释放任务栏空间。
+    risk: safe
+    type: bool
+    defaultValue: false
+
+  # --- 输入法 ---
+  - id: msPinyinDefaultEng
+    group: ime
+    target: tis
+    tisKey: IME/DismPP_MSPinyin_DefaultEng
+    name: 微软拼音默认英文输入状态
+    description: 避免切窗口或打命令时误触中文。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: msPinyinAutoCorrection
+    group: ime
+    target: tis
+    tisKey: IME/MSPinyin_EnableAutoCorrection
+    name: 微软拼音开启自动纠错
+    description: 改善拼写容错。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: msPinyinFuzzyInput
+    group: ime
+    target: tis
+    tisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
+    name: 微软拼音开启模糊音
+    description: 按个人习惯决定是否启用。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: hideLangBarHelp
+    group: ime
+    target: tis
+    tisKey: IME/DismPP_HideHelpBtnOnLangBar
+    name: 隐藏语言栏帮助按钮
+    description: 精简输入法浮条。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: hideLangBarToTaskbar
+    group: ime
+    target: tis
+    tisKey: IME/DismPP_HideLangBarToTaskbar
+    name: 将语言栏停靠/隐藏到任务栏
+    description: 避免桌面浮动语言栏遮挡窗口。
+    risk: safe
+    type: bool
+    defaultValue: true
+
+  # --- Windows 更新 ---
+  - id: wuAutoInstallMinor
+    group: updates
+    target: tis
+    tisKey: WU/DismPP_AutoInstallMinorUpdates
+    name: 自动安装无需重启的轻量更新
+    description: 保持定义与小补丁自动更新。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: wuNoAutoRebootLoggedOn
+    group: updates
+    target: tis
+    tisKey: WU/DismPP_NoAutoRebootWithLoggedOnUsers
+    name: 有用户登录时更新挂起不自动强制重启
+    description: 防止挂机/工作时被系统自动重启丢失进度。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: wuSkipMsrt
+    group: updates
+    target: tis
+    tisKey: WU/DontOfferThroughWUAU
+    name: Windows Update 不推送恶意软件删除工具 (MSRT)
+    description: 减少每月重复扫描耗时。
+    risk: safe
+    type: bool
+    defaultValue: true

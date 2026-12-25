@@ -1,0 +1,58 @@
+import * as React from 'react';
+import { Disc3, FileCode2, PackagePlus, AlertTriangle } from 'lucide-react';
+import { cn } from '../../lib/utils';
+
+export type DragKind = 'none' | 'image' | 'profile' | 'software' | 'unknown';
+
+export function DragDropOverlay({ kind, leafName }: { kind: DragKind; leafName?: string }) {
+  if (kind === 'none') return null;
+
+  const meta = {
+    image: {
+      icon: Disc3,
+      title: '松开以导入并只读扫描源镜像',
+      desc: '自动跳转至「1. 源镜像与方案起点」并读取 Build、卷与 UWP 列表',
+      tone: 'border-primary bg-primary-soft/90 text-primary',
+    },
+    profile: {
+      icon: FileCode2,
+      title: '松开以载入配置快照 (.yaml)',
+      desc: '弹出快照摘要预览，确认后作为当前配置起点',
+      tone: 'border-info bg-info-soft/90 text-info',
+    },
+    software: {
+      icon: PackagePlus,
+      title: '松开以导入或替换本地软件',
+      desc: '自动探测安装器签名，支持导入工具箱、封装 WTDR.Pack 或直接替换核心组件',
+      tone: 'border-success bg-success-soft/90 text-success',
+    },
+    unknown: {
+      icon: AlertTriangle,
+      title: '不支持的文件类型',
+      desc: '仅支持 .iso / .wim / .esd、.yaml 配置快照，以及 .exe / .msi / .zip / .7z / 文件夹',
+      tone: 'border-warning bg-warning-soft/90 text-warning',
+    },
+  }[kind];
+
+  const Icon = meta.icon;
+
+  return (
+    <div className="animate-fade-in pointer-events-none fixed inset-0 z-[70] flex items-center justify-center bg-canvas/75 backdrop-blur-[3px]">
+      <div
+        className={cn(
+          'flex w-[min(460px,86vw)] flex-col items-center gap-2.5 rounded-[12px] border-2 border-dashed p-8 text-center shadow-2xl',
+          meta.tone
+        )}
+      >
+        <Icon className="h-10 w-10" strokeWidth={1.6} />
+        <div className="text-[15px] font-semibold text-fg">{meta.title}</div>
+        <p className="text-[12.5px] text-fg-secondary">{meta.desc}</p>
+        {leafName && (
+          <code className="mt-1 rounded-[5px] bg-surface/80 px-2 py-0.5 text-[11.5px] text-fg">
+            {leafName}
+          </code>
+        )}
+      </div>
+    </div>
+  );
+}

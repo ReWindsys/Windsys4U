@@ -1,0 +1,434 @@
+export interface OptionHelpItem {
+  id: string;
+  title: string;
+  what: string;
+  recommended: string;
+  notes: string;
+}
+
+export interface AppxItem {
+  id: string;
+  name: string;
+  group: 'recommended_keep' | 'system_inbox' | 'bloat_and_ai';
+  description: string;
+  defaultKeepStandard: boolean;
+  defaultKeepLtsc: boolean;
+}
+
+export interface TweakItem {
+  id: string;
+  group: string;
+  target: string;
+  tisKey?: string;
+  name: string;
+  description: string;
+  detail?: {
+    what: string;
+    recommended: string;
+    notes: string;
+  };
+  risk: 'safe' | 'caution' | 'security';
+  type: 'bool' | 'enum';
+  options?: string[];
+  defaultValue: boolean | string;
+}
+
+export interface PackItem {
+  id: string;
+  name: string;
+  category: string;
+  packFilePattern: string;
+  packNameTemplate?: string;
+  defaultPackFile: string;
+  sourceType?: string;
+  downloadUrl?: string;
+  fallbackDownloadUrl?: string;
+  manualDownloadUrl?: string;
+  silentArgs?: string;
+  msiArgs?: string;
+  exeFallbackArgs?: string;
+  isMsi?: boolean;
+  firstDesktop: boolean;
+  osUpdate: boolean;
+  defaultEnabled: boolean;
+  supportsMode?: boolean;
+  defaultMode?: string;
+  modes?: Record<string, string>;
+  description: string;
+}
+
+export interface CustomPackManifestItem {
+  id: string;
+  file: string;
+  title: string;
+  description: string;
+  silentArgs: string;
+  mainFile: string;
+  firstDesktop: boolean;
+  osUpdate: boolean;
+  importedAt: string;
+}
+
+export interface ToolboxItem {
+  id: string;
+  name: string;
+  shortcutName: string;
+  category: string;
+  enabled: boolean;
+  sourceType: string;
+  scrapeOnly?: boolean;
+  pageUrl?: string;
+  downloadUrl?: string;
+  manualDownloadUrl?: string;
+  runtimeRelPath?: string;
+  repo?: string;
+  importMode?: 'portable_toolbox' | 'manual_installer';
+  customRelPath?: string;
+  targetSubDir: string;
+  targetExe: string;
+  description: string;
+}
+
+export type SoftwareUpdateState =
+  | 'unchecked'
+  | 'up_to_date'
+  | 'update_available'
+  | 'missing'
+  | 'local_only'
+  | 'check_failed'
+  | 'update_failed';
+
+export type SoftwareUpdateCategory =
+  | 'update_available'
+  | 'up_to_date'
+  | 'cannot_update'
+  | 'skipped';
+
+export interface SoftwareUpdateItem {
+  id: string;
+  name?: string;
+  kind: 'pack' | 'toolbox';
+  category?: SoftwareUpdateCategory;
+  updatable: boolean;
+  hasUpdate: boolean;
+  status: SoftwareUpdateState;
+  reason?: string;
+  localVersion?: string;
+  remoteVersion?: string;
+  localFile?: string;
+  error?: string;
+  manualDownloadUrl?: string;
+}
+
+export interface UpdateCenterSession {
+  open: boolean;
+  scope: 'packs' | 'toolbox' | 'all';
+  checkedAt: string;
+  items: SoftwareUpdateItem[];
+  updatingTaskId: string | null;
+  targetKeys: string[];
+  currentKey: string | null;
+  updatedKeys: string[];
+  failedMap: Record<string, string>;
+}
+
+export interface ReplaceTarget {
+  kind: 'pack' | 'toolbox';
+  id: string;
+  initialPath?: string;
+  errorHint?: string;
+}
+
+export interface VolumeItem {
+  key: string;
+  inherit: boolean;
+  enableAdminUser: boolean;
+  skipOobe: boolean;
+  customUser: string;
+  adminGroup: boolean;
+  nameTemplate: string;
+  descTemplate: string;
+}
+
+export interface CustomPackRef {
+  id?: string;
+  file: string;
+  title?: string;
+  firstDesktop?: boolean;
+  osUpdate?: boolean;
+}
+
+export interface OutDateConfig {
+  mode: 'days_after_build' | 'fixed_date';
+  expireDays: number;
+  fixedDate: string;
+  title: string;
+  message: string;
+  actionUrl: string;
+  actionButtonText: string;
+  countdownSeconds: number;
+}
+
+export interface ProfileData {
+  meta: {
+    code: string;
+    version: string;
+    website: string;
+    registeredOrganization: string;
+    registeredOwner: string;
+    timeZone: string;
+    workgroup: string;
+  };
+  source: {
+    editionIndex: number;
+    editionName: string;
+  };
+  bypass: {
+    hardwareChecks: boolean;
+    oobeBypassNro: boolean;
+    preventBitLockerAutoEncrypt: boolean;
+    hideUnsupportedHardwareWatermark: boolean;
+  };
+  features: {
+    removeRecall: boolean;
+    builtinSudoMode: string;
+  };
+  eeaRegion: {
+    enabled: boolean;
+    country: string;
+    syncUserGeo: boolean;
+    uninstallEdge: boolean;
+  };
+  likeLtsc: {
+    pauseFeatureUpdates: boolean;
+    targetReleaseVersion: string;
+  };
+  appx: {
+    mode?: 'keep_selected' | 'remove_list';
+    strict: boolean;
+    keepList?: string[];
+    extraRemoveList?: string[];
+    removeList?: string[];
+  };
+  deployUi: {
+    wtdrTakeover: boolean;
+    wshub: boolean;
+    outDateWarning: boolean;
+    outDate?: OutDateConfig;
+    oobeBlackTheme: boolean;
+    wallpaper: string;
+    hostname: { enabled: boolean; mode: number; name: string };
+    uacLevel: number;
+    driveLetterRestore: boolean;
+    osUpdateHook: boolean;
+    cleanupSetupDir: boolean;
+  };
+  securityAndTweaks: Record<string, boolean | string>;
+  packs: {
+    customPacks?: Array<string | CustomPackRef>;
+    [key: string]: unknown;
+  };
+  drivers: {
+    injectToInstallWim: boolean;
+    injectToBootWim: boolean;
+    copyToIso: boolean;
+    path: string;
+  };
+  volumes: VolumeItem[];
+  output: {
+    imageName: string;
+    iso: boolean;
+    esd: boolean;
+    wim: boolean;
+    compress: string;
+    threads?: string | number;
+    isoLabel: string;
+    optimizeWim: boolean;
+  };
+}
+
+export interface CatalogBundle {
+  repoRoot: string;
+  appx: { apps: AppxItem[] };
+  optionsHelp: { items: OptionHelpItem[] };
+  tweaks: { tweaks: TweakItem[]; forcedDisabledTisKeys: string[] };
+  packs: { packs: PackItem[] };
+  toolbox: { tools: ToolboxItem[] };
+  localPacks: Array<{ name: string; sizeMb: number }>;
+  customPacksManifest: CustomPackManifestItem[];
+  tools: {
+    sevenZip: boolean;
+    oscdimg: boolean;
+    wimlib: boolean;
+    wshubBuilt: boolean;
+    rustEngine?: boolean;
+  };
+}
+
+export interface ImportInspection {
+  Path: string;
+  IsDirectory: boolean;
+  Kind: string;
+  SuggestedMode: 'portable_toolbox' | 'silent_install' | 'manual_installer';
+  SuggestedSilentArgs: string;
+  SuggestedName: string;
+  SuggestedId: string;
+  SignatureNote: string;
+  CandidateExes: string[];
+  SizeBytes: number;
+}
+
+export interface TaskLogEvent {
+  taskId: string;
+  stream: 'stdout' | 'stderr' | 'system';
+  line: string;
+}
+
+export interface TaskDoneEvent {
+  taskId: string;
+  code: number;
+  ok: boolean;
+}
+
+export interface ScannedEdition {
+  index: number;
+  name: string;
+  editionId: string;
+  build: string;
+  spBuild: string;
+  buildVer: string;
+  arch: string;
+}
+
+export interface ScannedAppxPackage {
+  id: string;
+  version: string;
+  inCatalog: boolean;
+  catalogGroup: string;
+  name: string;
+  description: string;
+}
+
+export interface ImageAppxScanResult {
+  ok: boolean;
+  sourcePath: string;
+  resolvedWimPath: string;
+  selectedIndex: number;
+  selectedEdition: string;
+  buildVer: string;
+  arch: string;
+  scanner: 'wimlib' | '7zip';
+  elapsedMs: number;
+  totalFound: number;
+  frameworkCount: number;
+  editions: ScannedEdition[];
+  packages: ScannedAppxPackage[];
+  unknownPackages: Array<{ id: string; version: string }>;
+  missingCatalogIds: string[];
+  hasEmbeddedProfile?: boolean;
+  embeddedProfileYaml?: string;
+}
+
+export type ThemeMode = 'system' | 'dark' | 'light';
+
+export type NavView =
+  | 'source'
+  | 'deploy'
+  | 'tweaks'
+  | 'appx'
+  | 'software'
+  | 'build'
+  | 'tasks'
+  | 'settings';
+
+export interface ProfileListItem {
+  name: string;
+  fileName: string;
+  builtin: boolean;
+  baseProfile?: string | null;
+}
+
+export interface StudioPrefs {
+  theme: ThemeMode;
+  lastWorkspace: string | null;
+  lastProfile?: string | null;
+  sidebarCollapsed: boolean;
+  inspectorOpen: boolean;
+  notificationsEnabled: boolean;
+  defaultProxy: string;
+  saveProfileSidecar: boolean;
+  embedProfileInImage: boolean;
+  windowWidth: number | null;
+  windowHeight: number | null;
+  windowX: number | null;
+  windowY: number | null;
+  windowMaximized: boolean;
+}
+
+export interface TaskRecord {
+  id: string;
+  kind:
+    | 'check_updates'
+    | 'rebuild_toolbox'
+    | 'update_tools'
+    | 'update_all'
+    | 'update_packs'
+    | 'update_toolbox'
+    | 'scan_image'
+    | 'build_image';
+  label: string;
+  status: 'running' | 'completed' | 'failed' | 'cancelled';
+  startedAt: number;
+  endedAt?: number;
+  exitCode?: number;
+  lastLine?: string;
+  lines: Array<{ stream: 'stdout' | 'stderr' | 'system'; line: string; ts: number }>;
+}
+
+export interface ToastItem {
+  id: string;
+  message: string;
+  tone: 'neutral' | 'success' | 'warning' | 'danger';
+}
+
+export interface UacHandoffState {
+  startedAt: number;
+  profileName: string;
+  outputDir: string;
+  expectedSidecar: boolean;
+  expectedEmbed: boolean;
+}
+
+export interface BuildProgressOutput {
+  path: string;
+  name: string;
+  sizeGb: number;
+}
+
+export interface BuildProgressSnapshot {
+  runId: string;
+  pid?: number;
+  state: 'running' | 'completed' | 'failed';
+  profile: string;
+  outputDir: string;
+  stageIndex: number;
+  stageTotal: number;
+  stageKey: string;
+  stageName: string;
+  stagePercent: number;
+  overallPercent: number;
+  elapsedSec: number;
+  etaSec: number;
+  detail: string;
+  error?: string;
+  updatedAt: string;
+  outputs?: BuildProgressOutput[];
+}
+
+export interface SnapshotCandidate {
+  origin: 'external_file' | 'embedded_image';
+  label: string;
+  path?: string;
+  yaml: string;
+  data: ProfileData;
+}

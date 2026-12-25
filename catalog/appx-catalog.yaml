@@ -1,0 +1,375 @@
+# 预装 UWP 应用目录（语义：勾选 = 保留）
+# 构建时仅移除“在本目录中列出但未勾选”的应用 + extraRemoveList；
+# 未来新版 Windows 11 新增的未知系统 UWP 应用默认安全保留！
+apps:
+  # ========== 核心与编解码依赖（强烈建议保留） ==========
+  - id: Microsoft.SecHealthUI
+    name: Windows 安全中心界面
+    group: recommended_keep
+    description: Windows Defender 核心操作界面，启用 Defender 时切勿移除。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.DesktopAppInstaller
+    name: 应用安装程序 (Winget)
+    group: recommended_keep
+    description: 提供 winget 包管理器与 .msix / .appx 安装支持。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.WindowsTerminal
+    name: Windows 终端 (Terminal)
+    group: recommended_keep
+    description: Win11 默认现代化多标签终端。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.ScreenSketch
+    name: 截图工具 (Snipping Tool)
+    group: recommended_keep
+    description: Win+Shift+S 现代截图与录屏工具。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.HEIFImageExtension
+    name: HEIF 图像扩展
+    group: recommended_keep
+    description: 支持苹果 HEIC/HEIF 照片解码与缩略图。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.HEVCVideoExtension
+    name: HEVC 视频扩展
+    group: recommended_keep
+    description: H.265 硬件解码扩展。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.RawImageExtension
+    name: RAW 图像扩展
+    group: recommended_keep
+    description: 相机 RAW 格式缩略图预览支持。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.VP9VideoExtensions
+    name: VP9 视频扩展
+    group: recommended_keep
+    description: 网页与视频 VP9 解码扩展。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.WebMediaExtensions
+    name: Web 媒体扩展
+    group: recommended_keep
+    description: OGG/Vorbis/Theora 网页媒体格式支持。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.WebpImageExtension
+    name: WebP 图像扩展
+    group: recommended_keep
+    description: WebP 图片解码与缩略图支持。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.ApplicationCompatibilityEnhancements
+    name: 应用程序兼容性增强
+    group: recommended_keep
+    description: Win11 24H2–26H2+ 系统应用兼容性修补与运行时支持组件，建议保留。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.AV1VideoExtension
+    name: AV1 视频扩展
+    group: recommended_keep
+    description: AV1 硬件与软件视频解码及缩略图支持，现代高码率视频必备。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.AVCEncoderVideoExtension
+    name: AVC (H.264) 编码器视频扩展
+    group: recommended_keep
+    description: 系统内置 H.264 视频编码扩展，截图录屏与相机录像依赖。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.MPEG2VideoExtension
+    name: MPEG-2 视频扩展
+    group: recommended_keep
+    description: MPEG-2 / TS / DVD 视频格式解码与缩略图支持。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+  - id: Microsoft.DolbyAudioExtensions
+    name: Dolby 音频扩展
+    group: recommended_keep
+    description: Dolby Digital / AC-3 音频解码支持组件。
+    defaultKeepStandard: true
+    defaultKeepLtsc: true
+
+  # ========== 系统常用应用（标准版默认保留 / 类 LTSC 按需精简） ==========
+  - id: Microsoft.WindowsStore
+    name: Microsoft Store (应用商店)
+    group: system_inbox
+    description: 微软官方应用商店。标准版建议保留；类 LTSC 默认移除（后续可联网运行 wsreset -i 恢复）。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.StorePurchaseApp
+    name: 商店购买体验主程序
+    group: system_inbox
+    description: 应用商店内购与付费应用依赖组件。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.Windows.Photos
+    name: 照片 (Windows Photos)
+    group: system_inbox
+    description: 系统默认照片应用（如已预装 ImageGlass 可按需取消保留）。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.Paint
+    name: 画图 (Paint)
+    group: system_inbox
+    description: Win11 新版画图应用。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.WindowsNotepad
+    name: 记事本 (UWP)
+    group: system_inbox
+    description: Win11 多标签页现代记事本。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.WindowsCalculator
+    name: 计算器 (UWP)
+    group: system_inbox
+    description: 现代 UWP 计算器（若已启用 Win32 经典计算器可按需取消保留）。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.WindowsCamera
+    name: 相机 (Camera)
+    group: system_inbox
+    description: 摄像头拍照与录像应用（笔记本用户建议保留）。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.WindowsAlarms
+    name: 时钟 (Alarms & Clock)
+    group: system_inbox
+    description: 闹钟、计时器与专注时段应用。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.WindowsSoundRecorder
+    name: 录音机
+    group: system_inbox
+    description: 系统内置录音应用。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.YourPhone
+    name: 手机连接 (Phone Link)
+    group: system_inbox
+    description: 与 Android/iOS 手机同步通知和短信的应用。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.GamingApp
+    name: Xbox 应用
+    group: system_inbox
+    description: Xbox 游戏通行证与社区应用。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.XboxGameOverlay
+    name: Xbox Game Overlay
+    group: system_inbox
+    description: Xbox 游戏悬浮覆盖组件。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.XboxGamingOverlay
+    name: Xbox Game Bar
+    group: system_inbox
+    description: Win+G 游戏录屏与性能监视器（AMD 双 CCD X3D 处理器强烈建议保留！）。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.XboxIdentityProvider
+    name: Xbox 身份验证
+    group: system_inbox
+    description: 微软商店部分游戏登录依赖组件。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.XboxSpeechToTextOverlay
+    name: Xbox 语音转文字覆盖
+    group: system_inbox
+    description: Xbox 辅助功能语音组件。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+  - id: Microsoft.Xbox.TCUI
+    name: Xbox TCUI
+    group: system_inbox
+    description: Xbox Live 界面组件。
+    defaultKeepStandard: true
+    defaultKeepLtsc: false
+
+  # ========== 冗余资讯、推广与 AI 包（默认不勾选 = 自动移除） ==========
+  - id: Clipchamp.Clipchamp
+    name: Microsoft Clipchamp
+    group: bloat_and_ai
+    description: 内置视频剪辑应用，体积较大，一般用户较少使用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.BingNews
+    name: 新闻 (Bing News)
+    group: bloat_and_ai
+    description: 资讯新闻应用，包含推广内容。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.BingWeather
+    name: 天气 (Bing Weather)
+    group: bloat_and_ai
+    description: 内置天气应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.BingSearch
+    name: Microsoft Bing Search
+    group: bloat_and_ai
+    description: Win11 24H2+ 新增系统搜索必应扩展包。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.Copilot
+    name: Microsoft Copilot
+    group: bloat_and_ai
+    description: Win11 24H2+ AI Copilot 客户端应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.GetHelp
+    name: 获取帮助 (Get Help)
+    group: bloat_and_ai
+    description: 微软在线帮助与疑难解答应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.Getstarted
+    name: 入门 (Tips / Get Started)
+    group: bloat_and_ai
+    description: 微软新手引导提示应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.MicrosoftOfficeHub
+    name: Microsoft 365 (Office Hub)
+    group: bloat_and_ai
+    description: Office 在线推广入口壳应用，不影响本地安装的 Office。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.MicrosoftSolitaireCollection
+    name: 微软纸牌合集
+    group: bloat_and_ai
+    description: 内置广告小游戏合集。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.MicrosoftStickyNotes
+    name: 便笺 (Sticky Notes)
+    group: bloat_and_ai
+    description: 内置桌面便笺应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.OutlookForWindows
+    name: 新版 Outlook
+    group: bloat_and_ai
+    description: Win11 23H2/24H2+ 预装的 Web 版 Outlook 邮件客户端。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.PowerAutomateDesktop
+    name: Power Automate
+    group: bloat_and_ai
+    description: 自动化流程工具，普通用户基本无需预装。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.Todos
+    name: Microsoft To Do
+    group: bloat_and_ai
+    description: 待办事项应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.Windows.DevHome
+    name: Dev Home (开发人员主页)
+    group: bloat_and_ai
+    description: 23H2/24H2 预装且微软已逐步弃用的开发人员主页。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.WindowsFeedbackHub
+    name: 反馈中心
+    group: bloat_and_ai
+    description: 向微软提交系统反馈的遥测应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.WindowsMaps
+    name: 地图 (Windows Maps)
+    group: bloat_and_ai
+    description: 微软已宣布停用/移除的内置地图应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.ZuneMusic
+    name: 媒体播放器 (Media Player / Groove)
+    group: bloat_and_ai
+    description: 系统默认音频/视频播放器（可由 PotPlayer 等替代）。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.ZuneVideo
+    name: 电影和电视
+    group: bloat_and_ai
+    description: 旧版视频播放器（微软已弃用）。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: MSTeams
+    name: Microsoft Teams (新版)
+    group: bloat_and_ai
+    description: Win11 24H2+ 预装新版 Teams 聊天应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: MicrosoftTeams
+    name: Microsoft Teams (旧版)
+    group: bloat_and_ai
+    description: 旧版 Win11 22H2/23H2 聊天应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.549981C3F5F10
+    name: Cortana (小娜)
+    group: bloat_and_ai
+    description: 微软已停止支持的语音助手（旧镜像兼容项）。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: microsoft.windowscommunicationsapps
+    name: 邮件和日历 (旧版)
+    group: bloat_and_ai
+    description: 已被新版 Outlook 取代的旧版邮件日历包。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.People
+    name: 人脉 (People)
+    group: bloat_and_ai
+    description: 微软已停用的旧版联系人包。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: MicrosoftCorporationII.MicrosoftFamily
+    name: Microsoft 家庭安全
+    group: bloat_and_ai
+    description: 家长控制与家庭安全应用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: MicrosoftCorporationII.QuickAssist
+    name: 快速助手 (Quick Assist)
+    group: bloat_and_ai
+    description: 微软远程协助工具。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: MicrosoftWindows.CrossDevice
+    name: 跨设备体验 (CrossDevice)
+    group: bloat_and_ai
+    description: Win11 24H2+ 手机与电脑互联后台组件。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: MicrosoftWindows.Client.WebExperience
+    name: 小组件 (WebExperience / Widgets)
+    group: bloat_and_ai
+    description: 任务栏资讯小组件包，移除可减少常驻后台内存与 WebView 占用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.WidgetsPlatformRuntime
+    name: 小组件平台运行时 (Widgets Runtime)
+    group: bloat_and_ai
+    description: Win11 24H2–26H2+ 任务栏小组件底层运行时，关闭小组件时可一并移除。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.StartExperiencesApp
+    name: 开始菜单体验扩展 (Start Experiences)
+    group: bloat_and_ai
+    description: Win11 24H2–26H2+ 开始菜单侧栏伴侣与动态推荐扩展，移除不影响开始菜单本体。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.MicrosoftPCManager
+    name: 微软电脑管家 (PC Manager)
+    group: bloat_and_ai
+    description: 部分地区 UUP 镜像预装的微软电脑管家清理工具，按需保留。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false

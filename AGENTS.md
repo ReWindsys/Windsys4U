@@ -1,0 +1,45 @@
+# AGENTS.md — Windsys For You 根目录规范
+
+本文件为 AI 编码助手在本仓库工作时必须遵守的总约定。修改特定子目录前，请先阅读对应子目录下的 `AGENTS.md`（若存在）。
+
+## 仓库模块地图
+- `Build.ps1`：主构建入口（委托 `windsys-cli.exe build` 的薄 PowerShell 包装器，支持 `-IsoPath` / `-MountedDrive` / `-WimPath` / `-DryRun` / `-AutoElevate`）。
+- `Update-Packs.ps1`：下载/打包入口（委托 `windsys-cli.exe update` 的薄 PowerShell 包装器，支持 `-SkipDownload` 离线重打包）。
+- `crates/windsys-core/`：核心原生 Rust 引擎（15 个模块：编码/模板、工具探测、配置分支、Appx 反向差集、WIM XML 解析、零挂载扫描器、离线注册表、WTDR.Pack/工具箱构建、三合一导入、并发更新检查与下载替换、构建进度/ETA、完整 WIM/ESD/ISO 管道与双单向命名管道 IPC）。
+- `crates/windsys-cli/`：原生命令行入口 `windsys-cli.exe`（`build` / `scan` / `check-updates` / `update` / `replace-pack` / `replace-toolbox` / `import` / `tools` / `test-elevated`）。
+- `deploy/`：永久保留并注入目标系统的 PowerShell 部署与桌面优化脚本。
+- `catalog/`：单一数据源 YAML 目录（`appx` / `options-help` / `tweaks` / `packs` / `toolbox`）。
+- `profiles/`：声明式构建预设 YAML（`pro-standard.yaml`、`pro-ltsc-like.yaml`）。
+- `runtime/`：Git 跟踪的核心运行二进制（单文件 < 5 MB，总计约 11.86 MB，含 `runtime/wshub/`）。
+- Release 开箱即用分发布局：根目录放置 `Windsys Studio.exe` 与 `windsys-cli.exe`（MSVC 静态 Release 无需 `WebView2Loader.dll`，本地 MinGW GNU 产物随附该 DLL；均本地忽略不入 Git 源码树），`WSHub.exe` 位于 `runtime/wshub/`（MSVC 静态构建无需 `WebView2Loader.dll`，本地 MinGW GNU 产物附带）；`assets/` 仅跟踪约 5.84 MB 必需 ESD 提取基础资产（已移除 `Win32Calc_X64_Pack.7z` 跟踪）。
+- `scripts/`：启动、工具链安装、自包含资产迁移与提权管道验证脚本。
+- `tests/`：非管理员双引擎（PS 5.1 / PS 7）回归测试 + Rust 工作区与 Studio 单测调用。
+- `apps/windsys-studio/`：独立 Tauri v2 桌面配置器（进程内直连 `windsys-core`，通过双单向命名管道驱动静默 UAC 提权工作进程）。
+- `apps/wshub/`：独立 Tauri v2 `WSHub.exe` 忠实复刻版。
+- `.github/`：CI 与 Release 工作流。
+
+## 强制编码规范（字节级）
+- 所有 `.ps1` 文件：**必须 UTF-8 with BOM**（Windows PowerShell 5.1 中文解析硬要求）。
+- 生成的 `WTDR_Config.ini`、`WTDR_SysOpt.ini`、`tis\config.ini`、`Windsys.ini`、`unattend.xml`、`.yaml`、`.json`、`.md`：**UTF-8 without BOM**。
+- `Pack_Config.ini`、`@@Pack@@\Config.ini` 与包内 `install*.cmd`：**GBK（CP936）+ CRLF**。
+
+## 不可破坏的安全与质量不变量
+1. **绝对禁止触碰原版只读 ESD**：不得修改、移动或删除工作区根目录的原版参考 `.esd` 文件。
+2. **禁止危险系统优化**：绝不禁用 `defragsvc` / `ScheduledDefrag`（保护 SSD TRIM），绝不清空 `BootExecute`，绝不禁用 `mpssvc` 服务（仅关闭防火墙配置档）。
+3. **欧盟 DMA 安全边界**：仅通过纯注册表 `DeviceRegion` 实现，绝不修改签名系统文件 `IntegratedServicesRegionPolicySet.json`。
+4. **运行库与脚本安全**：VC++ AIO 绝不使用 `/aiR` 参数；目标镜像绝不携带 `.vbs` 脚本；不重新引入旧版 .NET Framework 3.5 或 `gsudo`。
+5. **仓库卫生扫描红线**：`tests/Test-Workflow.ps1` 会对所有活跃 `.ps1`/`.yaml`/`.yml`/`.ts`/`.css`/`.html`/`.rs`/`.json`/`.md` 执行正则表达式扫描，禁止出现旧版 .NET Framework 3.5 特性名与已清理的旧版发行代号。撰写文档或注释时也必须避开这些字面量。
+
+## PowerShell 5.1 常见陷阱
+- 在 `$ErrorActionPreference = 'Stop'` 下，外部命令加 `2>&1` 只要输出 stderr 就会抛终止异常；必须用 `$prevEap` 临时切为 `Continue` 并在 `finally` 还原。
+- `Get-ChildItem -LiteralPath <dir> -Recurse -Include '*.exe','*.msi'` 在 PS 5.1 中会忽略 `-Include`；必须改用 `Where-Object { $_.Extension -in '.exe', '.msi' }`。
+- 本机脚本调用禁止假定存在 POSIX shell（无 `&&`/`||`）。
+
+## 提权与验证流程
+- 修改任意 `.ps1` / `.yaml` / Rust 核心逻辑后，必须同时通过：
+  - `cargo test --workspace`
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1`
+  - `pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1`
+- 修改 `crates/windsys-core/src/offline_reg.rs`、`wim_engine.rs`、`ipc.rs` 或提权相关逻辑后，可通过 Windows 11 原生 `sudo` 运行真实提权管道测试（会触发桌面 UAC 确认）：
+  - `sudo .\target\release\windsys-cli.exe test-elevated`（或 `sudo powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test-ElevatedPipeline.ps1`）
+- 修改 `apps/windsys-studio/` 或 `apps/wshub/` 前端时，必须先查阅并使用 **Modern Web Guidance** 规范，再执行 `npm run build`、`npx tauri build --no-bundle` 并对实机窗口截图进行视觉检查。

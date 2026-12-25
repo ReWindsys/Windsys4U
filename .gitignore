@@ -1,0 +1,64 @@
+# Local build outputs, downloads, tools, and temporary working directories
+output/
+work/
+downloads/
+tools/
+target/
+bin/
+apps/windsys-studio/dist-bin/
+*.tmp
+
+# Local assets: track only small essential ESD-extracted assets (~5.84 MB, all < 2 MB);
+# ignore downloaded/generated packs (e.g. 237 MB toolbox pack), Win32Calc (copyrighted MS binaries),
+# and bulky/proprietary legacy tools
+assets/*
+!assets/packs/
+assets/packs/*
+!assets/packs/Notepad_Open_Pack.7z
+!assets/packs/UserDirChanger_Pack.7z
+!assets/drivers/
+assets/drivers/*
+!assets/drivers/Intel_RST_VMD_Legacy/
+!assets/drivers/Intel_RST_VMD_Legacy/**
+!assets/toolbox-legacy/
+assets/toolbox-legacy/*
+!assets/toolbox-legacy/DriveLetterNote.exe
+!assets/toolbox-legacy/DnsClear.bat
+
+# Root out-of-the-box Release binaries (built & packaged by GitHub Release workflow)
+/Windsys Studio.exe
+/windsys-studio.exe
+/windsys-cli.exe
+/WebView2Loader.dll
+/Windsys-For-You-Legacy-Assets*.7z
+
+# Windows image files (keep local read-only ESD/ISO/WIM out of Git)
+*.iso
+*.esd
+*.wim
+*.swm
+
+# Nested app build artifacts & Tauri generated schemas
+apps/windsys-studio/node_modules/
+apps/windsys-studio/dist/
+apps/windsys-studio/src-tauri/target/
+apps/wshub/node_modules/
+apps/wshub/dist/
+apps/wshub/src-tauri/target/
+apps/*/src-tauri/gen/schemas/
+
+# OS metadata & logs
+*.log
+*.pdb
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Explicitly track small runtime binaries (~11.86 MB total, every file < 5 MB)
+!runtime/
+!runtime/**
+
+# Keep user custom profile branches local; track built-in presets & docs
+profiles/*.yaml
+!profiles/pro-standard.yaml
+!profiles/pro-ltsc-like.yaml

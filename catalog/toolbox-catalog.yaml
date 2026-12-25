@@ -1,0 +1,468 @@
+tools:
+- id: aida64
+  name: AIDA64 Extreme
+  shortcutName: AIDA64(查看硬件详细信息)
+  category: hardware
+  enabled: true
+  sourceType: esd_legacy
+  legacyRelPath: AIDA64
+  targetSubDir: AIDA64
+  targetExe: aida64.exe
+  description: 商业硬件检测与烤机工具（内置本地便携版，支持在界面中手动替换新版）。
+- id: diskgenius
+  name: DiskGenius
+  shortcutName: DiskGenius(分区工具)
+  category: disk
+  enabled: true
+  sourceType: esd_legacy
+  legacyRelPath: DiskGenius
+  targetSubDir: DiskGenius
+  targetExe: DiskGenius.exe
+  description: 磁盘分区与数据恢复工具（内置本地便携版，支持在界面中手动替换新版）。
+- id: ccleaner
+  name: CCleaner
+  shortcutName: CCleaner(垃圾清理工具)
+  category: system
+  enabled: true
+  sourceType: esd_legacy
+  legacyRelPath: CCleaner
+  targetSubDir: CCleaner
+  targetExe: CCleaner64.exe
+  description: 清理工具（内置本地便携版，支持在界面中手动替换新版）。
+- id: driveletternote
+  name: DriveLetterNote
+  shortcutName: DriveLetterNote(盘符记录程序)
+  category: system
+  enabled: true
+  sourceType: esd_legacy
+  legacyRelPath: DriveLetterNote.exe
+  targetSubDir: ''
+  targetExe: DriveLetterNote.exe
+  description: 必留：配合 WTDR 在重装后自动还原历史盘符映射。
+- id: dnsclear
+  name: DnsClear
+  shortcutName: DnsClear(清除DNS缓存)
+  category: network
+  enabled: true
+  sourceType: esd_legacy
+  legacyRelPath: DnsClear.bat
+  targetSubDir: ''
+  targetExe: DnsClear.bat
+  description: 一键刷新本地 DNS 缓存。
+- id: superfetchset
+  name: SuperfetchSet (PowerShell 无 VBS 版)
+  shortcutName: SuperfetchSet(SysMain预读服务管理)
+  category: system
+  enabled: true
+  sourceType: built_in_script
+  scriptSource: deploy/SuperfetchSet.ps1
+  targetSubDir: ''
+  targetExe: SuperfetchSet.ps1
+  usePowerShellLauncher: true
+  description: 由旧 SuperfetchSet.bat 重写，去除 VBScript 提权依赖，开关 SysMain 服务。
+- id: everything
+  name: Everything (文件秒搜)
+  shortcutName: Everything(文件秒搜)
+  category: file
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://www.voidtools.com/
+  linkRegex: href="(/Everything-[0-9.]+\.x64\.zip)"
+  baseUrl: https://www.voidtools.com
+  legacyRelPath: ''
+  targetSubDir: Everything
+  targetExe: Everything.exe
+  description: 毫秒级 NTFS 文件名搜索引擎（官方便携 ZIP）。
+- id: wiztree
+  name: WizTree (极速磁盘空间分析)
+  shortcutName: WizTree(极速磁盘空间分析)
+  category: disk
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://diskanalyzer.com/download
+  linkRegex: href="((?:https://diskanalyzer\.com/)?files/wiztree_[0-9_]+_portable\.zip)"
+  baseUrl: https://diskanalyzer.com
+  legacyRelPath: ''
+  targetSubDir: WizTree
+  targetExe: WizTree64.exe
+  description: 新增推荐：直接读取 MFT 扫描磁盘空间，速度远超 SpaceSniffer。
+- id: spacesniffer
+  name: SpaceSniffer (可视化磁盘分析)
+  shortcutName: SpaceSniffer(磁盘空间分析)
+  category: disk
+  enabled: false
+  sourceType: page_scrape
+  pageUrl: https://www.uderzo.it/main_products/space_sniffer/download.html
+  linkRegex: href="([^"]*spacesniffer_[^"]*\.zip)"
+  legacyRelPath: SpaceSniffer.exe
+  targetSubDir: SpaceSniffer
+  targetExe: SpaceSniffer.exe
+  description: 可更新至 2.2.0.27+；默认以更快的 WizTree 替代，可按需勾回。
+- id: crystaldiskinfo
+  name: CrystalDiskInfo
+  shortcutName: CrystalDiskInfo(硬盘健康检测)
+  category: disk
+  enabled: true
+  sourceType: github_release
+  repo: hiyohiyo/CrystalDiskInfo
+  assetRegex: CrystalDiskInfo[0-9_]+\.zip$
+  legacyRelPath: CrystalDiskInfo
+  targetSubDir: CrystalDiskInfo
+  targetExe: DiskInfo64.exe
+  description: 硬盘 S.M.A.R.T 健康状态与温度检测。
+- id: crystaldiskmark
+  name: CrystalDiskMark
+  shortcutName: CrystalDiskMark(硬盘跑分测速)
+  category: disk
+  enabled: true
+  sourceType: github_release
+  repo: hiyohiyo/CrystalDiskMark
+  assetRegex: CrystalDiskMark[0-9_]+\.zip$
+  legacyRelPath: CrystalDiskMark
+  targetSubDir: CrystalDiskMark
+  targetExe: DiskMark64.exe
+  description: SSD/HDD 读写性能基准测试。
+- id: ddu
+  name: Display Driver Uninstaller (DDU)
+  shortcutName: DDU(彻底卸载显卡驱动)
+  category: driver
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://www.wagnardsoft.com/display-driver-uninstaller-ddu
+  linkRegex: href="([^"]*DDU[^"]*\.exe)"
+  legacyRelPath: DDU
+  targetSubDir: DDU
+  targetExe: Display Driver Uninstaller.exe
+  description: 安全彻底卸载 NVIDIA/AMD/Intel 显卡与声卡驱动。
+- id: driverstoreexplorer
+  name: DriverStoreExplorer (RAPR)
+  shortcutName: DriverStoreExplorer(驱动仓库管理)
+  category: driver
+  enabled: true
+  sourceType: github_release
+  repo: lostindark/DriverStoreExplorer
+  assetRegex: DriverStoreExplorer.*\.zip$
+  legacyRelPath: ''
+  targetSubDir: DriverStoreExplorer
+  targetExe: Rapr.exe
+  description: 清理 Windows 驱动仓库中旧版本冗余驱动包。
+- id: hwinfo64
+  name: HWiNFO64
+  shortcutName: HWiNFO64(硬件传感器监控)
+  category: hardware
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://www.hwinfo.com/download/
+  linkRegex: href="(https://[^"]*hwi_[^"]*\.zip)"
+  legacyRelPath: HWiNFO64.exe
+  targetSubDir: HWiNFO
+  targetExe: HWiNFO64.exe
+  description: 专业级硬件信息与温度功耗传感器监测。
+- id: cpuz
+  name: CPU-Z
+  shortcutName: CPU-Z(查看CPU信息)
+  category: hardware
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://www.cpuid.com/softwares/cpu-z.html
+  linkRegex: href="([^"]*cpu-z_[0-9.]+-en\.zip)"
+  baseUrl: https://www.cpuid.com
+  scrapeOnly: true
+  legacyRelPath: cpuz_x64.exe
+  targetSubDir: CPU-Z
+  targetExe: cpuz_x64.exe
+  description: CPU/主板/内存详细参数检测（官网为交互式下载页，默认使用本地便携版，可手动替换新版）。
+- id: gpuz
+  name: GPU-Z
+  shortcutName: GPU-Z(查看显卡信息)
+  category: hardware
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://www.techpowerup.com/gpuz/
+  linkRegex: href="(/download/techpowerup-gpu-z/[^"]*)"
+  scrapeOnly: true
+  legacyRelPath: GPU-Z.exe
+  targetSubDir: GPU-Z
+  targetExe: GPU-Z.exe
+  description: 显卡核心规格、BIOS 与传感器监测（站点含下载防护，默认使用本地便携版，可手动替换新版）。
+- id: nvcleanstall
+  name: NVCleanstall
+  shortcutName: NVCleanstall(N卡驱动精简安装)
+  category: driver
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://www.techpowerup.com/nvcleanstall/
+  linkRegex: href="(/download/techpowerup-nvcleanstall/[^"]*)"
+  scrapeOnly: true
+  legacyRelPath: NVCleanstall.exe
+  targetSubDir: ''
+  targetExe: NVCleanstall.exe
+  description: 定制精简 NVIDIA 显卡驱动安装包（站点含下载防护，默认使用本地便携版，可手动替换新版）。
+- id: localsend
+  name: LocalSend
+  shortcutName: LocalSend(局域网文件互传)
+  category: network
+  enabled: true
+  sourceType: github_release
+  repo: localsend/localsend
+  assetRegex: LocalSend-.*-windows-x86-64\.zip$
+  legacyRelPath: ''
+  targetSubDir: LocalSend
+  targetExe: localsend_app.exe
+  description: 开源跨平台局域网文件快传工具，全面替代飞鸽传书。
+- id: rufus
+  name: Rufus
+  shortcutName: Rufus(USB启动盘制作)
+  category: disk
+  enabled: true
+  sourceType: github_release
+  repo: pbatard/rufus
+  assetRegex: rufus-[0-9.]+p\.exe$
+  legacyRelPath: ''
+  targetSubDir: Rufus
+  targetExe: rufus.exe
+  description: 轻量强大的 USB 启动盘制作工具（便携版）。
+- id: geek
+  name: Geek Uninstaller
+  shortcutName: Geek Uninstaller(软件卸载)
+  category: system
+  enabled: true
+  sourceType: direct_url
+  downloadUrl: https://geekuninstaller.com/geek.zip
+  fileName: geek.zip
+  legacyRelPath: ''
+  targetSubDir: ''
+  targetExe: geek.exe
+  description: 单文件便携软件卸载与残留清理工具。
+- id: autoruns
+  name: Sysinternals Autoruns
+  shortcutName: Autoruns(微软启动项管理)
+  category: system
+  enabled: true
+  sourceType: direct_url
+  downloadUrl: https://download.sysinternals.com/files/Autoruns.zip
+  fileName: Autoruns.zip
+  legacyRelPath: ''
+  targetSubDir: Autoruns
+  targetExe: Autoruns64.exe
+  description: 微软官方最全开机自启项与服务排查工具。
+- id: procexp
+  name: Sysinternals Process Explorer
+  shortcutName: Process Explorer(微软进程管理)
+  category: system
+  enabled: true
+  sourceType: direct_url
+  downloadUrl: https://download.sysinternals.com/files/ProcessExplorer.zip
+  fileName: ProcessExplorer.zip
+  legacyRelPath: ''
+  targetSubDir: ProcessExplorer
+  targetExe: procexp64.exe
+  description: 微软官方增强型任务管理器。
+- id: memreduct
+  name: Mem Reduct
+  shortcutName: Mem Reduct(内存整理)
+  category: system
+  enabled: true
+  sourceType: github_release
+  repo: henrypp/memreduct
+  assetRegex: ^memreduct-[0-9.]+-bin\.(7z|zip)$
+  legacyRelPath: ''
+  targetSubDir: MemReduct
+  targetExe: memreduct.exe
+  description: 超轻量原生 API 内存整理工具。
+- id: screentogif
+  name: ScreenToGif
+  shortcutName: ScreenToGif(GIF录屏工具)
+  category: file
+  enabled: false
+  sourceType: github_release
+  repo: NickeManarin/ScreenToGif
+  assetRegex: ScreenToGif\.[0-9.]+\.Portable\.x64\.zip$
+  legacyRelPath: ''
+  targetSubDir: ScreenToGif
+  targetExe: ScreenToGif.exe
+  description: 开源轻量屏幕 GIF/视频录制与编辑工具。
+- id: textify
+  name: Textify
+  shortcutName: Textify(窗口文字强制复制)
+  category: file
+  enabled: true
+  sourceType: github_release
+  repo: m417z/Textify
+  assetRegex: textify_.*\.zip$|Textify.*\.zip$
+  fallbackDirectUrl: https://ramensoftware.com/downloads/textify_setup.exe
+  legacyRelPath: Textify
+  targetSubDir: Textify
+  targetExe: Textify.exe
+  description: 强制提取无法选中的对话框/界面文字（旧 1.8.1 可更新至 1.10.4）。
+- id: contextmenumanager
+  name: ContextMenuManager
+  shortcutName: ContextMenuManager(右键菜单管理)
+  category: system
+  enabled: true
+  sourceType: github_release
+  repo: BluePointLilac/ContextMenuManager
+  assetRegex: ContextMenuManager.*\.zip$
+  legacyRelPath: ''
+  targetSubDir: ContextMenuManager
+  targetExe: ContextMenuManager.NET.4.0.exe
+  description: 开源 Windows 右键菜单管理（3.3.3.1 最终版）。
+- id: bluelifehosts
+  name: BlueLife Hosts Editor
+  shortcutName: HostsEditor(Hosts编辑)
+  category: network
+  enabled: true
+  sourceType: page_scrape
+  pageUrl: https://www.sordum.org/8266/bluelife-hosts-editor-v1-6/
+  linkRegex: href="(https://www\.sordum\.org/files/download/bluelife-hosts-editor/[^"]+)"
+  legacyRelPath: HostsEditor
+  targetSubDir: HostsEditor
+  targetExe: hEdit_x64.exe
+  description: 便捷管理 Hosts 文件（可由旧 1.4 更新至 1.6）。
+- id: comintrep
+  name: Complete Internet Repair (ComIntRep)
+  shortcutName: ComIntRep(网络修复)
+  category: network
+  enabled: true
+  sourceType: github_release
+  repo: rizonesoft/ComIntRep
+  assetRegex: ComIntRep_.*_Portable\.zip$|ComIntRep.*\.zip$
+  legacyRelPath: ComIntRep
+  targetSubDir: ComIntRep
+  targetExe: ComIntRep_X64.exe
+  description: 一键修复 Winsock/TCP/IP/DNS 等网络故障（旧 9.0 可更新至 11.1+）。
+- id: oosu10
+  name: O&O ShutUp10++
+  shortcutName: OOSU10(隐私设置工具)
+  category: system
+  enabled: true
+  sourceType: local_runtime
+  runtimeRelPath: runtime/privacy/OOSU10.exe
+  manualDownloadUrl: https://dl5.oo-software.com/files/ooshutup10/OOSU10.exe
+  legacyRelPath: ''
+  targetSubDir: ''
+  targetExe: OOSU10.exe
+  description: 经典的 Windows 10/11 隐私与遥测图形化管理工具（默认复用内置 1.82 MB 轻量签名版 runtime/privacy/OOSU10.exe；官网新版为约 76 MB 自包含程序，可按需手动替换）。
+- id: dismpp
+  name: Dism++
+  shortcutName: Dism++(系统维护工具)
+  category: system
+  enabled: true
+  sourceType: github_release
+  repo: Chuyu-Team/Dism-Multi-language
+  assetRegex: Dism\+\+10\.1\.1002\.2.*\.zip$|Dism\+\+.*\.zip$
+  legacyRelPath: ''
+  targetSubDir: Dism++
+  targetExe: Dism++x64.exe
+  description: 经典系统维护工具（旧 10.1.1002.1 可更新至最终版 10.1.1002.2）。
+- id: ipmsg
+  name: IPMsg (飞鸽传书)
+  shortcutName: IPMsg(飞鸽传书)
+  category: network
+  enabled: false
+  sourceType: page_scrape
+  pageUrl: https://ipmsg.org/index.html.en
+  linkRegex: href="([^"]*ipmsg[0-9]+_installer\.exe|[^"]*IPMsg[^"]*\.zip)"
+  baseUrl: https://ipmsg.org
+  legacyRelPath: ipmsg
+  targetSubDir: IPMsg
+  targetExe: IPMsg.exe
+  description: 旧 5.1.1 可更新至 5.9.4+；日常推荐更现代的 LocalSend。
+- id: autooff
+  name: AutoOff (定时关机)
+  shortcutName: AutoOff(定时关机)
+  category: system
+  enabled: false
+  sourceType: page_scrape
+  pageUrl: https://www.starcodec.com/en/autooff/
+  linkRegex: href="([^"]*AutoOff[^"]*\.zip|[^"]*AutoOff[^"]*\.exe)"
+  legacyRelPath: AutoOff.exe
+  targetSubDir: AutoOff
+  targetExe: AutoOff.exe
+  description: 旧 4.18 可更新至 4.25。
+- id: filegovernor
+  name: FileGovernor (文件占用解锁)
+  shortcutName: FileGovernor(文件占用解锁)
+  category: file
+  enabled: false
+  sourceType: direct_url
+  downloadUrl: https://downloads.novirusthanks.org/files/file_governor_portable.zip
+  fileName: file_governor_portable.zip
+  legacyRelPath: FileGovernor.exe
+  targetSubDir: FileGovernor
+  targetExe: FileGovernor.exe
+  description: 旧 2.3 可更新至最终版 2.6。
+- id: smartdriverbackup
+  name: SmartDriverBackup (驱动备份)
+  shortcutName: SmartDriverBackup(驱动备份)
+  category: driver
+  enabled: false
+  sourceType: direct_url
+  downloadUrl: https://www.majorgeeks.com/files/details/smart_driver_backup.html
+  scrapeOnly: true
+  legacyRelPath: SmartDriverBackup.exe
+  targetSubDir: ''
+  targetExe: SmartDriverBackup.exe
+  description: 旧 2.11 最终版为 2.12（若直链不可用则保留本地便携版）。
+- id: chfsgui
+  name: CuteHttpFileServer GUI (文件夹变网页)
+  shortcutName: Chfs(文件夹变网页)
+  category: network
+  enabled: false
+  sourceType: esd_legacy
+  legacyRelPath: chfsgui.exe
+  targetSubDir: chfs
+  targetExe: chfsgui.exe
+  description: 轻量 HTTP 文件共享服务（上游官网仅提供非加密 HTTP 站点，默认使用本地离线便携版，支持手动替换新版）。
+- id: burnaware
+  name: BurnAware Free (光盘刻录)
+  shortcutName: BurnAware(光盘刻录)
+  category: disk
+  enabled: false
+  sourceType: page_scrape
+  pageUrl: https://www.burnaware.com/download.html
+  linkRegex: href="(https://www\.burnaware\.com/downloads/burnaware_free_[^"]*\.exe)"
+  legacyRelPath: BurnAware
+  targetSubDir: BurnAware
+  targetExe: BurnAware.exe
+  description: 光盘刻录套件（官方新版为安装包，默认保留本地便携版或手动替换新版）。
+- id: cncrypterase
+  name: CnCrypt 文件粉碎
+  shortcutName: CnCrypt文件粉碎
+  category: file
+  enabled: false
+  sourceType: esd_legacy
+  legacyRelPath: CnCryptErase.exe
+  targetSubDir: ''
+  targetExe: CnCryptErase.exe
+  description: 本地内置工具 v1.27（无官方安全直链，支持手动替换）。
+- id: hdtunepro
+  name: HD Tune Pro (2019 归档)
+  shortcutName: HD Tune(磁盘检查工具)
+  category: disk
+  enabled: false
+  sourceType: esd_legacy
+  legacyRelPath: HDTunePro.exe
+  targetSubDir: ''
+  targetExe: HDTunePro.exe
+  description: 本地内置商业工具（2019 版），现代 SSD 建议使用 CrystalDiskInfo/Mark。
+- id: simpelftp
+  name: SimpelFTP (2010 归档)
+  shortcutName: SimpelFTP(简易FTP服务器)
+  category: network
+  enabled: false
+  sourceType: esd_legacy
+  legacyRelPath: SimpelFTP.exe
+  targetSubDir: ''
+  targetExe: SimpelFTP.exe
+  description: 2010 年极老单文件 FTP 工具，默认关闭。
+- id: driveletter_switch
+  name: 盘符切换一键通
+  shortcutName: 盘符切换一键通
+  category: disk
+  enabled: false
+  sourceType: esd_legacy
+  legacyRelPath: 盘符切换一键通.exe
+  targetSubDir: ''
+  targetExe: 盘符切换一键通.exe
+  description: 本地内置盘符调整工具。

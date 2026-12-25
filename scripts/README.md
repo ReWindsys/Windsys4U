@@ -1,0 +1,22 @@
+# scripts/ — 辅助启动、工具链、资产迁移与提权验证脚本
+
+原 `Invoke-CustomImport.ps1`、`Invoke-ImageScan.ps1`、`Invoke-PackageManager.ps1` 已随核心引擎迁移至 Rust（`crates/windsys-core` + `crates/windsys-cli`）退役。
+
+| 脚本 | 是否需要管理员 | 用途 |
+| :--- | :--- | :--- |
+| `Launch-Studio.ps1` | 否 | 启动 `Windsys Studio`（优先探测根目录 `Windsys Studio.exe`，其次 `apps\windsys-studio\src-tauri\target\release\`）并注入 `WINDSYS_FOR_YOU_ROOT` / `WINDSYS_WORKFLOW_ROOT`（支持 `-Dev`） |
+| `Install-DevToolchain.ps1` | 仅安装 VS Build Tools 时需 UAC | 通过 `winget` 安装 Node.js LTS、Rustup 与 Visual Studio 2022 C++ Build Tools |
+| `Init-FromOldEsd.ps1` | 否 | 自包含脚本：从旧版参考 ESD 只读迁移核心运行组件至 `runtime/`、无 VBS 改造 `Win32Calc` 并过滤黑名单工具至 `assets/toolbox-legacy/` |
+| `Pack-LegacyAssets.ps1` | 否 | 将不入 Git 源码树的 ESD 提取资产（`DirectX 9`、`Win32Calc` 与已精简的 `assets/toolbox-legacy/` 离线/防抓取工具）打包为 `output\Windsys-For-You-Legacy-Assets.7z` 供 Release 附件分发 |
+| `Test-ElevatedPipeline.ps1` | **是**（推荐 `sudo`） | 薄包装器：调用 `windsys-cli.exe test-elevated`，使用隔离的合成 WIM 与真实二进制注册表 Hive 端到端实测 DISM 挂载/提交、`offline_reg` 补丁、`boot.wim` `LabConfig` 与多卷 `wimlib` ESD 管道 |
+
+## 常用命令
+```powershell
+# 启动桌面配置器
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Launch-Studio.ps1
+
+# 通过 Windows 11 原生 sudo 运行真实提权管道测试
+sudo .\target\release\windsys-cli.exe test-elevated
+# 或使用 PowerShell 薄包装：
+sudo powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test-ElevatedPipeline.ps1
+```

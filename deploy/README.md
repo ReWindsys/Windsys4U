@@ -1,0 +1,17 @@
+# deploy/ — 目标系统部署与桌面优化脚本
+
+本目录中的脚本会在构建阶段被完整复制至目标镜像 `C:\Windsys_Setup\ModernOpt\`，由 `WTDR.exe` 在系统部署与首次进入桌面阶段透明调用（替代旧版闭源优化程序与 VBScript）。
+
+## 文件清单与执行时机
+
+| 文件 | 执行时机 / 权限 | 职责 |
+| :--- | :--- | :--- |
+| `Apply-DeployOpt.ps1` | `[Deploying]` / `[DeployOK]` / `[OSUpdate]`（`SYSTEM`） | 读取 `config.json`，应用 `BypassNRO`、BitLocker 自动加密禁用、不支持硬件水印（`.DEFAULT` `SV2=0`）、原生 `sudo`、欧盟 `DeviceRegion`、防火墙配置档（保 `mpssvc`）、SmartScreen、Defender、遥测与安全计划任务、Copilot/Recall/Widgets 策略、KB5028723 弹窗抑制、类 LTSC `TargetReleaseVersion`、可选 `OOSU10++` |
+| `Apply-DesktopOpt.ps1` | `[FirstDesktop]` / `[OSUpdate]`（当前登录用户） | 智能电源计划（S3 台式机启卓越性能，S0ix/电池/AMD 双 CCD X3D 保持平衡）、当前用户硬件水印 `SV2=0`、禁用开机延迟、关闭广告与反馈弹窗、资源管理器/任务栏/经典右键菜单、欧盟区域复写与可选安全卸载 Edge（严格保留 `EdgeWebView2`） |
+| `Show-OutDateWarning.ps1` | `[ReadyDeploy]` / Studio 实时预览 | 零依赖开源 `System.Windows.Forms` 镜像时效提醒窗（替代旧闭源 `OutDate.exe`），支持按构建后天数或指定日期触发及自定义标题/正文/链接/倒计时 |
+| `Create-Win32CalcShortcut.ps1` | 由 `Win32Calc_X64_Pack.7z` 内 `.cmd` 调用 | 纯 PowerShell 为经典 `win32calc.exe` 创建开始菜单快捷方式（替代原 `.vbs`） |
+| `SuperfetchSet.ps1` | 工具箱内置脚本（按需手动运行，自动提权） | 纯 PowerShell 开关 `SysMain`（Superfetch）预读服务（替代原 `.bat` + `.vbs` 提权） |
+
+## 排错日志路径
+- 部署期（`SYSTEM`）：`C:\Windows\Temp\WindsysModernOpt.log`
+- 桌面期（当前用户）：`%TEMP%\WindsysModernOpt_Desktop.log`

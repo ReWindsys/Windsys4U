@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/windsys-core",
+    "crates/windsys-cli",
+]
+exclude = [
+    "apps/windsys-studio/src-tauri",
+    "apps/wshub/src-tauri",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

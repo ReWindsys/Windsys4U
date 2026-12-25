@@ -1,0 +1,2388 @@
+use crate::encoding::{
+    ensure_parent_dir, read_text_auto_encoding, strip_win_verbatim_prefix, wildcard_match,
+    write_text_gbk, write_text_utf8_nobom,
+};
+use crate::importer::{
+    flatten_single_wrapper_dir, inspect_software_import_source, sanitize_cmd_token,
+};
+use crate::pack_builder::{
+    build_http_client, extract_archive_7z, http_download_file, http_get_text,
+    is_downloaded_file_not_html, new_wtdr_pack, resolve_core_pack_output_name,
+    resolve_github_release_asset, resolve_scraped_download_url,
+};
+use crate::profiles::read_yaml_as_json;
+use crate::toolbox_builder::{
+    build_custom_toolbox_pack, copy_dir_recursive, load_effective_toolbox_catalog,
+};
+use crate::tools::{get_tool_version_line, silent_command};
+use chrono::{DateTime, Local, Utc};
+use futures_util::stream::{self, StreamExt};
+use regex::Regex;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+use walkdir::WalkDir;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SoftwareUpdateItem {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub category: String,
+    pub updatable: bool,
+    pub has_update: bool,
+    pub status: String,
+    pub reason: String,
+    pub local_version: String,
+    pub remote_version: String,
+    pub local_file: String,
+    pub error: String,
+    pub manual_download_url: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoteHeadInfo {
+    pub url: String,
+    pub status: String,
+    pub etag: String,
+    pub last_modified: String,
+    pub last_modified_utc: Option<DateTime<Utc>>,
+    pub content_length: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateTarget {
+    All,
+    Tools,
+    CorePacks,
+    Toolbox,
+}
+
+#[derive(Debug, Clone)]
+pub struct UpdatePacksOptions {
+    pub target: UpdateTarget,
+    pub only: Vec<String>,
+    pub proxy: Option<String>,
+    pub force: bool,
+    pub skip_download: bool,
+}
+
+fn read_versions_state_file(path: &Path) -> BTreeMap<String, Value> {
+    if !path.is_file() {
+        return BTreeMap::new();
+    }
+    let Ok(raw) = read_text_auto_encoding(path) else {
+        return BTreeMap::new();
+    };
+    serde_json::from_str::<BTreeMap<String, Value>>(raw.trim_start_matches('\u{feff}'))
+        .unwrap_or_default()
+}
+
+fn write_versions_state_file(path: &Path, state: &BTreeMap<String, Value>) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(state).map_err(|e| e.to_string())?;
+    write_text_utf8_nobom(path, &format!("{json}\r\n"))
+}
+
+fn set_pack_version_entry(repo_root: &Path, pack_id: &str, entry: Value) -> Result<(), String> {
+    let path = repo_root.join(r"assets\packs\.versions.json");
+    let mut state = read_versions_state_file(&path);
+    state.insert(pack_id.to_string(), entry);
+    write_versions_state_file(&path, &state)
+}
+
+fn set_toolbox_version_entry(repo_root: &Path, tool_id: &str, entry: Value) -> Result<(), String> {
+    let path = repo_root.join(r"assets\toolbox-cache\.versions.json");
+    let mut state = read_versions_state_file(&path);
+    state.insert(tool_id.to_string(), entry);
+    write_versions_state_file(&path, &state)
+}
+
+fn make_only_set(only: &[String]) -> HashSet<String> {
+    let mut set = HashSet::new();
+    for entry in only {
+        for part in entry.split(',') {
+            let t = part.trim();
+            if !t.is_empty() {
+                set.insert(t.to_ascii_lowercase());
+            }
+        }
+    }
+    set
+}
+
+pub fn normalize_version_token(pack_id: &str, tag: &str) -> String {
+    let mut clean = tag.trim().to_string();
+    if clean.is_empty() {
+        return String::new();
+    }
+    if (clean.starts_with('v') || clean.starts_with('V'))
+        && clean.as_bytes().get(1).is_some_and(u8::is_ascii_digit)
+    {
+        clean = clean[1..].to_string();
+    }
+    if pack_id == "7zip" {
+        static DOT_RE: OnceLock<Regex> = OnceLock::new();
+        static FILE_RE: OnceLock<Regex> = OnceLock::new();
+        if let Some(c) = DOT_RE
+            .get_or_init(|| Regex::new(r"^(\d+)\.(\d+)$").unwrap())
+            .captures(&clean)
+        {
+            let minor = format!("{:0>2}", &c[2]);
+            return format!("{}{minor}", &c[1]);
+        }
+        if let Some(c) = FILE_RE
+            .get_or_init(|| Regex::new(r"7z(\d+)-x64").unwrap())
+            .captures(&clean)
+        {
+            return c[1].to_string();
+        }
+    }
+    clean
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .collect()
+}
+
+pub fn test_version_differs(pack_id: &str, local_token: &str, remote_token: &str) -> bool {
+    if remote_token.trim().is_empty() {
+        return false;
+    }
+    if local_token.trim().is_empty() {
+        return true;
+    }
+    let nl = normalize_version_token(pack_id, local_token);
+    let nr = normalize_version_token(pack_id, remote_token);
+    !nl.eq_ignore_ascii_case(&nr)
+}
+
+pub fn extract_version_from_file_name(pack_id: &str, file_name: &str) -> String {
+    if file_name.trim().is_empty() {
+        return String::new();
+    }
+    if pack_id == "7zip" {
+        static Z7_RE: OnceLock<Regex> = OnceLock::new();
+        if let Some(c) = Z7_RE
+            .get_or_init(|| Regex::new(r"7z(\d+)-x64").unwrap())
+            .captures(file_name)
+        {
+            return c[1].to_string();
+        }
+    }
+    if pack_id == "vcredist" {
+        static VC_RE: OnceLock<Regex> = OnceLock::new();
+        if let Some(c) = VC_RE
+            .get_or_init(|| Regex::new(r"(\d+\.\d+\.\d+|\d{2,3})").unwrap())
+            .captures(file_name)
+        {
+            return c[1].to_string();
+        }
+    }
+    static GEN_RE: OnceLock<Regex> = OnceLock::new();
+    if let Some(c) = GEN_RE
+        .get_or_init(|| Regex::new(r"[_-](v?\d+(?:\.\d+){1,3})").unwrap())
+        .captures(file_name)
+    {
+        return c[1].to_string();
+    }
+    String::new()
+}
+
+fn get_local_pack_version_token(
+    pack_meta: &Value,
+    local_file_name: &str,
+    ver_entry: Option<&Value>,
+) -> String {
+    let id = pack_meta.get("id").and_then(Value::as_str).unwrap_or("");
+    if let Some(e) = ver_entry {
+        if let Some(tag) = e.get("tag").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
+            return tag.to_string();
+        }
+        if let Some(v) = e
+            .get("version")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+        {
+            return v.to_string();
+        }
+    }
+    if local_file_name.is_empty() {
+        return String::new();
+    }
+    let rx = match id {
+        "vcredist" => Some(r"VisualCppRedist_([^_]+)_abbodi1406_Pack\.7z"),
+        "7zip" => Some(r"7Zip-([^_]+)_X64_Pack\.7z"),
+        "openhashtab" => Some(r"OpenHashTab_([^_]+)_X64_Pack\.7z"),
+        "imageglass" => Some(r"ImageGlass_([^_]+)_X64_Pack\.7z"),
+        _ => None,
+    };
+    if let Some(pat) = rx {
+        if let Ok(re) = Regex::new(pat) {
+            if let Some(c) = re.captures(local_file_name) {
+                return c[1].to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+pub async fn get_remote_head_info(
+    client: &Client,
+    url: &str,
+    timeout_sec: u64,
+) -> Result<RemoteHeadInfo, String> {
+    let resp = client
+        .head(url)
+        .timeout(Duration::from_secs(timeout_sec.max(5)))
+        .send()
+        .await
+        .map_err(|e| format!("HEAD request failed for '{url}': {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("HEAD request returned HTTP {} for '{url}'", resp.status()));
+    }
+    let headers = resp.headers();
+    let etag = headers
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let last_modified = headers
+        .get("last-modified")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let content_length = headers
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let last_modified_utc = if !last_modified.is_empty() {
+        DateTime::parse_from_rfc2822(&last_modified)
+            .ok()
+            .map(|dt| dt.with_timezone(&Utc))
+    } else {
+        None
+    };
+
+    Ok(RemoteHeadInfo {
+        url: url.to_string(),
+        status: resp.status().as_u16().to_string(),
+        etag,
+        last_modified,
+        last_modified_utc,
+        content_length,
+    })
+}
+
+fn find_latest_matching_pack(packs_dir: &Path, pattern: &str) -> Option<(String, SystemTime)> {
+    if !packs_dir.is_dir() || pattern.is_empty() {
+        return None;
+    }
+    let mut hits: Vec<(SystemTime, String)> = fs::read_dir(packs_dir)
+        .ok()?
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = p.file_name()?.to_string_lossy().to_string();
+            if !wildcard_match(&name, pattern) {
+                return None;
+            }
+            let mtime = p
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            Some((mtime, name))
+        })
+        .collect();
+    hits.sort_by(|a, b| b.0.cmp(&a.0));
+    hits.into_iter().next().map(|(t, n)| (n, t))
+}
+
+fn format_check_item_log(it: &SoftwareUpdateItem) -> String {
+    let label = match it.category.as_str() {
+        "update_available" => format!("有可用更新 ({} -> {})", it.local_version, it.remote_version),
+        "up_to_date" => format!(
+            "已是最新 ({})",
+            if !it.remote_version.is_empty() {
+                &it.remote_version
+            } else {
+                &it.local_version
+            }
+        ),
+        "cannot_update" => format!("无法自动更新: {}", it.reason),
+        _ => format!("跳过检查: {}", it.reason),
+    };
+    format!("  [{}] {} -> {}", it.kind, it.name, label)
+}
+
+fn format_system_time_ymd(t: SystemTime) -> String {
+    let dt: DateTime<Utc> = t.into();
+    dt.format("%Y-%m-%d").to_string()
+}
+
+fn remove_matching_old_packs_except(packs_dir: &Path, pattern: &str, keep_name: &str) {
+    if pattern.trim().is_empty() {
+        return;
+    }
+    if let Ok(rd) = fs::read_dir(packs_dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    if !name.eq_ignore_ascii_case(keep_name) && wildcard_match(name, pattern) {
+                        let _ = fs::remove_file(&p);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Atomically installs a staged pack file into `packs_dir/out_name` and ONLY THEN
+/// cleans up other stale archives matching `pattern`. Prevents self-deletion when
+/// replacing from a file already inside `packs_dir`, and keeps existing packs intact on failure.
+fn commit_staged_pack(
+    packs_dir: &Path,
+    staged_path: &Path,
+    out_name: &str,
+    pattern: &str,
+) -> Result<PathBuf, String> {
+    let out_path = packs_dir.join(out_name);
+    if out_path.exists() {
+        fs::remove_file(&out_path).map_err(|e| {
+            let _ = fs::remove_file(staged_path);
+            format!("Failed removing previous pack '{}': {e}", out_path.display())
+        })?;
+    }
+    fs::rename(staged_path, &out_path).map_err(|e| {
+        let _ = fs::remove_file(staged_path);
+        format!("Failed committing staged pack '{}': {e}", out_path.display())
+    })?;
+    remove_matching_old_packs_except(packs_dir, pattern, out_name);
+    Ok(out_path)
+}
+
+fn compare_direct_url_update(
+    url: &str,
+    head: &RemoteHeadInfo,
+    ver_entry: Option<&Value>,
+    local_mtime: Option<SystemTime>,
+) -> (bool, &'static str) {
+    let mut compared_by_header = false;
+    if let Some(ve) = ver_entry {
+        let prev_url = ve.get("url").and_then(Value::as_str).unwrap_or("");
+        if !prev_url.is_empty() && !prev_url.eq_ignore_ascii_case(url) {
+            return (true, "下载地址已变更");
+        }
+        let pe = ve.get("etag").and_then(Value::as_str).unwrap_or("");
+        let plm = ve.get("lastModified").and_then(Value::as_str).unwrap_or("");
+        let plen = ve.get("contentLength").and_then(Value::as_str).unwrap_or("");
+        if !pe.is_empty() && !head.etag.is_empty() {
+            let changed = pe != head.etag;
+            return (changed, if changed { "远端文件已更新" } else { "" });
+        }
+        if !plm.is_empty() && !head.last_modified.is_empty() {
+            let changed = plm != head.last_modified;
+            return (changed, if changed { "远端文件已更新" } else { "" });
+        }
+        if !plen.is_empty() && !head.content_length.is_empty() {
+            let changed = plen != head.content_length;
+            return (changed, if changed { "远端文件已更新" } else { "" });
+        }
+        let _ = &mut compared_by_header;
+    }
+    if !compared_by_header {
+        if let (Some(dt), Some(mtime)) = (head.last_modified_utc, local_mtime) {
+            let local_dt: DateTime<Utc> = mtime.into();
+            if dt > local_dt + chrono::Duration::seconds(60) {
+                return (true, "远端文件已更新");
+            }
+            return (false, "");
+        }
+        // Without a Last-Modified header and without stored etag/lastModified/contentLength,
+        // we cannot prove an untracked local file is current when .versions.json is absent.
+        if ver_entry.is_none() {
+            return (true, "本地缺少版本记录（建议更新以同步版本状态）");
+        }
+    }
+    (false, "")
+}
+
+pub async fn check_updates_async<F>(
+    repo_root: &Path,
+    scope: &str,
+    only: &[String],
+    proxy: Option<&str>,
+    emit_stream: bool,
+    cancel: Arc<AtomicBool>,
+    mut on_log: F,
+) -> Result<Value, String>
+where
+    F: FnMut(&str, &str),
+{
+    let safe_scope = match scope {
+        "Packs" | "packs" => "Packs",
+        "Toolbox" | "toolbox" => "Toolbox",
+        _ => "All",
+    };
+    let only_set = make_only_set(only);
+    let client = build_http_client(proxy, 20)?;
+
+    if emit_stream {
+        on_log("stdout", &format!("开始检查软件更新 (范围: {safe_scope})..."));
+    }
+
+    let mut items: Vec<SoftwareUpdateItem> = Vec::new();
+
+    if safe_scope == "All" || safe_scope == "Packs" {
+        if emit_stream {
+            on_log("stdout", "=== 正在检查核心软件包与运行库更新（并发） ===");
+        }
+        let catalog = read_yaml_as_json(&repo_root.join(r"catalog\packs-catalog.yaml"))?;
+        let packs_dir = repo_root.join(r"assets\packs");
+        let versions_state = read_versions_state_file(&packs_dir.join(".versions.json"));
+        let list: Vec<Value> = catalog
+            .get("packs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|m| {
+                let id = m.get("id").and_then(Value::as_str).unwrap_or("");
+                only_set.is_empty() || only_set.contains(&id.to_ascii_lowercase())
+            })
+            .collect();
+
+        let pack_stream = stream::iter(list.into_iter().map(|meta| {
+            let client = client.clone();
+            let packs_dir = packs_dir.clone();
+            let versions_state = versions_state.clone();
+            let cancel = Arc::clone(&cancel);
+            async move {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let id = meta.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let name = meta.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
+                let src_type = meta.get("sourceType").and_then(Value::as_str).unwrap_or("");
+                let pattern = meta.get("packFilePattern").and_then(Value::as_str).unwrap_or("");
+                let manual_url = meta
+                    .get("manualDownloadUrl")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let hit = find_latest_matching_pack(&packs_dir, pattern);
+                let ver_entry = versions_state.get(&id);
+                let local_name = hit.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
+                let local_ver = get_local_pack_version_token(&meta, &local_name, ver_entry);
+
+                if matches!(src_type, "esd_legacy" | "esd_legacy_modernized" | "toolbox_builder") {
+                    let reason = match src_type {
+                        "toolbox_builder" => {
+                            "由工具箱子项动态打包生成，请在「WindsysTool 工具箱」页签检查"
+                        }
+                        "esd_legacy_modernized" => "本地定制组件，无在线版本源（支持手动替换）",
+                        _ => "本地静态组件，无官方在线检查源（支持手动替换）",
+                    };
+                    return Some(SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "pack".into(),
+                        category: "skipped".into(),
+                        updatable: false,
+                        has_update: false,
+                        status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                        reason: reason.into(),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: local_name,
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    });
+                }
+
+                let res = match src_type {
+                    "github_release" => {
+                        let repo = meta.get("repo").and_then(Value::as_str).unwrap_or("");
+                        let regex = meta.get("assetRegex").and_then(Value::as_str).unwrap_or("");
+                        resolve_github_release_asset(&client, repo, regex)
+                            .await
+                            .map(|asset| {
+                                let has_upd = hit.is_none()
+                                    || test_version_differs(&id, &local_ver, &asset.tag_name);
+                                (
+                                    has_upd,
+                                    asset.tag_name,
+                                    if hit.is_none() {
+                                        "本地缺少该安装包"
+                                    } else if has_upd {
+                                        "检测到新版本"
+                                    } else {
+                                        ""
+                                    }
+                                    .to_string(),
+                                    local_ver.clone(),
+                                )
+                            })
+                    }
+                    "page_scrape" => {
+                        let page_url = meta.get("pageUrl").and_then(Value::as_str).unwrap_or("");
+                        let link_re = meta.get("linkRegex").and_then(Value::as_str).unwrap_or("");
+                        let base_url = meta.get("baseUrl").and_then(Value::as_str).unwrap_or("");
+                        resolve_scraped_download_url(&client, page_url, link_re, base_url)
+                            .await
+                            .map(|dl_url| {
+                                let leaf = dl_url
+                                    .split('?')
+                                    .next()
+                                    .unwrap_or(&dl_url)
+                                    .rsplit('/')
+                                    .next()
+                                    .unwrap_or("")
+                                    .to_string();
+                                let prev_url = ver_entry
+                                    .and_then(|e| e.get("url").and_then(Value::as_str))
+                                    .unwrap_or("");
+                                let prev_tag = ver_entry
+                                    .and_then(|e| e.get("tag").and_then(Value::as_str))
+                                    .unwrap_or("");
+                                let has_upd = if hit.is_none() {
+                                    true
+                                } else if !prev_url.is_empty() {
+                                    !prev_url.eq_ignore_ascii_case(&dl_url)
+                                } else if !prev_tag.is_empty() {
+                                    !prev_tag.eq_ignore_ascii_case(&leaf)
+                                } else {
+                                    true
+                                };
+                                let reason = if hit.is_none() {
+                                    "本地缺少该安装包"
+                                } else if has_upd {
+                                    "检测到新文件版本"
+                                } else {
+                                    ""
+                                };
+                                (has_upd, leaf, reason.to_string(), local_ver.clone())
+                            })
+                    }
+                    "direct_url" => {
+                        let url = meta.get("downloadUrl").and_then(Value::as_str).unwrap_or("");
+                        get_remote_head_info(&client, url, 12).await.map(|head| {
+                            let remote_label = if let Some(dt) = head.last_modified_utc {
+                                dt.format("%Y-%m-%d").to_string()
+                            } else if !head.etag.is_empty() {
+                                head.etag.trim_matches('"').to_string()
+                            } else {
+                                "online".into()
+                            };
+                            let (has_upd, reason) = if let Some((_, mtime)) = &hit {
+                                compare_direct_url_update(url, &head, ver_entry, Some(*mtime))
+                            } else {
+                                (true, "本地缺少该安装包")
+                            };
+                            let lv = if !local_ver.is_empty() {
+                                local_ver.clone()
+                            } else if let Some((_, mtime)) = &hit {
+                                format_system_time_ymd(*mtime)
+                            } else {
+                                String::new()
+                            };
+                            (has_upd, remote_label, reason.to_string(), lv)
+                        })
+                    }
+                    _ => {
+                        return Some(SoftwareUpdateItem {
+                            id,
+                            name,
+                            kind: "pack".into(),
+                            category: "skipped".into(),
+                            updatable: false,
+                            has_update: false,
+                            status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                            reason: "无在线检查规则".into(),
+                            local_version: local_ver,
+                            remote_version: String::new(),
+                            local_file: local_name,
+                            error: String::new(),
+                            manual_download_url: manual_url,
+                        });
+                    }
+                };
+
+                Some(match res {
+                    Ok((has_upd, remote_ver, reason, lv)) => SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "pack".into(),
+                        category: if has_upd { "update_available" } else { "up_to_date" }.into(),
+                        updatable: true,
+                        has_update: has_upd,
+                        status: if hit.is_none() {
+                            "missing"
+                        } else if has_upd {
+                            "update_available"
+                        } else {
+                            "up_to_date"
+                        }
+                        .into(),
+                        reason,
+                        local_version: lv,
+                        remote_version: remote_ver,
+                        local_file: local_name,
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    },
+                    Err(err_msg) => SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "pack".into(),
+                        category: "cannot_update".into(),
+                        updatable: true,
+                        has_update: false,
+                        status: "check_failed".into(),
+                        reason: format!("检测失败: {err_msg}"),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: local_name,
+                        error: err_msg,
+                        manual_download_url: manual_url,
+                    },
+                })
+            }
+        }))
+        .buffer_unordered(8);
+
+        tokio::pin!(pack_stream);
+        while let Some(item_opt) = pack_stream.next().await {
+            if let Some(it) = item_opt {
+                if emit_stream {
+                    on_log("stdout", &format_check_item_log(&it));
+                    if let Ok(line) = serde_json::to_string(&it) {
+                        on_log("stdout", &format!("[CHECK_ITEM] {line}"));
+                    }
+                }
+                items.push(it);
+            }
+        }
+    }
+
+    if (safe_scope == "All" || safe_scope == "Toolbox") && !cancel.load(Ordering::Relaxed) {
+        if emit_stream {
+            on_log("stdout", "=== 正在检查 WindsysTool 工具箱更新（并发） ===");
+        }
+        let tb_catalog = load_effective_toolbox_catalog(repo_root)?;
+        let cache_root = repo_root.join(r"assets\toolbox-cache");
+        let versions_state = read_versions_state_file(&cache_root.join(".versions.json"));
+        let only_empty = only_set.is_empty();
+        let list: Vec<Value> = tb_catalog
+            .get("tools")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|t| {
+                let id = t.get("id").and_then(Value::as_str).unwrap_or("");
+                only_set.is_empty() || only_set.contains(&id.to_ascii_lowercase())
+            })
+            .collect();
+
+        let tb_stream = stream::iter(list.into_iter().map(|tool| {
+            let client = client.clone();
+            let cache_root = cache_root.clone();
+            let versions_state = versions_state.clone();
+            let cancel = Arc::clone(&cancel);
+            async move {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let id = tool.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let name = tool.get("name").and_then(Value::as_str).unwrap_or(&id).to_string();
+                let enabled = tool.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+                let src_type = tool.get("sourceType").and_then(Value::as_str).unwrap_or("");
+                let manual_url = tool
+                    .get("manualDownloadUrl")
+                    .or_else(|| tool.get("pageUrl"))
+                    .or_else(|| tool.get("downloadUrl"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .or_else(|| {
+                        tool.get("repo")
+                            .and_then(Value::as_str)
+                            .map(|r| format!("https://github.com/{r}/releases/latest"))
+                    })
+                    .unwrap_or_default();
+
+                let cache_dir = cache_root.join(&id);
+                let has_cache = cache_dir.is_dir()
+                    && fs::read_dir(&cache_dir)
+                        .map(|mut rd| rd.next().is_some())
+                        .unwrap_or(false);
+                let ver_entry = versions_state.get(&id);
+                let local_ver = ver_entry
+                    .and_then(|e| e.get("tag").and_then(Value::as_str))
+                    .filter(|s| !s.trim().is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        if has_cache {
+                            fs::metadata(&cache_dir)
+                                .and_then(|m| m.modified())
+                                .ok()
+                                .map(format_system_time_ymd)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_default();
+
+                if only_empty && !enabled {
+                    return Some(SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "toolbox".into(),
+                        category: "skipped".into(),
+                        updatable: false,
+                        has_update: false,
+                        status: "local_only".into(),
+                        reason: "当前未勾选启用，跳过在线检查".into(),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: String::new(),
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    });
+                }
+                if matches!(
+                    src_type,
+                    "esd_legacy" | "built_in_script" | "user_imported" | "local_runtime"
+                ) {
+                    let skip_reason = match src_type {
+                        "built_in_script" => "内置开源脚本，随工作流同步更新",
+                        "user_imported" => "用户手动导入项，不参与自动更新",
+                        "local_runtime" => {
+                            "默认复用内置轻量签名版（在线新版体积显著增大，如需新版可点击手动替换）"
+                        }
+                        _ => "本地内置工具（无官方直链），支持手动替换",
+                    };
+                    return Some(SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "toolbox".into(),
+                        category: "skipped".into(),
+                        updatable: false,
+                        has_update: false,
+                        status: "local_only".into(),
+                        reason: skip_reason.into(),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: String::new(),
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    });
+                }
+                if tool.get("scrapeOnly").and_then(Value::as_bool).unwrap_or(false) {
+                    return Some(SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "toolbox".into(),
+                        category: "cannot_update".into(),
+                        updatable: false,
+                        has_update: false,
+                        status: "local_only".into(),
+                        reason: "官方网站含下载防护/交互验证，无法自动抓取，可点击打开下载页后手动替换".into(),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: String::new(),
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    });
+                }
+
+                let res = match src_type {
+                    "github_release" => {
+                        let repo = tool.get("repo").and_then(Value::as_str).unwrap_or("");
+                        let regex = tool.get("assetRegex").and_then(Value::as_str).unwrap_or("");
+                        let fb_url = tool
+                            .get("fallbackDirectUrl")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let primary = resolve_github_release_asset(&client, repo, regex)
+                            .await
+                            .map(|asset| {
+                                let (has_upd, reason) = if !has_cache {
+                                    (true, "本地尚未缓存最新版")
+                                } else if let Some(tag) = ver_entry
+                                    .and_then(|e| e.get("tag").and_then(Value::as_str))
+                                    .filter(|s| !s.trim().is_empty())
+                                {
+                                    let diff = test_version_differs(&id, tag, &asset.tag_name);
+                                    (diff, if diff { "检测到新版本" } else { "" })
+                                } else {
+                                    (true, "本地缓存缺少版本记录（建议更新以同步版本状态）")
+                                };
+                                (has_upd, asset.tag_name, reason.to_string())
+                            });
+                        match primary {
+                            Ok(v) => Ok(v),
+                            Err(err) if !fb_url.trim().is_empty() => {
+                                get_remote_head_info(&client, fb_url, 12)
+                                    .await
+                                    .map(|head| {
+                                        let label = head
+                                            .last_modified_utc
+                                            .map(|dt| dt.format("%Y-%m-%d").to_string())
+                                            .unwrap_or_else(|| "fallback".into());
+                                        (
+                                            !has_cache || ver_entry.is_none(),
+                                            label,
+                                            if !has_cache {
+                                                "本地尚未缓存最新版（备用直链可用）".into()
+                                            } else {
+                                                "主源不可用，已探测备用直链".into()
+                                            },
+                                        )
+                                    })
+                                    .map_err(|_| err)
+                            }
+                            Err(err) => Err(err),
+                        }
+                    }
+                    "page_scrape" => {
+                        let page_url = tool.get("pageUrl").and_then(Value::as_str).unwrap_or("");
+                        let link_re = tool.get("linkRegex").and_then(Value::as_str).unwrap_or("");
+                        let base_url = tool.get("baseUrl").and_then(Value::as_str).unwrap_or("");
+                        resolve_scraped_download_url(&client, page_url, link_re, base_url)
+                            .await
+                            .map(|dl_url| {
+                                let leaf = dl_url
+                                    .split('?')
+                                    .next()
+                                    .unwrap_or(&dl_url)
+                                    .rsplit('/')
+                                    .next()
+                                    .unwrap_or("")
+                                    .to_string();
+                                let (has_upd, reason) = if !has_cache {
+                                    (true, "本地尚未缓存最新版")
+                                } else if let Some(prev_file) = ver_entry
+                                    .and_then(|e| e.get("fileName").and_then(Value::as_str))
+                                    .filter(|s| !s.trim().is_empty())
+                                {
+                                    let diff = !prev_file.eq_ignore_ascii_case(&leaf);
+                                    (diff, if diff { "检测到新文件版本" } else { "" })
+                                } else {
+                                    (true, "本地缓存缺少版本记录（建议更新以同步版本状态）")
+                                };
+                                (has_upd, leaf, reason.to_string())
+                            })
+                    }
+                    "direct_url" => {
+                        let url = tool.get("downloadUrl").and_then(Value::as_str).unwrap_or("");
+                        get_remote_head_info(&client, url, 12).await.map(|head| {
+                            let label = head
+                                .last_modified_utc
+                                .map(|dt| dt.format("%Y-%m-%d").to_string())
+                                .or_else(|| {
+                                    (!head.etag.is_empty()).then(|| head.etag.trim_matches('"').to_string())
+                                })
+                                .unwrap_or_else(|| "online".into());
+                            let (has_upd, reason) = if !has_cache {
+                                (true, "本地尚未缓存最新版")
+                            } else {
+                                let mtime = fs::metadata(&cache_dir).and_then(|m| m.modified()).ok();
+                                compare_direct_url_update(url, &head, ver_entry, mtime)
+                            };
+                            (has_upd, label, reason.to_string())
+                        })
+                    }
+                    _ => return None,
+                };
+
+                Some(match res {
+                    Ok((has_upd, remote_ver, reason)) => SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "toolbox".into(),
+                        category: if has_upd { "update_available" } else { "up_to_date" }.into(),
+                        updatable: true,
+                        has_update: has_upd,
+                        status: if has_upd { "update_available" } else { "up_to_date" }.into(),
+                        reason,
+                        local_version: local_ver,
+                        remote_version: remote_ver,
+                        local_file: String::new(),
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    },
+                    Err(err_msg) => SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "toolbox".into(),
+                        category: "cannot_update".into(),
+                        updatable: true,
+                        has_update: false,
+                        status: "check_failed".into(),
+                        reason: format!("检测失败: {err_msg}"),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: String::new(),
+                        error: err_msg,
+                        manual_download_url: manual_url,
+                    },
+                })
+            }
+        }))
+        .buffer_unordered(8);
+
+        tokio::pin!(tb_stream);
+        while let Some(item_opt) = tb_stream.next().await {
+            if let Some(it) = item_opt {
+                if emit_stream {
+                    on_log("stdout", &format_check_item_log(&it));
+                    if let Ok(line) = serde_json::to_string(&it) {
+                        on_log("stdout", &format!("[CHECK_ITEM] {line}"));
+                    }
+                }
+                items.push(it);
+            }
+        }
+    }
+
+    let avail_cnt = items.iter().filter(|x| x.category == "update_available").count();
+    let latest_cnt = items.iter().filter(|x| x.category == "up_to_date").count();
+    let cannot_cnt = items.iter().filter(|x| x.category == "cannot_update").count();
+    let skip_cnt = items.iter().filter(|x| x.category == "skipped").count();
+
+    let summary_obj = json!({
+        "ok": true,
+        "scope": safe_scope,
+        "checkedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string(),
+        "summary": {
+            "total": items.len(),
+            "updateAvailable": avail_cnt,
+            "upToDate": latest_cnt,
+            "cannotUpdate": cannot_cnt,
+            "skipped": skip_cnt
+        },
+        "items": items
+    });
+
+    if emit_stream {
+        on_log(
+            "stdout",
+            &format!(
+                "\n检查完成: 共 {} 项 | 有更新 {avail_cnt} | 已最新 {latest_cnt} | 无法自动更新 {cannot_cnt} | 跳过 {skip_cnt}",
+                items.len()
+            ),
+        );
+        if let Ok(s) = serde_json::to_string(&summary_obj) {
+            on_log("stdout", &format!("[CHECK_SUMMARY] {s}"));
+        }
+    }
+
+    Ok(summary_obj)
+}
+
+pub async fn run_update_packs_async<F>(
+    repo_root: &Path,
+    opts: &UpdatePacksOptions,
+    cancel: Arc<AtomicBool>,
+    mut on_log: F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str),
+{
+    let mut tools = crate::tools::find_workflow_tools(repo_root);
+    let downloads_dir = repo_root.join("downloads");
+    let packs_dir = repo_root.join(r"assets\packs");
+    let reg_dir = repo_root.join(r"runtime\reg");
+    fs::create_dir_all(&downloads_dir).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&packs_dir).map_err(|e| e.to_string())?;
+
+    let client = build_http_client(opts.proxy.as_deref(), 180)?;
+    let only_set = make_only_set(&opts.only);
+    let mut fail_count = 0usize;
+
+    if matches!(opts.target, UpdateTarget::All | UpdateTarget::Tools) {
+        let want_7z = only_set.is_empty() || only_set.contains("7zip") || only_set.contains("7z");
+        let want_wimlib = only_set.is_empty() || only_set.contains("wimlib");
+        let explicit_7z = only_set.contains("7zip") || only_set.contains("7z");
+
+        if want_7z && (tools.seven_zip_path.is_none() || opts.force || explicit_7z) {
+            install_portable_7zip_async(
+                repo_root,
+                &downloads_dir,
+                &client,
+                opts.proxy.as_deref(),
+                opts.force,
+                &mut on_log,
+            )
+            .await?;
+            tools = crate::tools::find_workflow_tools(repo_root);
+        }
+        if want_wimlib {
+            update_wimlib_tool(
+                repo_root,
+                tools.seven_zip_path.as_deref(),
+                &downloads_dir,
+                &client,
+                opts.proxy.as_deref(),
+                opts.force,
+                &mut on_log,
+            )
+            .await?;
+        }
+        if opts.target == UpdateTarget::Tools {
+            on_log("stdout", "\nAll requested tool updates finished.");
+            return Ok(());
+        }
+        tools = crate::tools::find_workflow_tools(repo_root);
+    }
+
+    let sz = tools
+        .seven_zip_path
+        .ok_or_else(|| "未检测到 7z.exe，请先在「环境与设置」中点击一键下载便携版 7-Zip。".to_string())?;
+
+    if matches!(opts.target, UpdateTarget::All | UpdateTarget::CorePacks) {
+        on_log("stdout", "\n=== [CorePacks] Updating WTDR.Pack software packages ===");
+        let catalog = read_yaml_as_json(&repo_root.join(r"catalog\packs-catalog.yaml"))?;
+        let packs = catalog
+            .get("packs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        for meta in packs {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("已取消更新任务。".into());
+            }
+            let id = meta.get("id").and_then(Value::as_str).unwrap_or("");
+            let src_type = meta.get("sourceType").and_then(Value::as_str).unwrap_or("");
+            if matches!(src_type, "esd_legacy" | "esd_legacy_modernized" | "toolbox_builder") {
+                continue;
+            }
+            if !only_set.is_empty() && !only_set.contains(&id.to_ascii_lowercase()) {
+                continue;
+            }
+            let name = meta.get("name").and_then(Value::as_str).unwrap_or(id);
+            let stage_dir = repo_root.join("work").join(format!("_pack_stage_{id}"));
+            if stage_dir.exists() {
+                let _ = fs::remove_dir_all(&stage_dir);
+            }
+            let step_res = async {
+                fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
+                let (mut dl_url, mut file_name, tag_label) = match src_type {
+                    "github_release" => {
+                        let asset = resolve_github_release_asset(
+                            &client,
+                            meta.get("repo").and_then(Value::as_str).unwrap_or(""),
+                            meta.get("assetRegex").and_then(Value::as_str).unwrap_or(""),
+                        )
+                        .await?;
+                        (asset.url, asset.name, asset.tag_name)
+                    }
+                    "page_scrape" => {
+                        let u = resolve_scraped_download_url(
+                            &client,
+                            meta.get("pageUrl").and_then(Value::as_str).unwrap_or(""),
+                            meta.get("linkRegex").and_then(Value::as_str).unwrap_or(""),
+                            meta.get("baseUrl").and_then(Value::as_str).unwrap_or(""),
+                        )
+                        .await?;
+                        let leaf = u
+                            .split('?')
+                            .next()
+                            .unwrap_or(&u)
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("")
+                            .to_string();
+                        (u, leaf.clone(), leaf)
+                    }
+                    "direct_url" => (
+                        meta.get("downloadUrl").and_then(Value::as_str).unwrap_or("").to_string(),
+                        meta.get("fileName").and_then(Value::as_str).unwrap_or("").to_string(),
+                        "latest".to_string(),
+                    ),
+                    _ => return Err(format!("Unsupported sourceType: {src_type}")),
+                };
+
+                let mut dl_path = downloads_dir.join(&file_name);
+                on_log("stdout", &format!("[UPDATE_START] pack:{id}|{name}"));
+                on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ({tag_label})..."));
+
+                if let Err(primary_err) =
+                    http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 180, 2).await
+                {
+                    if let Some(fb) = meta
+                        .get("fallbackDownloadUrl")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        let fb_leaf = fb
+                            .split('?')
+                            .next()
+                            .unwrap_or(fb)
+                            .rsplit('/')
+                            .next()
+                            .unwrap_or("fallback.bin")
+                            .to_string();
+                        on_log("stderr", &format!("  [{id}] Primary URL failed ({primary_err}); trying fallback {fb}"));
+                        dl_url = fb.to_string();
+                        file_name = fb_leaf;
+                        dl_path = downloads_dir.join(&file_name);
+                        http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 180, 2).await?;
+                    } else {
+                        return Err(primary_err);
+                    }
+                }
+
+                let meta_payload = stage_dir.join("@@Pack@@");
+                fs::create_dir_all(&meta_payload).map_err(|e| e.to_string())?;
+                let lower = dl_path.to_string_lossy().to_ascii_lowercase();
+                let mut before_tasks = Vec::new();
+                let mut after_tasks = Vec::new();
+
+                let out_name = if id == "chrome" {
+                    if lower.ends_with(".msi") {
+                        "Chrome_Enterprise_X64_Pack.7z".into()
+                    } else {
+                        "Chrome_Standalone_X64_Pack.7z".into()
+                    }
+                } else {
+                    resolve_core_pack_output_name(&meta, &tag_label, &file_name)?
+                };
+                let run_timing = if meta.get("firstDesktop").and_then(Value::as_bool).unwrap_or(false) {
+                    "2"
+                } else {
+                    ""
+                };
+
+                if id == "vcredist" {
+                    if lower.ends_with(".zip") {
+                        extract_archive_7z(&sz, &dl_path, &meta_payload)?;
+                    } else {
+                        let inner = meta.get("innerExe").and_then(Value::as_str).unwrap_or("VisualCppRedist_AIO_x86_x64.exe");
+                        fs::copy(&dl_path, meta_payload.join(inner)).map_err(|e| e.to_string())?;
+                    }
+                    after_tasks.push("R|VisualCppRedist_AIO_x86_x64.exe|/ai9 /gm2".into());
+                } else if lower.ends_with(".msi") {
+                    fs::copy(&dl_path, meta_payload.join(&file_name)).map_err(|e| e.to_string())?;
+                    let msi_args = meta
+                        .get("msiArgs")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("/qn /norestart");
+                    let safe_msi = sanitize_cmd_token(&file_name, "MSI 文件名", true)?;
+                    let safe_args = sanitize_cmd_token(msi_args, "MSI 参数", false)?;
+                    write_text_gbk(
+                        &meta_payload.join("install_msi.cmd"),
+                        &format!("@echo off\r\nmsiexec.exe /i \"%~dp0{safe_msi}\" {safe_args}\r\n"),
+                    )?;
+                    after_tasks.push("R|install_msi.cmd||1".into());
+                } else {
+                    fs::copy(&dl_path, meta_payload.join(&file_name)).map_err(|e| e.to_string())?;
+                    let silent = meta
+                        .get("silentArgs")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .or_else(|| meta.get("exeFallbackArgs").and_then(Value::as_str))
+                        .unwrap_or("");
+                    if id == "7zip" {
+                        before_tasks.push(format!("R|{file_name}|{silent}"));
+                        let ext_reg = reg_dir.join("7zip_ext.reg");
+                        if ext_reg.is_file() {
+                            fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
+                            before_tasks.push("R|ext.reg".into());
+                        }
+                    } else {
+                        after_tasks.push(format!("R|{file_name}|{silent}"));
+                    }
+                }
+
+                let staged_out = packs_dir.join(format!(".{out_name}.{}.tmp", std::process::id()));
+                new_wtdr_pack(
+                    &stage_dir,
+                    &staged_out,
+                    name,
+                    &sz,
+                    "",
+                    "X64",
+                    "",
+                    run_timing,
+                    &before_tasks,
+                    &after_tasks,
+                )?;
+                let out_path = commit_staged_pack(
+                    &packs_dir,
+                    &staged_out,
+                    &out_name,
+                    meta.get("packFilePattern").and_then(Value::as_str).unwrap_or(""),
+                )?;
+
+                let mut entry = json!({
+                    "source": "auto",
+                    "url": dl_url,
+                    "tag": tag_label,
+                    "fileName": out_name,
+                    "sizeBytes": fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0),
+                    "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+                });
+                if src_type == "direct_url" {
+                    if let Ok(hd) = get_remote_head_info(&client, &dl_url, 10).await {
+                        entry["etag"] = json!(hd.etag);
+                        entry["lastModified"] = json!(hd.last_modified);
+                        entry["contentLength"] = json!(hd.content_length);
+                    }
+                }
+                set_pack_version_entry(repo_root, id, entry)?;
+                on_log("stdout", &format!("  OK [{id}] -> {out_name}"));
+                on_log("stdout", &format!("[UPDATE_OK] pack:{id}|{out_name}"));
+                Ok::<(), String>(())
+            }
+            .await;
+
+            let _ = fs::remove_dir_all(&stage_dir);
+            if let Err(e) = step_res {
+                fail_count += 1;
+                let one_line = e.replace(['\r', '\n'], " ");
+                on_log("stderr", &format!("  FAILED [{id}]: {one_line}"));
+                on_log("stdout", &format!("[UPDATE_FAIL] pack:{id}|{one_line}"));
+            }
+        }
+    }
+
+    if matches!(opts.target, UpdateTarget::All | UpdateTarget::Toolbox) {
+        on_log("stdout", "\n=== [Toolbox] Updating enabled updatable tools & rebuilding pack ===");
+        let tb_catalog = load_effective_toolbox_catalog(repo_root)?;
+        let cache_root = repo_root.join(r"assets\toolbox-cache");
+        fs::create_dir_all(&cache_root).map_err(|e| e.to_string())?;
+        let mut updated = 0usize;
+        let mut fallback = 0usize;
+
+        if opts.skip_download {
+            on_log("stdout", "  -- skip-download specified; rebuilding toolbox pack from local cache, legacy ESD & custom imports.");
+        } else {
+            let tools_list = tb_catalog
+                .get("tools")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            for tool in tools_list {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err("已取消更新任务。".into());
+                }
+                if !tool.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
+                    continue;
+                }
+                let id = tool.get("id").and_then(Value::as_str).unwrap_or("");
+                if !only_set.is_empty() && !only_set.contains(&id.to_ascii_lowercase()) {
+                    continue;
+                }
+                let src_type = tool.get("sourceType").and_then(Value::as_str).unwrap_or("");
+                if matches!(
+                    src_type,
+                    "esd_legacy" | "built_in_script" | "user_imported" | "local_runtime"
+                ) {
+                    continue;
+                }
+                if tool.get("scrapeOnly").and_then(Value::as_bool).unwrap_or(false) {
+                    fallback += 1;
+                    on_log("stdout", &format!("  -- [{id}] No reliable direct download link; using local copy."));
+                    continue;
+                }
+                let name = tool.get("name").and_then(Value::as_str).unwrap_or(id);
+                let tool_cache = cache_root.join(id);
+                let tmp_ext = repo_root.join("work").join(format!("_tb_dl_{id}"));
+                if tmp_ext.exists() {
+                    let _ = fs::remove_dir_all(&tmp_ext);
+                }
+
+                let step_res = async {
+                    fs::create_dir_all(&tmp_ext).map_err(|e| e.to_string())?;
+                    let fb_direct = tool
+                        .get("fallbackDirectUrl")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty());
+
+                    let resolved = match src_type {
+                        "github_release" => resolve_github_release_asset(
+                            &client,
+                            tool.get("repo").and_then(Value::as_str).unwrap_or(""),
+                            tool.get("assetRegex").and_then(Value::as_str).unwrap_or(""),
+                        )
+                        .await
+                        .map(|asset| (asset.url, asset.name, asset.tag_name)),
+                        "page_scrape" => resolve_scraped_download_url(
+                            &client,
+                            tool.get("pageUrl").and_then(Value::as_str).unwrap_or(""),
+                            tool.get("linkRegex").and_then(Value::as_str).unwrap_or(""),
+                            tool.get("baseUrl").and_then(Value::as_str).unwrap_or(""),
+                        )
+                        .await
+                        .map(|u| {
+                            let mut leaf = u
+                                .split('?')
+                                .next()
+                                .unwrap_or(&u)
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or("")
+                                .to_string();
+                            let ll = leaf.to_ascii_lowercase();
+                            if leaf.is_empty()
+                                || !(ll.ends_with(".zip") || ll.ends_with(".7z") || ll.ends_with(".exe"))
+                            {
+                                leaf = format!("{id}.zip");
+                            }
+                            (u, leaf.clone(), leaf)
+                        }),
+                        "direct_url" => Ok((
+                            tool.get("downloadUrl").and_then(Value::as_str).unwrap_or("").to_string(),
+                            tool.get("fileName").and_then(Value::as_str).unwrap_or("").to_string(),
+                            String::new(),
+                        )),
+                        _ => Err(format!("Unsupported sourceType: {src_type}")),
+                    };
+
+                    let (mut dl_url, mut file_name, mut tb_tag) = match resolved {
+                        Ok(v) => v,
+                        Err(primary_err) => {
+                            if let Some(fb) = fb_direct {
+                                let fb_leaf = fb
+                                    .split('?')
+                                    .next()
+                                    .unwrap_or(fb)
+                                    .rsplit('/')
+                                    .next()
+                                    .unwrap_or("fallback.exe")
+                                    .to_string();
+                                on_log("stderr", &format!("  [{id}] Primary source failed ({primary_err}); trying fallbackDirectUrl {fb}"));
+                                (fb.to_string(), fb_leaf.clone(), fb_leaf)
+                            } else {
+                                return Err(primary_err);
+                            }
+                        }
+                    };
+
+                    if file_name.is_empty() {
+                        file_name = format!("{id}.bin");
+                    }
+                    let mut dl_path = downloads_dir.join(format!("tb_{id}_{file_name}"));
+                    on_log("stdout", &format!("[UPDATE_START] toolbox:{id}|{name}"));
+                    on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ..."));
+                    if let Err(dl_err) =
+                        http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 120, 2).await
+                    {
+                        if let Some(fb) = fb_direct.filter(|u| !u.eq_ignore_ascii_case(&dl_url)) {
+                            let fb_leaf = fb
+                                .split('?')
+                                .next()
+                                .unwrap_or(fb)
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or("fallback.exe")
+                                .to_string();
+                            on_log("stderr", &format!("  [{id}] Primary download failed ({dl_err}); trying fallbackDirectUrl {fb}"));
+                            dl_url = fb.to_string();
+                            file_name = fb_leaf.clone();
+                            tb_tag = fb_leaf;
+                            dl_path = downloads_dir.join(format!("tb_{id}_{file_name}"));
+                            http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 120, 2).await?;
+                        } else {
+                            return Err(dl_err);
+                        }
+                    }
+
+                    let dl_lower = dl_path.to_string_lossy().to_ascii_lowercase();
+                    if dl_lower.ends_with(".zip") || dl_lower.ends_with(".7z") {
+                        extract_archive_7z(&sz, &dl_path, &tmp_ext)?;
+                        let target_exe = tool.get("targetExe").and_then(Value::as_str);
+                        flatten_single_wrapper_dir(&tmp_ext, target_exe)?;
+                    } else if dl_lower.ends_with(".exe") {
+                        if !is_downloaded_file_not_html(&dl_path) {
+                            let _ = fs::remove_file(&dl_path);
+                            return Err("Downloaded file appears to be HTML rather than an executable.".into());
+                        }
+                        let dst_name = if id == "rufus" {
+                            "rufus.exe"
+                        } else {
+                            tool.get("targetExe")
+                                .and_then(Value::as_str)
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or(&file_name)
+                        };
+                        let dst_path = tmp_ext.join(dst_name);
+                        ensure_parent_dir(&dst_path)?;
+                        fs::copy(&dl_path, &dst_path).map_err(|e| e.to_string())?;
+                    }
+
+                    if fs::read_dir(&tmp_ext)
+                        .map(|mut rd| rd.next().is_none())
+                        .unwrap_or(true)
+                    {
+                        return Err(format!("Staged extraction produced zero files for {id}."));
+                    }
+
+                    if tool_cache.exists() {
+                        fs::remove_dir_all(&tool_cache).map_err(|e| e.to_string())?;
+                    }
+                    fs::create_dir_all(&tool_cache).map_err(|e| e.to_string())?;
+                    for entry in fs::read_dir(&tmp_ext).map_err(|e| e.to_string())?.flatten() {
+                        fs::rename(entry.path(), tool_cache.join(entry.file_name()))
+                            .map_err(|e| e.to_string())?;
+                    }
+
+                    let mut entry = json!({
+                        "source": "auto",
+                        "url": dl_url,
+                        "tag": tb_tag,
+                        "fileName": file_name,
+                        "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+                    });
+                    if src_type == "direct_url" {
+                        if let Ok(hd) = get_remote_head_info(&client, &dl_url, 10).await {
+                            entry["etag"] = json!(hd.etag);
+                            entry["lastModified"] = json!(hd.last_modified);
+                            entry["contentLength"] = json!(hd.content_length);
+                        }
+                    }
+                    set_toolbox_version_entry(repo_root, id, entry)?;
+                    on_log("stdout", &format!("  OK [{id}] updated in cache."));
+                    on_log("stdout", &format!("[UPDATE_OK] toolbox:{id}|{file_name}"));
+                    Ok::<(), String>(())
+                }
+                .await;
+
+                let _ = fs::remove_dir_all(&tmp_ext);
+                match step_res {
+                    Ok(()) => updated += 1,
+                    Err(e) => {
+                        fallback += 1;
+                        fail_count += 1;
+                        let one_line = e.replace(['\r', '\n'], " ");
+                        on_log("stderr", &format!("  [{id}] update failed ({one_line}); keeping existing cache or local copy."));
+                        on_log("stdout", &format!("[UPDATE_FAIL] toolbox:{id}|{one_line}"));
+                    }
+                }
+            }
+        }
+
+        on_log("stdout", &format!("\n  >> Rebuilding WindsysTool_Custom_X64_Pack.7z (updated={updated}, fallback/skipped={fallback})..."));
+        let out_pack = packs_dir.join("WindsysTool_Custom_X64_Pack.7z");
+        let res = build_custom_toolbox_pack(&tb_catalog, repo_root, &sz, &out_pack, &mut on_log)?;
+        let sz_mb = fs::metadata(&res.output_path).map(|m| m.len()).unwrap_or(0) as f64 / 1_048_576.0;
+        on_log("stdout", &format!("  OK WindsysTool_Custom_X64_Pack.7z built ({sz_mb:.2} MB, {} tools included)", res.included));
+        if !res.skipped.is_empty() {
+            on_log("stderr", &format!("  Skipped (missing files): {}", res.skipped.join(", ")));
+        }
+    }
+
+    if !only_set.is_empty() && fail_count > 0 {
+        return Err(format!("Update-Packs finished with {fail_count} targeted failure(s)."));
+    }
+    on_log("stdout", "\nAll requested Update-Packs operations finished.");
+    Ok(())
+}
+
+fn extract_zip_builtin(
+    zip_path: &Path,
+    dest_dir: &Path,
+    seven_zip: Option<&Path>,
+) -> Result<(), String> {
+    if let Some(sz) = seven_zip.filter(|p| p.is_file()) {
+        return extract_archive_7z(sz, zip_path, dest_dir);
+    }
+    fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
+    let zp = strip_win_verbatim_prefix(zip_path).replace('\'', "''");
+    let dp = strip_win_verbatim_prefix(dest_dir).replace('\'', "''");
+    let out = silent_command("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-Command",
+            &format!("Expand-Archive -LiteralPath '{zp}' -DestinationPath '{dp}' -Force"),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Failed invoking PowerShell Expand-Archive: {e}"))?;
+    if !out.status.success() {
+        let err = crate::encoding::decode_text_auto(&out.stderr).trim().to_string();
+        return Err(format!("Expand-Archive failed: {err}"));
+    }
+    Ok(())
+}
+
+async fn install_portable_7zip_async<F>(
+    repo_root: &Path,
+    downloads_dir: &Path,
+    client: &Client,
+    proxy: Option<&str>,
+    force: bool,
+    on_log: &mut F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str),
+{
+    on_log("stdout", "\n=== [Tools] Installing portable 7-Zip (x64) ===");
+    let existing = crate::tools::find_workflow_tools(repo_root).seven_zip_path;
+    if let Some(ref exe) = existing {
+        if !force {
+            let ver = get_tool_version_line(exe, &[]).unwrap_or_default();
+            on_log("stdout", &format!("  OK Already installed: {} ({ver})", exe.display()));
+            return Ok(());
+        }
+    }
+
+    let asset = resolve_github_release_asset(client, "ip7z/7zip", r"^7z\d+-x64\.msi$").await?;
+    let msi_path = downloads_dir.join(&asset.name);
+    on_log(
+        "stdout",
+        &format!("  >> Downloading {} ({}) ...", asset.name, asset.tag_name),
+    );
+    http_download_file(client, &asset.url, &msi_path, proxy, 180, 2).await?;
+
+    let stage_dir = repo_root
+        .join("work")
+        .join(format!("_7z_stage_{}", std::process::id()));
+    if stage_dir.exists() {
+        let _ = fs::remove_dir_all(&stage_dir);
+    }
+    fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
+
+    let msi_str = strip_win_verbatim_prefix(&msi_path);
+    let stage_str = strip_win_verbatim_prefix(&stage_dir)
+        .trim_end_matches(['\\', '/'])
+        .to_string();
+    let extract_res = (|| -> Result<(), String> {
+        let mut cmd = silent_command("msiexec.exe");
+        cmd.args(["/a", &msi_str, "/qn"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.raw_arg(format!("TARGETDIR=\"{stage_str}\""));
+        }
+        #[cfg(not(windows))]
+        {
+            cmd.arg(format!("TARGETDIR={stage_str}"));
+        }
+        let out = cmd
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Failed invoking msiexec.exe: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "msiexec administrative extract failed (exit {:?})",
+                out.status.code()
+            ));
+        }
+
+        let mut exe_src = None;
+        let mut dll_src = None;
+        for entry in WalkDir::new(&stage_dir).into_iter().filter_map(Result::ok) {
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name == "7z.exe" && exe_src.is_none() {
+                exe_src = Some(entry.path().to_path_buf());
+            } else if name == "7z.dll" && dll_src.is_none() {
+                dll_src = Some(entry.path().to_path_buf());
+            }
+        }
+        let exe_src = exe_src.ok_or_else(|| "Extracted 7-Zip MSI missing 7z.exe".to_string())?;
+        let target_dir = repo_root.join(r"tools\7zip");
+        fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+        let dst_exe = target_dir.join("7z.exe");
+        fs::copy(&exe_src, &dst_exe).map_err(|e| e.to_string())?;
+        if let Some(dll) = dll_src {
+            fs::copy(&dll, target_dir.join("7z.dll")).map_err(|e| e.to_string())?;
+        }
+        let ver = get_tool_version_line(&dst_exe, &[]).unwrap_or_default();
+        on_log("stdout", &format!("  OK Installed portable 7-Zip: {ver}"));
+        Ok(())
+    })();
+
+    let _ = fs::remove_dir_all(&stage_dir);
+    extract_res
+}
+
+async fn update_wimlib_tool<F>(
+    repo_root: &Path,
+    sz: Option<&Path>,
+    downloads_dir: &Path,
+    client: &Client,
+    proxy: Option<&str>,
+    force: bool,
+    on_log: &mut F,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str),
+{
+    on_log("stdout", "\n=== [Tools] Updating portable wimlib-imagex ===");
+    let wimlib_dir = repo_root.join(r"tools\wimlib");
+    let wimlib_exe = wimlib_dir.join("wimlib-imagex.exe");
+    if wimlib_exe.is_file() && !force {
+        let ver = get_tool_version_line(&wimlib_exe, &["--version"]).unwrap_or_default();
+        on_log("stdout", &format!("  OK Already installed: {ver}"));
+        return Ok(());
+    }
+    let html = http_get_text(client, "https://wimlib.net/", None).await?;
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let caps = RE
+        .get_or_init(|| Regex::new(r#"href="(downloads/wimlib-[0-9.]+-windows-x86_64-bin\.zip)""#).unwrap())
+        .captures(&html)
+        .ok_or_else(|| "Could not locate latest wimlib x86_64 zip URL on https://wimlib.net/".to_string())?;
+    let dl_url = format!("https://wimlib.net/{}", &caps[1]);
+    let file_name = caps[1].rsplit('/').next().unwrap_or("wimlib.zip");
+    let zip_path = downloads_dir.join(file_name);
+    on_log("stdout", &format!("  >> Downloading {dl_url} ..."));
+    http_download_file(client, &dl_url, &zip_path, proxy, 180, 2).await?;
+
+    let stage_dir = repo_root
+        .join("work")
+        .join(format!("_wimlib_stage_{}", std::process::id()));
+    if stage_dir.exists() {
+        let _ = fs::remove_dir_all(&stage_dir);
+    }
+    let stage_res = (|| -> Result<(), String> {
+        extract_zip_builtin(&zip_path, &stage_dir, sz)?;
+        let staged_exe = stage_dir.join("wimlib-imagex.exe");
+        let src_dir = if staged_exe.is_file() {
+            stage_dir.clone()
+        } else {
+            WalkDir::new(&stage_dir)
+                .into_iter()
+                .filter_map(Result::ok)
+                .find(|e| {
+                    e.file_type().is_file()
+                        && e.file_name()
+                            .to_string_lossy()
+                            .eq_ignore_ascii_case("wimlib-imagex.exe")
+                })
+                .and_then(|e| e.path().parent().map(Path::to_path_buf))
+                .ok_or_else(|| "Extracted wimlib archive missing wimlib-imagex.exe".to_string())?
+        };
+        if wimlib_dir.exists() {
+            fs::remove_dir_all(&wimlib_dir).map_err(|e| e.to_string())?;
+        }
+        fs::create_dir_all(&wimlib_dir).map_err(|e| e.to_string())?;
+        for entry in fs::read_dir(&src_dir).map_err(|e| e.to_string())?.flatten() {
+            fs::rename(entry.path(), wimlib_dir.join(entry.file_name()))
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir_all(&stage_dir);
+    stage_res?;
+    let ver = get_tool_version_line(&wimlib_exe, &["--version"]).unwrap_or_default();
+    on_log("stdout", &format!("  OK Installed: {ver}"));
+    Ok(())
+}
+
+pub fn import_local_tool_binary(
+    repo_root: &Path,
+    tool_id: &str,
+    source_path: &Path,
+) -> Result<Value, String> {
+    if !source_path.is_file() {
+        return Err(format!("文件不存在: {}", source_path.display()));
+    }
+    let ext = source_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if ext != "exe" {
+        return Err("请选择有效的 .exe 可执行文件。".into());
+    }
+
+    let id_norm = tool_id.trim().to_ascii_lowercase();
+    let dst = match id_norm.as_str() {
+        "oscdimg" => {
+            let dir = repo_root.join(r"tools\oscdimg");
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let dst = dir.join("oscdimg.exe");
+            fs::copy(source_path, &dst).map_err(|e| e.to_string())?;
+            dst
+        }
+        "7zip" | "7z" => {
+            let dir = repo_root.join(r"tools\7zip");
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let dst = dir.join("7z.exe");
+            fs::copy(source_path, &dst).map_err(|e| e.to_string())?;
+            if let Some(parent) = source_path.parent() {
+                let dll = parent.join("7z.dll");
+                if dll.is_file() {
+                    fs::copy(&dll, dir.join("7z.dll")).map_err(|e| e.to_string())?;
+                }
+            }
+            dst
+        }
+        "wimlib" => {
+            let dir = repo_root.join(r"tools\wimlib");
+            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let dst = dir.join("wimlib-imagex.exe");
+            fs::copy(source_path, &dst).map_err(|e| e.to_string())?;
+            if let Some(parent) = source_path.parent() {
+                if let Ok(rd) = fs::read_dir(parent) {
+                    for entry in rd.flatten() {
+                        let p = entry.path();
+                        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                        if p.is_file() && name.starts_with("libwim") && name.ends_with(".dll") {
+                            fs::copy(&p, dir.join(entry.file_name())).map_err(|e| e.to_string())?;
+                        }
+                    }
+                }
+            }
+            dst
+        }
+        other => return Err(format!("不支持导入的工具标识: {other}")),
+    };
+
+    Ok(json!({
+        "ok": true,
+        "toolId": id_norm,
+        "path": strip_win_verbatim_prefix(&dst)
+    }))
+}
+
+pub fn replace_core_pack_from_file(
+    repo_root: &Path,
+    pack_id: &str,
+    source_path: &Path,
+    silent_args: Option<&str>,
+    seven_zip_path: Option<&Path>,
+) -> Result<Value, String> {
+    if !source_path.is_file() {
+        return Err(format!("Source file not found: {}", source_path.display()));
+    }
+    let sz_owned;
+    let sz = match seven_zip_path {
+        Some(p) if p.is_file() => p,
+        _ => {
+            sz_owned = crate::tools::find_workflow_tools(repo_root)
+                .seven_zip_path
+                .ok_or_else(|| "7z.exe is required to repackage WTDR.Pack.".to_string())?;
+            &sz_owned
+        }
+    };
+
+    let catalog = read_yaml_as_json(&repo_root.join(r"catalog\packs-catalog.yaml"))?;
+    let meta = catalog
+        .get("packs")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .find(|p| p.get("id").and_then(Value::as_str).unwrap_or("").eq_ignore_ascii_case(pack_id))
+        })
+        .ok_or_else(|| format!("Unknown core pack ID: {pack_id}"))?;
+    if pack_id.eq_ignore_ascii_case("windsystool") {
+        return Err(
+            "WindsysTool is built from individual toolbox items; replace individual tools in the Toolbox tab instead.".into(),
+        );
+    }
+
+    let id = meta.get("id").and_then(Value::as_str).unwrap_or(pack_id);
+    let packs_dir = repo_root.join(r"assets\packs");
+    let reg_dir = repo_root.join(r"runtime\reg");
+    fs::create_dir_all(&packs_dir).map_err(|e| e.to_string())?;
+
+    let leaf = source_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_string();
+    let ext = source_path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| format!(".{}", s.to_ascii_lowercase()))
+        .unwrap_or_default();
+    let pattern = meta.get("packFilePattern").and_then(Value::as_str).unwrap_or("");
+    let default_out = meta.get("defaultPackFile").and_then(Value::as_str).unwrap_or("");
+    let run_timing = if meta.get("firstDesktop").and_then(Value::as_bool).unwrap_or(false) {
+        "2"
+    } else {
+        ""
+    };
+
+    // Case 1: Pre-built WTDR.Pack .7z
+    if ext == ".7z" {
+        let out = silent_command(sz)
+            .args(["l", "-sccUTF-8"])
+            .arg(source_path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| e.to_string())?;
+        let listing = format!(
+            "{}\n{}",
+            crate::encoding::decode_text_auto(&out.stdout),
+            crate::encoding::decode_text_auto(&out.stderr)
+        );
+        static PACK_INI_RE: OnceLock<Regex> = OnceLock::new();
+        if !PACK_INI_RE
+            .get_or_init(|| Regex::new(r"(?i)@@Pack@@[\\/]Config\.ini").unwrap())
+            .is_match(&listing)
+        {
+            return Err(
+                "Selected .7z archive does not contain @@Pack@@\\Config.ini (not a valid WTDR.Pack).".into(),
+            );
+        }
+        let out_name = if wildcard_match(&leaf, pattern) {
+            leaf.clone()
+        } else {
+            default_out.to_string()
+        };
+        let staged_out = packs_dir.join(format!(".{out_name}.{}.tmp", std::process::id()));
+        fs::copy(source_path, &staged_out).map_err(|e| e.to_string())?;
+        let out_path = commit_staged_pack(&packs_dir, &staged_out, &out_name, pattern)?;
+        set_pack_version_entry(
+            repo_root,
+            id,
+            json!({
+                "source": "manual",
+                "fileName": out_name,
+                "originalFile": leaf,
+                "tag": extract_version_from_file_name(pack_id, &leaf),
+                "sizeBytes": fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0),
+                "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+            }),
+        )?;
+        return Ok(json!({
+            "ok": true,
+            "id": id,
+            "file": out_name,
+            "path": strip_win_verbatim_prefix(&out_path),
+            "source": "manual_wtdr_pack"
+        }));
+    }
+
+    if !matches!(ext.as_str(), ".exe" | ".msi" | ".zip") {
+        return Err(format!(
+            "Unsupported file type '{ext}' for core pack replacement. Supported: .exe, .msi, .zip, or WTDR .7z."
+        ));
+    }
+
+    let stage_dir = repo_root
+        .join("work")
+        .join(format!("_replace_pack_{id}_{}", Local::now().format("%Y%m%d%H%M%S")));
+    let meta_payload = stage_dir.join("@@Pack@@");
+    fs::create_dir_all(&meta_payload).map_err(|e| e.to_string())?;
+
+    let result = (|| -> Result<Value, String> {
+        let main_file = if ext == ".zip" {
+            extract_archive_7z(sz, source_path, &meta_payload)?;
+            if pack_id.eq_ignore_ascii_case("vcredist") {
+                meta.get("innerExe")
+                    .and_then(Value::as_str)
+                    .unwrap_or("VisualCppRedist_AIO_x86_x64.exe")
+                    .to_string()
+            } else {
+                let mut cands: Vec<(u64, String)> = WalkDir::new(&meta_payload)
+                    .into_iter()
+                    .filter_map(Result::ok)
+                    .filter(|e| {
+                        if !e.file_type().is_file() {
+                            return false;
+                        }
+                        let ex = e
+                            .path()
+                            .extension()
+                            .and_then(|s| s.to_str())
+                            .map(|s| s.to_ascii_lowercase())
+                            .unwrap_or_default();
+                        ex == "msi" || ex == "exe"
+                    })
+                    .filter_map(|e| {
+                        let rel = e.path().strip_prefix(&meta_payload).ok()?;
+                        Some((
+                            e.metadata().map(|m| m.len()).unwrap_or(0),
+                            rel.to_string_lossy().replace('/', "\\"),
+                        ))
+                    })
+                    .collect();
+                cands.sort_by(|a, b| b.0.cmp(&a.0));
+                cands
+                    .into_iter()
+                    .next()
+                    .map(|x| x.1)
+                    .ok_or_else(|| "Zip archive contains no .exe or .msi installer.".to_string())?
+            }
+        } else {
+            let dest_name = if pack_id.eq_ignore_ascii_case("vcredist") && ext == ".exe" {
+                meta.get("innerExe")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&leaf)
+            } else {
+                &leaf
+            };
+            fs::copy(source_path, meta_payload.join(dest_name)).map_err(|e| e.to_string())?;
+            dest_name.to_string()
+        };
+
+        let main_lower = main_file.to_ascii_lowercase();
+        let mut before_tasks = Vec::new();
+        let mut after_tasks = Vec::new();
+        let used_args: String;
+
+        if pack_id.eq_ignore_ascii_case("vcredist") {
+            after_tasks.push(format!("R|{main_file}|/ai9 /gm2"));
+            used_args = "/ai9 /gm2".into();
+        } else if main_lower.ends_with(".msi") {
+            let msi_args = silent_args
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| meta.get("msiArgs").and_then(Value::as_str).filter(|s| !s.trim().is_empty()))
+                .unwrap_or("/qn /norestart");
+            used_args = msi_args.to_string();
+            let safe_main = sanitize_cmd_token(&main_file, "MSI 文件名", true)?;
+            let safe_args = sanitize_cmd_token(msi_args, "MSI 参数", false)?;
+            write_text_gbk(
+                &meta_payload.join("install_msi.cmd"),
+                &format!("@echo off\r\nmsiexec.exe /i \"%~dp0{safe_main}\" {safe_args}\r\n"),
+            )?;
+            after_tasks.push("R|install_msi.cmd||1".into());
+        } else {
+            let resolved_args = silent_args
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .or_else(|| {
+                    meta.get("silentArgs")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string)
+                })
+                .or_else(|| {
+                    meta.get("exeFallbackArgs")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| {
+                    inspect_software_import_source(&meta_payload.join(&main_file), Some(sz))
+                        .map(|i| i.SuggestedSilentArgs)
+                        .unwrap_or_default()
+                });
+            used_args = resolved_args.clone();
+
+            if pack_id.eq_ignore_ascii_case("7zip") {
+                before_tasks.push(format!("R|{main_file}|{resolved_args}"));
+                let ext_reg = reg_dir.join("7zip_ext.reg");
+                if ext_reg.is_file() {
+                    fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
+                    before_tasks.push("R|ext.reg".into());
+                }
+            } else if resolved_args.contains(['"', '<', '>', '|', '&'])
+                || main_file.contains(['\\', '/'])
+            {
+                let safe_main = sanitize_cmd_token(&main_file, "主安装文件名", true)?;
+                let safe_args = sanitize_cmd_token(&resolved_args, "静默参数", false)?;
+                write_text_gbk(
+                    &meta_payload.join("install.cmd"),
+                    &format!("@echo off\r\n\"%~dp0{safe_main}\" {safe_args}\r\n"),
+                )?;
+                after_tasks.push("R|install.cmd||1".into());
+            } else {
+                after_tasks.push(format!("R|{main_file}|{resolved_args}"));
+            }
+        }
+
+        let ver_token = extract_version_from_file_name(pack_id, &leaf);
+        let out_name = if pack_id.eq_ignore_ascii_case("chrome") {
+            let cand = if main_lower.ends_with(".msi") {
+                "Chrome_Enterprise_X64_Pack.7z"
+            } else {
+                "Chrome_Standalone_X64_Pack.7z"
+            };
+            if wildcard_match(cand, pattern) {
+                cand.to_string()
+            } else {
+                default_out.to_string()
+            }
+        } else {
+            resolve_core_pack_output_name(meta, &ver_token, &leaf)?
+        };
+
+        let staged_out = packs_dir.join(format!(".{out_name}.{}.tmp", std::process::id()));
+        new_wtdr_pack(
+            &stage_dir,
+            &staged_out,
+            meta.get("name").and_then(Value::as_str).unwrap_or(id),
+            sz,
+            "",
+            "X64",
+            "",
+            run_timing,
+            &before_tasks,
+            &after_tasks,
+        )?;
+        let out_path = commit_staged_pack(&packs_dir, &staged_out, &out_name, pattern)?;
+
+        set_pack_version_entry(
+            repo_root,
+            id,
+            json!({
+                "source": "manual",
+                "fileName": out_name,
+                "originalFile": leaf,
+                "tag": ver_token,
+                "silentArgs": used_args,
+                "sizeBytes": fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0),
+                "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+            }),
+        )?;
+
+        Ok(json!({
+            "ok": true,
+            "id": id,
+            "file": out_name,
+            "path": strip_win_verbatim_prefix(&out_path),
+            "source": "manual_repackaged",
+            "mainFile": main_file
+        }))
+    })();
+
+    let _ = fs::remove_dir_all(&stage_dir);
+    result
+}
+
+pub fn replace_toolbox_tool_from_file(
+    repo_root: &Path,
+    tool_id: &str,
+    source_path: &Path,
+    seven_zip_path: Option<&Path>,
+) -> Result<Value, String> {
+    if !source_path.exists() {
+        return Err(format!("Source path not found: {}", source_path.display()));
+    }
+    let tb_catalog = load_effective_toolbox_catalog(repo_root)?;
+    let tool = tb_catalog
+        .get("tools")
+        .and_then(Value::as_array)
+        .and_then(|arr| {
+            arr.iter()
+                .find(|t| t.get("id").and_then(Value::as_str).unwrap_or("").eq_ignore_ascii_case(tool_id))
+        })
+        .ok_or_else(|| format!("Unknown toolbox tool ID: {tool_id}"))?;
+    let src_type = tool.get("sourceType").and_then(Value::as_str).unwrap_or("");
+    if src_type == "built_in_script" {
+        return Err(format!(
+            "Built-in PowerShell script '{tool_id}' cannot be replaced with an external binary."
+        ));
+    }
+
+    let id = tool.get("id").and_then(Value::as_str).unwrap_or(tool_id);
+    // For user_imported entries, update assets/toolbox-custom/<customRelPath> directly so rebuild picks it up
+    let tool_dest = if src_type == "user_imported" {
+        let rel = tool
+            .get("customRelPath")
+            .and_then(Value::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(id);
+        let custom_root = repo_root.join(r"assets\toolbox-custom");
+        fs::create_dir_all(&custom_root).map_err(|e| e.to_string())?;
+        custom_root.join(rel)
+    } else {
+        let cache_root = repo_root.join(r"assets\toolbox-cache");
+        fs::create_dir_all(&cache_root).map_err(|e| e.to_string())?;
+        cache_root.join(id)
+    };
+    let tmp_dir = repo_root
+        .join("work")
+        .join(format!("_replace_tb_{id}_{}", Local::now().format("%Y%m%d%H%M%S")));
+    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+
+    let result = (|| -> Result<Value, String> {
+        let leaf = source_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        if source_path.is_dir() {
+            copy_dir_recursive(source_path, &tmp_dir)?;
+        } else {
+            let ext = source_path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if ext == "zip" || ext == "7z" {
+                let sz_owned;
+                let sz = match seven_zip_path {
+                    Some(p) if p.is_file() => p,
+                    _ => {
+                        sz_owned = crate::tools::find_workflow_tools(repo_root)
+                            .seven_zip_path
+                            .ok_or_else(|| "7z.exe is required to extract archive.".to_string())?;
+                        &sz_owned
+                    }
+                };
+                extract_archive_7z(sz, source_path, &tmp_dir)?;
+                flatten_single_wrapper_dir(&tmp_dir, tool.get("targetExe").and_then(Value::as_str))?;
+            } else if matches!(ext.as_str(), "exe" | "msi" | "bat" | "cmd") {
+                let target_exe_raw = tool
+                    .get("targetExe")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let dst_rel = match target_exe_raw {
+                    Some(te) => {
+                        let te_path = Path::new(te);
+                        let te_ext = te_path
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .map(|s| s.to_ascii_lowercase())
+                            .unwrap_or_default();
+                        if te_ext == ext {
+                            PathBuf::from(te)
+                        } else if let Some(parent) = te_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                            // Never corrupt a .msi/.bat/.cmd by renaming it to .exe; keep its real extension.
+                            parent.join(&leaf)
+                        } else {
+                            PathBuf::from(&leaf)
+                        }
+                    }
+                    None => PathBuf::from(&leaf),
+                };
+                let dst_path = tmp_dir.join(dst_rel);
+                ensure_parent_dir(&dst_path)?;
+                fs::copy(source_path, &dst_path).map_err(|e| e.to_string())?;
+            } else {
+                return Err(format!(
+                    "Unsupported file type '.{ext}'. Supported: folder, .zip, .7z, .exe, .msi, .bat, or .cmd."
+                ));
+            }
+        }
+
+        if fs::read_dir(&tmp_dir)
+            .map(|mut rd| rd.next().is_none())
+            .unwrap_or(true)
+        {
+            return Err("Replacement source produced zero files.".into());
+        }
+
+        if tool_dest.exists() {
+            fs::remove_dir_all(&tool_dest).map_err(|e| e.to_string())?;
+        }
+        fs::create_dir_all(&tool_dest).map_err(|e| e.to_string())?;
+        for entry in fs::read_dir(&tmp_dir).map_err(|e| e.to_string())?.flatten() {
+            fs::rename(entry.path(), tool_dest.join(entry.file_name()))
+                .map_err(|e| e.to_string())?;
+        }
+        if src_type == "user_imported" {
+            let stale_cache = repo_root.join(r"assets\toolbox-cache").join(id);
+            if stale_cache.exists() {
+                let _ = fs::remove_dir_all(&stale_cache);
+            }
+        }
+
+        set_toolbox_version_entry(
+            repo_root,
+            id,
+            json!({
+                "source": "manual",
+                "fileName": leaf,
+                "tag": extract_version_from_file_name(tool_id, &leaf),
+                "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+            }),
+        )?;
+
+        Ok(json!({
+            "ok": true,
+            "id": id,
+            "cacheDir": strip_win_verbatim_prefix(&tool_dest),
+            "source": "manual",
+            "file": leaf
+        }))
+    })();
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn normalizes_7zip_and_tag_versions() {
+        assert_eq!(normalize_version_token("7zip", "26.06"), "2606");
+        assert!(!test_version_differs("7zip", "2606", "26.06"));
+        assert!(test_version_differs("7zip", "2605", "26.06"));
+        assert!(!test_version_differs("openhashtab", "v3.1.1", "3.1.1"));
+    }
+
+    #[test]
+    fn replaces_chrome_exe_and_msi_in_sandbox() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(|p| p.parent())
+            .expect("workspace root");
+        let tools = crate::tools::find_workflow_tools(repo_root);
+        let Some(sz) = tools.seven_zip_path else {
+            return;
+        };
+        let root = std::env::temp_dir().join(format!("ws_pm_sb_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("catalog")).unwrap();
+        fs::create_dir_all(root.join(r"assets\packs")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::copy(
+            repo_root.join(r"catalog\packs-catalog.yaml"),
+            root.join(r"catalog\packs-catalog.yaml"),
+        )
+        .unwrap();
+
+        let fake_exe = root.join(r"src\ChromeStandaloneSetup64.exe");
+        fs::write(&fake_exe, b"MZ                                Chrome").unwrap();
+        let rep1 = replace_core_pack_from_file(&root, "chrome", &fake_exe, Some("/silent /install"), Some(&sz)).unwrap();
+        assert_eq!(rep1["file"], "Chrome_Standalone_X64_Pack.7z");
+        let p1 = PathBuf::from(rep1["path"].as_str().unwrap());
+        assert!(p1.is_file());
+
+        let fake_msi = root.join(r"src\googlechromestandaloneenterprise64.msi");
+        fs::write(&fake_msi, b"MSI_STUB").unwrap();
+        let rep2 = replace_core_pack_from_file(&root, "chrome", &fake_msi, Some("/qn /norestart"), Some(&sz)).unwrap();
+        assert_eq!(rep2["file"], "Chrome_Enterprise_X64_Pack.7z");
+        assert!(!p1.exists());
+        let list = silent_command(&sz).arg("l").arg(rep2["path"].as_str().unwrap()).output().unwrap();
+        assert!(String::from_utf8_lossy(&list.stdout).contains("install_msi.cmd"));
+
+        // Replacing directly from an archive already located inside assets\packs must NOT self-delete
+        let p2 = PathBuf::from(rep2["path"].as_str().unwrap());
+        let rep3 = replace_core_pack_from_file(&root, "chrome", &p2, None, Some(&sz)).unwrap();
+        assert_eq!(rep3["source"], "manual_wtdr_pack");
+        assert!(PathBuf::from(rep3["path"].as_str().unwrap()).is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replaces_toolbox_bat_nested_exe_and_user_imported() {
+        let root = std::env::temp_dir().join(format!("ws_tb_rep_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("catalog")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(
+            root.join(r"catalog\toolbox-catalog.yaml"),
+            "tools:\n- id: dnsclear\n  name: DnsClear\n  sourceType: esd_legacy\n  targetExe: DnsClear.bat\n- id: nested\n  name: Nested\n  sourceType: esd_legacy\n  targetExe: sub\\app.exe\n",
+        )
+        .unwrap();
+        crate::toolbox_builder::upsert_custom_toolbox_entry(
+            &root,
+            json!({
+                "id": "mytool",
+                "name": "MyTool",
+                "sourceType": "user_imported",
+                "customRelPath": "mytool",
+                "targetExe": "my.msi"
+            }),
+        )
+        .unwrap();
+
+        let bat = root.join(r"src\new.bat");
+        fs::write(&bat, b"@echo off\r\nipconfig /flushdns\r\n").unwrap();
+        replace_toolbox_tool_from_file(&root, "dnsclear", &bat, None).unwrap();
+        assert!(root.join(r"assets\toolbox-cache\dnsclear\DnsClear.bat").is_file());
+
+        let exe = root.join(r"src\app.exe");
+        fs::write(&exe, b"MZ").unwrap();
+        replace_toolbox_tool_from_file(&root, "nested", &exe, None).unwrap();
+        assert!(root.join(r"assets\toolbox-cache\nested\sub\app.exe").is_file());
+
+        let msi = root.join(r"src\my.msi");
+        fs::write(&msi, b"MSI_DATA").unwrap();
+        replace_toolbox_tool_from_file(&root, "mytool", &msi, None).unwrap();
+        assert!(root.join(r"assets\toolbox-custom\mytool\my.msi").is_file());
+
+        // Cross-extension replacement: replacing a .exe targetExe with .bat must NOT rename to .exe
+        let cross_bat = root.join(r"src\runner.bat");
+        fs::write(&cross_bat, b"@echo off\r\necho ok\r\n").unwrap();
+        replace_toolbox_tool_from_file(&root, "nested", &cross_bat, None).unwrap();
+        assert!(root.join(r"assets\toolbox-cache\nested\sub\runner.bat").is_file());
+        assert!(!root.join(r"assets\toolbox-cache\nested\sub\app.exe").exists());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn direct_url_comparison_handles_missing_url_and_versions_json() {
+        let head_etag_only = RemoteHeadInfo {
+            url: "https://example.com/app.exe".into(),
+            status: "200".into(),
+            etag: "\"v2\"".into(),
+            last_modified: String::new(),
+            last_modified_utc: None,
+            content_length: "12345".into(),
+        };
+        // Missing .versions.json + no Last-Modified must NOT falsely claim up-to-date
+        let (upd, _) = compare_direct_url_update("https://example.com/app.exe", &head_etag_only, None, None);
+        assert!(upd);
+
+        // Legacy/manual entry without url still compares etag
+        let ve_no_url = json!({ "etag": "\"v1\"" });
+        let (upd2, _) = compare_direct_url_update("https://example.com/app.exe", &head_etag_only, Some(&ve_no_url), None);
+        assert!(upd2);
+
+        let ve_same_etag = json!({ "etag": "\"v2\"" });
+        let (upd3, _) = compare_direct_url_update("https://example.com/app.exe", &head_etag_only, Some(&ve_same_etag), None);
+        assert!(!upd3);
+
+        // Manual entry without etag/lastModified still falls back to Last-Modified vs local mtime
+        let head_lm = RemoteHeadInfo {
+            url: "https://example.com/app.exe".into(),
+            status: "200".into(),
+            etag: String::new(),
+            last_modified: "Fri, 25 Dec 2026 12:00:00 GMT".into(),
+            last_modified_utc: DateTime::parse_from_rfc2822("Fri, 25 Dec 2026 12:00:00 GMT")
+                .ok()
+                .map(|d| d.with_timezone(&Utc)),
+            content_length: String::new(),
+        };
+        let ve_manual = json!({ "source": "manual", "tag": "1.0" });
+        let old_mtime = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let (upd4, _) = compare_direct_url_update("https://example.com/app.exe", &head_lm, Some(&ve_manual), Some(old_mtime));
+        assert!(upd4);
+    }
+
+    #[test]
+    fn imports_local_tool_binaries_with_sibling_dlls() {
+        let root = std::env::temp_dir().join(format!("ws_tool_imp_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src = root.join("src");
+        fs::create_dir_all(&src).unwrap();
+
+        let osc = src.join("oscdimg.exe");
+        fs::write(&osc, b"MZ_OSC").unwrap();
+        let r1 = import_local_tool_binary(&root, "oscdimg", &osc).unwrap();
+        assert_eq!(r1["ok"], true);
+        assert!(root.join(r"tools\oscdimg\oscdimg.exe").is_file());
+
+        let sz = src.join("7z.exe");
+        let sz_dll = src.join("7z.dll");
+        fs::write(&sz, b"MZ_7Z").unwrap();
+        fs::write(&sz_dll, b"DLL_7Z").unwrap();
+        let r2 = import_local_tool_binary(&root, "7zip", &sz).unwrap();
+        assert_eq!(r2["ok"], true);
+        assert!(root.join(r"tools\7zip\7z.exe").is_file());
+        assert!(root.join(r"tools\7zip\7z.dll").is_file());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

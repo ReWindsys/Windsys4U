@@ -1,0 +1,209 @@
+# Windsys For You — 标准专业版预设（日常主力 / 游戏 / 开发）
+meta:
+  code: Standard
+  version: "${date(YYMMDD)}"
+  website: ""
+  registeredOrganization: "Windsys"
+  registeredOwner: "WindowsUser"
+  timeZone: "China Standard Time"
+  workgroup: "WORKGROUP"
+
+source:
+  editionIndex: 1
+  editionName: "Professional"
+
+bypass:
+  hardwareChecks: true
+  oobeBypassNro: true
+  preventBitLockerAutoEncrypt: true
+  hideUnsupportedHardwareWatermark: true
+
+features:
+  removeRecall: true
+  builtinSudoMode: inline
+
+eeaRegion:
+  enabled: false
+  country: IE
+  syncUserGeo: false
+  uninstallEdge: false
+
+likeLtsc:
+  pauseFeatureUpdates: false
+  targetReleaseVersion: ""
+
+# 保留核心依赖与系统常用应用（勾选 = 保留；未知新系统应用默认安全保留）
+appx:
+  mode: keep_selected
+  strict: false
+  keepList:
+    - Microsoft.SecHealthUI
+    - Microsoft.DesktopAppInstaller
+    - Microsoft.WindowsTerminal
+    - Microsoft.ScreenSketch
+    - Microsoft.HEIFImageExtension
+    - Microsoft.HEVCVideoExtension
+    - Microsoft.RawImageExtension
+    - Microsoft.VP9VideoExtensions
+    - Microsoft.WebMediaExtensions
+    - Microsoft.WebpImageExtension
+    - Microsoft.ApplicationCompatibilityEnhancements
+    - Microsoft.AV1VideoExtension
+    - Microsoft.AVCEncoderVideoExtension
+    - Microsoft.MPEG2VideoExtension
+    - Microsoft.DolbyAudioExtensions
+    - Microsoft.WindowsStore
+    - Microsoft.StorePurchaseApp
+    - Microsoft.Windows.Photos
+    - Microsoft.Paint
+    - Microsoft.WindowsNotepad
+    - Microsoft.WindowsCalculator
+    - Microsoft.WindowsCamera
+    - Microsoft.WindowsAlarms
+    - Microsoft.WindowsSoundRecorder
+    - Microsoft.YourPhone
+    - Microsoft.GamingApp
+    - Microsoft.XboxGameOverlay
+    - Microsoft.XboxGamingOverlay
+    - Microsoft.XboxIdentityProvider
+    - Microsoft.XboxSpeechToTextOverlay
+    - Microsoft.Xbox.TCUI
+  extraRemoveList: []
+
+deployUi:
+  wtdrTakeover: true
+  wshub: false
+  outDateWarning: false
+  outDate:
+    mode: days_after_build
+    expireDays: 180
+    fixedDate: ""
+    title: "系统镜像版本提醒"
+    message: "当前安装的系统镜像构建于 ${buildDate}（距今已 ${elapsedDays} 天），建议确认是否已有更新版本。"
+    actionUrl: ""
+    actionButtonText: "访问发布页"
+    countdownSeconds: 0
+  oobeBlackTheme: true
+  wallpaper: "runtime/wtdr/Wallpaper.jpg"
+  hostname:
+    enabled: true
+    mode: 3
+    name: "W11"
+  uacLevel: 2
+  driveLetterRestore: true
+  osUpdateHook: true
+  cleanupSetupDir: true
+
+securityAndTweaks:
+  defender: enabled
+  firewall: disabled_profiles
+  smartScreen: disabled
+  powerPlan: auto
+  disableCopilot: true
+  disableRecall: true
+  disableWidgetsPolicy: true
+  disablePersonalDataExportNotice: true
+  disableOneDriveAutoInstall: true
+  disableSearchBoxSuggestions: true
+  disableExecuteRiskWarn: true
+  disableRemoteRegistry: true
+  disableAutoRun: true
+  filterAdminToken: true
+  disableReservedStorage: false
+  disableBandwidthLimit: true
+  disableWer: true
+  disableHibernate: false
+  disableStartupDelay: true
+  disableTelemetry: true
+  disableAdsAndTips: true
+  disablePrivacyExperience: true
+  disableSiufFeedback: true
+  runOOSU10: false
+  showFileExt: true
+  openExplorerThisPC: true
+  showThisPCIcon: true
+  showUserFolderIcon: true
+  removeShortcutArrow: false
+  newShortcutNoSuffix: true
+  hideQuickAccessRecent: true
+  hideQuickAccessFrequent: true
+  enableClassicContextMenu: false
+  disableStartMenuNewAppHighlight: true
+  highQualityWallpaper: true
+  disableCommDucking: true
+  enablePhotoViewer: false
+  numLockOnLogin: true
+  enableDeveloperMode: false
+  disableOfflineFilesMenu: true
+  disableSharingMenu: true
+  taskbarAlign: default
+  taskbarSearchMode: iconOnly
+  hideTaskView: false
+  msPinyinDefaultEng: true
+  msPinyinAutoCorrection: true
+  msPinyinFuzzyInput: false
+  hideLangBarHelp: true
+  hideLangBarToTaskbar: true
+  wuAutoInstallMinor: true
+  wuNoAutoRebootLoggedOn: true
+  wuSkipMsrt: true
+
+packs:
+  vcredist:
+    enabled: true
+    mode: modern_only
+  directx9:
+    enabled: false
+  7zip:
+    enabled: true
+  openhashtab:
+    enabled: true
+  imageglass:
+    enabled: true
+  chrome:
+    enabled: false
+  potplayer:
+    enabled: false
+  win32calc:
+    enabled: true
+  notepad_open:
+    enabled: true
+  userdirchanger:
+    enabled: true
+  windsystool:
+    enabled: true
+  customPacks: []
+
+drivers:
+  injectToInstallWim: true
+  injectToBootWim: true
+  copyToIso: true
+  path: "assets/drivers"
+
+volumes:
+  - key: Admin
+    inherit: false
+    enableAdminUser: true
+    skipOobe: true
+    customUser: ""
+    adminGroup: false
+    nameTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
+    descTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
+  - key: NewAccount
+    inherit: true
+    enableAdminUser: false
+    skipOobe: false
+    customUser: ""
+    adminGroup: false
+    nameTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
+    descTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
+
+output:
+  imageName: "Windsys_Win11_X64_Pro_${code}_${buildver}_${date(YYMMDD)}"
+  iso: true
+  esd: true
+  wim: false
+  compress: max
+  threads: auto
+  isoLabel: "W11_X64_${buildver}_${code}"
+  optimizeWim: true

@@ -1,0 +1,22 @@
+{
+  "name": "wshub",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tauri v2 recreation of WSHub (deploy monitor & system about window)",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.2.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.2.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

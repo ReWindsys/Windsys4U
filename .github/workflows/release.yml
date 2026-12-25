@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      # MSVC static CRT (+crt-static, also configured in .cargo/config.toml) + WebView2LoaderStatic.lib
+      # eliminates both VCRUNTIME140.dll and WebView2Loader.dll dependencies for OOBE/portable execution.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build windsys-cli (Rust Core)
+        run: cargo build --release -p windsys-cli
+
+      - name: Bundle portable wimlib for out-of-the-box release
+        shell: pwsh
+        run: .\target\release\windsys-cli.exe update --target tools --only wimlib
+
+      - name: Build WSHub (Tauri v2)
+        working-directory: apps/wshub
+        run: |
+          npm ci
+          npm run build
+          npx tauri build --no-bundle
+
+      - name: Copy WSHub.exe (and WebView2Loader.dll if GNU build) to runtime/wshub
+        shell: pwsh
+        run: |
+          Copy-Item apps/wshub/src-tauri/target/release/wshub.exe runtime/wshub/WSHub.exe -Force
+          if (Test-Path -LiteralPath 'apps/wshub/src-tauri/target/release/WebView2Loader.dll') {
+              Copy-Item apps/wshub/src-tauri/target/release/WebView2Loader.dll runtime/wshub/WebView2Loader.dll -Force
+          } elseif (Test-Path -LiteralPath 'runtime/wshub/WebView2Loader.dll') {
+              # MSVC static binary links WebView2LoaderStatic.lib directly; remove stale GNU DLL
+              Remove-Item -LiteralPath 'runtime/wshub/WebView2Loader.dll' -Force
+          }
+
+      - name: Build Windsys Studio (Tauri v2)
+        working-directory: apps/windsys-studio
+        run: |
+          npm ci
+          npm run build
+          npx tauri build --no-bundle
+
+      - name: Assemble out-of-the-box portable release package
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD 'release_stage\Windsys-For-You'
+          if (Test-Path -LiteralPath 'release_stage') { Remove-Item -Recurse -Force 'release_stage' }
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+
+          # Root out-of-the-box executables, entry wrappers & docs
+          Copy-Item apps/windsys-studio/src-tauri/target/release/windsys-studio.exe (Join-Path $stage 'Windsys Studio.exe') -Force
+          if (Test-Path -LiteralPath 'apps/windsys-studio/src-tauri/target/release/WebView2Loader.dll') {
+              Copy-Item apps/windsys-studio/src-tauri/target/release/WebView2Loader.dll (Join-Path $stage 'WebView2Loader.dll') -Force
+          }
+          Copy-Item target/release/windsys-cli.exe (Join-Path $stage 'windsys-cli.exe') -Force
+          foreach ($f in @('Build.ps1', 'Update-Packs.ps1', 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'SECURITY.md')) {
+              Copy-Item $f (Join-Path $stage $f) -Force
+          }
+
+          # Core workflow directories (includes runtime/wshub/WSHub.exe)
+          foreach ($d in @('catalog', 'deploy', 'runtime')) {
+              Copy-Item $d (Join-Path $stage $d) -Recurse -Force
+          }
+
+          New-Item -ItemType Directory -Path (Join-Path $stage 'profiles') -Force | Out-Null
+          foreach ($pf in @('pro-standard.yaml', 'pro-ltsc-like.yaml', 'README.md')) {
+              Copy-Item (Join-Path 'profiles' $pf) (Join-Path $stage "profiles\$pf") -Force
+          }
+
+          New-Item -ItemType Directory -Path (Join-Path $stage 'scripts') -Force | Out-Null
+          foreach ($sf in @('Launch-Studio.ps1', 'Test-ElevatedPipeline.ps1')) {
+              Copy-Item (Join-Path 'scripts' $sf) (Join-Path $stage "scripts\$sf") -Force
+          }
+
+          # Essential tracked ESD-extracted assets
+          if (Test-Path -LiteralPath 'assets') {
+              Copy-Item 'assets' (Join-Path $stage 'assets') -Recurse -Force
+          }
+
+          # Pre-bundled portable wimlib (~1.4 MB) for fast LZMS solid ESD compression
+          if (Test-Path -LiteralPath 'tools\wimlib') {
+              New-Item -ItemType Directory -Path (Join-Path $stage 'tools') -Force | Out-Null
+              Copy-Item 'tools\wimlib' (Join-Path $stage 'tools\wimlib') -Recurse -Force
+          }
+
+          # Strip developer-only AGENTS.md files from end-user release package
+          Get-ChildItem -LiteralPath $stage -Recurse -Filter 'AGENTS.md' -File | Remove-Item -Force
+
+          $zipName = "Windsys-For-You-${{ github.ref_name }}-win-x64.zip"
+          Compress-Archive -Path $stage -DestinationPath $zipName -Force
+          Write-Host "Packaged $zipName"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: 'Windsys For You ${{ github.ref_name }}'
+          body: |
+            **Windsys For You ${{ github.ref_name }}** — Windows 11 离线定制镜像工作流（开箱即用便携版）
+
+            ### 解压即用（Out-of-the-Box）
+            1. 下载并解压 `Windsys-For-You-${{ github.ref_name }}-win-x64.zip`
+            2. 直接双击根目录 **`Windsys Studio.exe`**（采用 MSVC 静态 CRT 与静态 WebView2Loader 编译，无需额外 `WebView2Loader.dll` 或 `VCRUNTIME140.dll`，同目录附带 `windsys-cli.exe`）
+            3. `WSHub.exe` 已内置于 **`runtime/wshub/`**（源码同时保留在仓库 `apps/wshub/` 与 `apps/windsys-studio/`），便携版 `wimlib` 已预置在 **`tools/wimlib/`**（缺失时亦可在 Studio「环境与设置」一键下载）
+            4. （可选）如需旧版 `DirectX 9`、`Win32Calc` 或无法自动抓取的离线便携工具（AIDA64 / DiskGenius / CCleaner / CPU-Z / GPU-Z 等），可下载本 Release 附带的 `Windsys-For-You-Legacy-Assets.7z` 并解压至根目录。
+          files: |
+            Windsys-For-You-${{ github.ref_name }}-win-x64.zip
+            target/release/windsys-cli.exe
+            runtime/wshub/WSHub.exe

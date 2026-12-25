@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  rust-core-and-cli:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run windsys-core & windsys-cli unit tests
+        run: cargo test --workspace
+      - name: Build windsys-cli release
+        run: cargo build --release -p windsys-cli
+
+  powershell-tests:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build windsys-cli for integration tests
+        run: cargo build --release -p windsys-cli
+      - name: Run workflow tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
+      - name: Run workflow tests (PowerShell 7)
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
+
+  build-wshub:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build Tauri v2 WSHub frontend
+        working-directory: apps/wshub
+        run: |
+          npm ci
+          npm run build
+      - name: Build Tauri v2 WSHub backend
+        working-directory: apps/wshub
+        run: npx tauri build --no-bundle
+      - name: Smoke test WSHub --info
+        shell: pwsh
+        run: |
+          $tmp = Join-Path $env:TEMP 'wshub_ci.json'
+          $p = Start-Process -FilePath './apps/wshub/src-tauri/target/release/wshub.exe' -ArgumentList '--info' -RedirectStandardOutput $tmp -Wait -NoNewWindow -PassThru
+          Get-Content -LiteralPath $tmp -Raw
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+
+  build-windsys-studio:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test Studio Rust backend (clean clone without dist/)
+        working-directory: apps/windsys-studio/src-tauri
+        run: cargo test --lib --no-default-features
+      - name: Build frontend
+        working-directory: apps/windsys-studio
+        run: |
+          npm ci
+          npm run build
+      - name: Build Tauri v2 Windsys Studio release
+        working-directory: apps/windsys-studio
+        run: npx tauri build --no-bundle
