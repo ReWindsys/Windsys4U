@@ -260,24 +260,27 @@ unsafe fn reg_read_u32_flex(
 pub fn read_deploy_message() -> Option<DeployMessage> {
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+        KEY_WOW64_32KEY,
     };
     let sub = to_wide(r"SOFTWARE\WTDR");
     for root in [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE] {
-        unsafe {
-            let mut hkey: HKEY = std::ptr::null_mut();
-            if RegOpenKeyExW(root, sub.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
-                let hey_wp = reg_read_u32_flex(hkey, "HeyWP").unwrap_or(0) != 0;
-                let message = reg_read_string(hkey, "Message").unwrap_or_default();
-                let wp_message = reg_read_string(hkey, "WPMessage").unwrap_or_default();
-                let progress = reg_read_u32_flex(hkey, "Progress").unwrap_or(0).min(100);
-                RegCloseKey(hkey);
-                if !message.is_empty() || !wp_message.is_empty() || progress > 0 {
-                    return Some(DeployMessage {
-                        hey_wp,
-                        message,
-                        wp_message,
-                        progress,
-                    });
+        for sam in [KEY_READ, KEY_READ | KEY_WOW64_32KEY] {
+            unsafe {
+                let mut hkey: HKEY = std::ptr::null_mut();
+                if RegOpenKeyExW(root, sub.as_ptr(), 0, sam, &mut hkey) == 0 {
+                    let hey_wp = reg_read_u32_flex(hkey, "HeyWP").unwrap_or(0) != 0;
+                    let message = reg_read_string(hkey, "Message").unwrap_or_default();
+                    let wp_message = reg_read_string(hkey, "WPMessage").unwrap_or_default();
+                    let progress = reg_read_u32_flex(hkey, "Progress").unwrap_or(0).min(100);
+                    RegCloseKey(hkey);
+                    if !message.is_empty() || !wp_message.is_empty() || progress > 0 {
+                        return Some(DeployMessage {
+                            hey_wp,
+                            message,
+                            wp_message,
+                            progress,
+                        });
+                    }
                 }
             }
         }

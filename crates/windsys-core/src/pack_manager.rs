@@ -39,23 +39,148 @@ fn write_chrome_exe_wrapper(
     let safe_args = sanitize_cmd_token(silent_args, "Chrome 静默参数", false)?;
     let content = format!(
         "@echo off\r\n\
-setlocal\r\n\
+setlocal enabledelayedexpansion\r\n\
+set \"LOG=%SystemRoot%\\Temp\\ChromeInstall.log\"\r\n\
+echo [%DATE% %TIME%] Starting \"{safe_exe}\" {safe_args} >> \"%LOG%\"\r\n\
 \"%~dp0{safe_exe}\" {safe_args}\r\n\
+set \"RC=%ERRORLEVEL%\"\r\n\
+echo [%DATE% %TIME%] ExitCode=%RC% >> \"%LOG%\"\r\n\
 set /a _w=0\r\n\
 :wait_chrome\r\n\
-tasklist /FI \"IMAGENAME eq GoogleUpdateSetup.exe\" 2>nul | find /I \"GoogleUpdateSetup.exe\" >nul\r\n\
-if not errorlevel 1 goto sleep_step\r\n\
-if exist \"%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe\" goto done\r\n\
-if exist \"%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe\" goto done\r\n\
-:sleep_step\r\n\
-if %_w% GEQ 90 goto done\r\n\
+set \"_busy=0\"\r\n\
+for %%P in (UpdaterSetup.exe updater.exe GoogleUpdateSetup.exe chrome_installer.exe setup.exe) do (\r\n\
+    tasklist /FI \"IMAGENAME eq %%P\" 2>nul | find /I \"%%P\" >nul && set \"_busy=1\"\r\n\
+)\r\n\
+if \"!_busy!\"==\"0\" goto done\r\n\
+if %_w% GEQ 20 goto done\r\n\
 set /a _w+=1\r\n\
-ping -n 3 127.0.0.1 >nul\r\n\
+ping -n 4 127.0.0.1 >nul\r\n\
 goto wait_chrome\r\n\
 :done\r\n\
+if exist \"%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe\" (\r\n\
+    echo [%DATE% %TIME%] OK: chrome.exe present in Program Files. >> \"%LOG%\"\r\n\
+) else if exist \"%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe\" (\r\n\
+    echo [%DATE% %TIME%] OK: chrome.exe present in Program Files (x86). >> \"%LOG%\"\r\n\
+) else (\r\n\
+    echo [%DATE% %TIME%] WARN: chrome.exe not found after install wait. >> \"%LOG%\"\r\n\
+)\r\n\
 exit /b 0\r\n"
     );
     write_text_gbk(&meta_payload.join("install_chrome.cmd"), &content)
+}
+
+/// Attempts to unwrap Google Chrome's Omaha 4 `ChromeStandaloneSetup64.exe` (`UpdaterSetup.exe`)
+/// or detect an already-unpacked `mini_installer.exe` (`chrome_installer.exe`).
+/// Returns `Ok(Some(("chrome_installer.exe", detected_version)))` when extracted/detected,
+/// or `Ok(None)` for generic/custom EXE installers (e.g. test stubs).
+fn extract_chrome_mini_installer(
+    seven_zip: &Path,
+    src_exe: &Path,
+    dest_dir: &Path,
+) -> Result<Option<(String, String)>, String> {
+    let list_out = silent_command(seven_zip)
+        .args(["l", "-ba"])
+        .arg(src_exe)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| format!("Failed invoking 7z.exe to inspect Chrome installer: {e}"))?;
+    if !list_out.status.success() {
+        return Ok(None);
+    }
+    let listing = String::from_utf8_lossy(&list_out.stdout);
+    let listing_lower = listing.to_ascii_lowercase();
+
+    static VER_RE: OnceLock<Regex> = OnceLock::new();
+    let ver_re = VER_RE.get_or_init(|| Regex::new(r"(\d+\.\d+\.\d+\.\d+)").unwrap());
+
+    // Case B: already a mini_installer.exe / *_chrome_installer.exe
+    if listing_lower.contains("chrome.packed.7z") || listing_lower.contains("chrome.7z") {
+        let out_exe = dest_dir.join("chrome_installer.exe");
+        fs::copy(src_exe, &out_exe).map_err(|e| e.to_string())?;
+        let leaf = src_exe
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let ver = ver_re
+            .captures(leaf)
+            .map(|c| c[1].to_string())
+            .unwrap_or_default();
+        return Ok(Some(("chrome_installer.exe".to_string(), ver)));
+    }
+
+    // Case A: Omaha 4 ChromeStandaloneSetup64.exe (UpdaterSetup.exe containing updater.7z)
+    if !listing_lower.contains("updater.7z") {
+        return Ok(None);
+    }
+
+    let tmp_dir = std::env::temp_dir().join(format!(
+        "ws_chrome_mini_{}_{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+    let _ = fs::remove_dir_all(&tmp_dir);
+    fs::create_dir_all(&tmp_dir).map_err(|e| e.to_string())?;
+
+    let inner_res = (|| -> Result<Option<(String, String)>, String> {
+        let out_flag = format!("-o{}", strip_win_verbatim_prefix(&tmp_dir));
+        let ex1 = silent_command(seven_zip)
+            .args(["e", "-y", &out_flag])
+            .arg(src_exe)
+            .arg("updater.7z")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("Failed extracting updater.7z: {e}"))?;
+        let updater_7z = tmp_dir.join("updater.7z");
+        if !ex1.status.success() || !updater_7z.is_file() {
+            return Ok(None);
+        }
+
+        let u_dir = tmp_dir.join("u");
+        extract_archive_7z(seven_zip, &updater_7z, &u_dir)?;
+
+        let mut cands: Vec<(u64, PathBuf)> = WalkDir::new(&u_dir)
+            .into_iter()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_type().is_file()
+                    && e.file_name()
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with("chrome_installer.exe")
+            })
+            .map(|e| {
+                (
+                    e.metadata().map(|m| m.len()).unwrap_or(0),
+                    e.path().to_path_buf(),
+                )
+            })
+            .collect();
+        cands.sort_by(|a, b| b.0.cmp(&a.0));
+        let Some((_, mini_path)) = cands.into_iter().next() else {
+            return Ok(None);
+        };
+
+        let mini_leaf = mini_path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("");
+        let ver = ver_re
+            .captures(mini_leaf)
+            .map(|c| c[1].to_string())
+            .unwrap_or_default();
+
+        let dst_exe = dest_dir.join("chrome_installer.exe");
+        fs::copy(&mini_path, &dst_exe).map_err(|e| e.to_string())?;
+        Ok(Some(("chrome_installer.exe".to_string(), ver)))
+    })();
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+    inner_res
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1111,7 +1236,7 @@ where
             }
             let step_res = async {
                 fs::create_dir_all(&stage_dir).map_err(|e| e.to_string())?;
-                let (mut dl_url, mut file_name, tag_label) = match src_type {
+                let (mut dl_url, mut file_name, mut tag_label) = match src_type {
                     "github_release" => {
                         let asset = resolve_github_release_asset(
                             &client,
@@ -1192,11 +1317,14 @@ where
                 } else {
                     resolve_core_pack_output_name(&meta, &tag_label, &file_name)?
                 };
-                let run_timing = if meta.get("firstDesktop").and_then(Value::as_bool).unwrap_or(false) {
+                let run_timing = if (id == "chrome" && lower.ends_with(".msi"))
+                    || meta.get("firstDesktop").and_then(Value::as_bool).unwrap_or(false)
+                {
                     "2"
                 } else {
                     ""
                 };
+                let mut chrome_inner_installer = false;
 
                 if id == "vcredist" {
                     if lower.ends_with(".zip") {
@@ -1215,11 +1343,42 @@ where
                         .unwrap_or("/qn /norestart");
                     let safe_msi = sanitize_cmd_token(&file_name, "MSI 文件名", true)?;
                     let safe_args = sanitize_cmd_token(msi_args, "MSI 参数", false)?;
+                    let log_flag = if id == "chrome" {
+                        " /l*v \"%SystemRoot%\\Temp\\ChromeInstall.log\""
+                    } else {
+                        ""
+                    };
                     write_text_gbk(
                         &meta_payload.join("install_msi.cmd"),
-                        &format!("@echo off\r\nmsiexec.exe /i \"%~dp0{safe_msi}\" {safe_args}\r\n"),
+                        &format!("@echo off\r\nmsiexec.exe /i \"%~dp0{safe_msi}\" {safe_args}{log_flag}\r\n"),
                     )?;
                     after_tasks.push("R|install_msi.cmd||1".into());
+                } else if id == "chrome" {
+                    if let Some((mini_name, detected_ver)) =
+                        extract_chrome_mini_installer(&sz, &dl_path, &meta_payload)?
+                    {
+                        chrome_inner_installer = true;
+                        if !detected_ver.is_empty() {
+                            tag_label = detected_ver;
+                        }
+                        on_log(
+                            "stdout",
+                            &format!("  >> [chrome] Extracted native mini_installer ({mini_name}, ver={tag_label})"),
+                        );
+                        after_tasks.push(format!(
+                            "R|{mini_name}|--system-level --do-not-launch-chrome --verbose-logging"
+                        ));
+                    } else {
+                        fs::copy(&dl_path, meta_payload.join(&file_name)).map_err(|e| e.to_string())?;
+                        let silent = meta
+                            .get("silentArgs")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .or_else(|| meta.get("exeFallbackArgs").and_then(Value::as_str))
+                            .unwrap_or("/silent /install");
+                        write_chrome_exe_wrapper(&meta_payload, &file_name, silent)?;
+                        after_tasks.push("R|install_chrome.cmd||1".into());
+                    }
                 } else {
                     fs::copy(&dl_path, meta_payload.join(&file_name)).map_err(|e| e.to_string())?;
                     let silent = meta
@@ -1235,9 +1394,6 @@ where
                             fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
                             before_tasks.push("R|ext.reg".into());
                         }
-                    } else if id == "chrome" {
-                        write_chrome_exe_wrapper(&meta_payload, &file_name, silent)?;
-                        after_tasks.push("R|install_chrome.cmd||1".into());
                     } else {
                         after_tasks.push(format!("R|{file_name}|{silent}"));
                     }
@@ -1271,6 +1427,9 @@ where
                     "sizeBytes": fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0),
                     "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
                 });
+                if chrome_inner_installer {
+                    entry["innerInstaller"] = json!(true);
+                }
                 if src_type == "direct_url" {
                     if let Ok(hd) = get_remote_head_info(&client, &dl_url, 10).await {
                         entry["etag"] = json!(hd.etag);
@@ -1968,6 +2127,9 @@ pub fn replace_core_pack_from_file(
         let main_lower = main_file.to_ascii_lowercase();
         let mut before_tasks = Vec::new();
         let mut after_tasks = Vec::new();
+        let mut effective_run_timing = run_timing;
+        let mut ver_token = extract_version_from_file_name(pack_id, &leaf);
+        let mut chrome_inner_installer = false;
         let used_args: String;
 
         if pack_id.eq_ignore_ascii_case("vcredist") {
@@ -1982,11 +2144,48 @@ pub fn replace_core_pack_from_file(
             used_args = msi_args.to_string();
             let safe_main = sanitize_cmd_token(&main_file, "MSI 文件名", true)?;
             let safe_args = sanitize_cmd_token(msi_args, "MSI 参数", false)?;
+            let log_flag = if pack_id.eq_ignore_ascii_case("chrome") {
+                effective_run_timing = "2";
+                " /l*v \"%SystemRoot%\\Temp\\ChromeInstall.log\""
+            } else {
+                ""
+            };
             write_text_gbk(
                 &meta_payload.join("install_msi.cmd"),
-                &format!("@echo off\r\nmsiexec.exe /i \"%~dp0{safe_main}\" {safe_args}\r\n"),
+                &format!("@echo off\r\nmsiexec.exe /i \"%~dp0{safe_main}\" {safe_args}{log_flag}\r\n"),
             )?;
             after_tasks.push("R|install_msi.cmd||1".into());
+        } else if pack_id.eq_ignore_ascii_case("chrome") {
+            let staged_main = meta_payload.join(&main_file);
+            if let Some((mini_name, detected_ver)) =
+                extract_chrome_mini_installer(sz, &staged_main, &meta_payload)?
+            {
+                chrome_inner_installer = true;
+                if staged_main != meta_payload.join(&mini_name) {
+                    let _ = fs::remove_file(&staged_main);
+                }
+                if !detected_ver.is_empty() {
+                    ver_token = detected_ver;
+                }
+                let mini_args = "--system-level --do-not-launch-chrome --verbose-logging";
+                used_args = mini_args.to_string();
+                after_tasks.push(format!("R|{mini_name}|{mini_args}"));
+            } else {
+                let resolved_args = silent_args
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        meta.get("silentArgs")
+                            .and_then(Value::as_str)
+                            .filter(|s| !s.trim().is_empty())
+                            .map(str::to_string)
+                    })
+                    .unwrap_or_else(|| "/silent /install".to_string());
+                used_args = resolved_args.clone();
+                write_chrome_exe_wrapper(&meta_payload, &main_file, &resolved_args)?;
+                after_tasks.push("R|install_chrome.cmd||1".into());
+            }
         } else {
             let resolved_args = silent_args
                 .map(str::trim)
@@ -2018,9 +2217,6 @@ pub fn replace_core_pack_from_file(
                     fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
                     before_tasks.push("R|ext.reg".into());
                 }
-            } else if pack_id.eq_ignore_ascii_case("chrome") {
-                write_chrome_exe_wrapper(&meta_payload, &main_file, &resolved_args)?;
-                after_tasks.push("R|install_chrome.cmd||1".into());
             } else if resolved_args.contains(['"', '<', '>', '|', '&'])
                 || main_file.contains(['\\', '/'])
             {
@@ -2036,7 +2232,6 @@ pub fn replace_core_pack_from_file(
             }
         }
 
-        let ver_token = extract_version_from_file_name(pack_id, &leaf);
         let out_name = if pack_id.eq_ignore_ascii_case("chrome") {
             let cand = if main_lower.ends_with(".msi") {
                 "Chrome_Enterprise_X64_Pack.7z"
@@ -2061,25 +2256,25 @@ pub fn replace_core_pack_from_file(
             "",
             "X64",
             "",
-            run_timing,
+            effective_run_timing,
             &before_tasks,
             &after_tasks,
         )?;
         let out_path = commit_staged_pack(&packs_dir, &staged_out, &out_name, pattern)?;
 
-        set_pack_version_entry(
-            repo_root,
-            id,
-            json!({
-                "source": "manual",
-                "fileName": out_name,
-                "originalFile": leaf,
-                "tag": ver_token,
-                "silentArgs": used_args,
-                "sizeBytes": fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0),
-                "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
-            }),
-        )?;
+        let mut ver_entry = json!({
+            "source": "manual",
+            "fileName": out_name,
+            "originalFile": leaf,
+            "tag": ver_token,
+            "silentArgs": used_args,
+            "sizeBytes": fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0),
+            "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
+        });
+        if chrome_inner_installer {
+            ver_entry["innerInstaller"] = json!(true);
+        }
+        set_pack_version_entry(repo_root, id, ver_entry)?;
 
         Ok(json!({
             "ok": true,
@@ -2450,8 +2645,21 @@ mod tests {
             assert!(cfg.contains("RunTiming=\r\n"), "Chrome must run in Deploy phase, got:\n{cfg}");
             assert!(cfg.contains("Task1=R|install_chrome.cmd||1"), "got:\n{cfg}");
             let cmd = crate::encoding::read_text_auto_encoding(&ext.join(r"@@Pack@@\install_chrome.cmd")).unwrap();
-            assert!(cmd.contains("GoogleUpdateSetup.exe"));
+            assert!(cmd.contains("ChromeInstall.log"));
+            assert!(cmd.contains("UpdaterSetup.exe"));
             assert!(cmd.contains("/silent /install"));
+
+            // MSI Enterprise pack must use RunTiming=2 (FirstDesktop) and log to ChromeInstall.log
+            let fake_msi = src.join("googlechromestandaloneenterprise64.msi");
+            fs::write(&fake_msi, b"MSI_STUB").unwrap();
+            let msi_res = replace_core_pack_from_file(&root, "chrome", &fake_msi, None, Some(&sz)).unwrap();
+            assert_eq!(msi_res["file"], "Chrome_Enterprise_X64_Pack.7z");
+            let ext_msi = root.join("ext_msi");
+            extract_archive_7z(&sz, &root.join(r"assets\packs\Chrome_Enterprise_X64_Pack.7z"), &ext_msi).unwrap();
+            let msi_cfg = crate::encoding::read_text_auto_encoding(&ext_msi.join(r"@@Pack@@\Config.ini")).unwrap();
+            assert!(msi_cfg.contains("RunTiming=2\r\n"), "Chrome MSI must use RunTiming=2, got:\n{msi_cfg}");
+            let msi_cmd = crate::encoding::read_text_auto_encoding(&ext_msi.join(r"@@Pack@@\install_msi.cmd")).unwrap();
+            assert!(msi_cmd.contains("ChromeInstall.log"));
         }
         let _ = fs::remove_dir_all(&root);
     }

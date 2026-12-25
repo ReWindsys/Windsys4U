@@ -362,7 +362,6 @@ ConfigVer=1.0\r\n\
 {ready_block}\r\n\
 [Deploying]\r\n\
 Task1=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
-Task2={deploy_ps}\r\n\
 [DeployOK]\r\n\
 Task1={deploy_ps}\r\n\
 [FirstLogon]\r\n\
@@ -578,7 +577,14 @@ pub fn render_pack_config(
         if get_bool(meta, &["osUpdate"], false) {
             lines.push("OSUpdate=1".into());
         }
-        if get_bool(meta, &["firstDesktop"], false) {
+        let first_desktop = if id == "chrome"
+            && archive_name.eq_ignore_ascii_case("Chrome_Enterprise_X64_Pack.7z")
+        {
+            true
+        } else {
+            get_bool(meta, &["firstDesktop"], false)
+        };
+        if first_desktop {
             lines.push("FirstDesktop=1".into());
         }
         pack_idx += 1;
@@ -1004,16 +1010,20 @@ mod tests {
             "likeLtsc": { "pauseFeatureUpdates": false, "targetReleaseVersion": "" },
             "deployUi": { "outDateWarning": true, "outDate": { "title": "自定义提醒标题" }, "wshub": false, "oobeBlackTheme": true, "wallpaper": "", "hostname": { "enabled": true, "mode": 3, "name": "W11" }, "uacLevel": 2, "driveLetterRestore": true, "osUpdateHook": true, "cleanupSetupDir": true },
             "securityAndTweaks": { "defender": "enabled", "firewall": "disabled_profiles", "smartScreen": "disabled", "disableTelemetry": true },
-            "packs": { "vcredist": { "enabled": true, "mode": "modern_only" } },
+            "packs": { "vcredist": { "enabled": true, "mode": "modern_only" }, "chrome": { "enabled": true } },
             "volumes": [{ "key": "Admin", "inherit": false, "enableAdminUser": true, "skipOobe": true, "customUser": "", "adminGroup": false, "nameTemplate": "A", "descTemplate": "A" }],
             "output": { "isoLabel": "W11" }
         });
         let pcat = json!({
-            "packs": [{ "id": "vcredist", "name": "VC++", "packFilePattern": "VisualCppRedist_*_Pack.7z", "defaultPackFile": "VisualCppRedist_AIO_Pack.7z" }]
+            "packs": [
+                { "id": "vcredist", "name": "VC++", "packFilePattern": "VisualCppRedist_*_Pack.7z", "defaultPackFile": "VisualCppRedist_AIO_Pack.7z" },
+                { "id": "chrome", "name": "Chrome", "packFilePattern": "Chrome*_X64_Pack.7z", "defaultPackFile": "Chrome_Enterprise_X64_Pack.7z", "firstDesktop": false }
+            ]
         });
         let pk = render_pack_config(&prof, &pcat, Path::new("nonexistent"), false).unwrap();
         assert!(pk.content.contains("/ai9 /gm2"));
         assert!(!pk.content.contains("/aiR"));
+        assert!(pk.content.contains("Pack_Name=Chrome_Enterprise_X64_Pack.7z\r\nPack_Title=Chrome\r\nFirstDesktop=1"));
 
         let wtdr = render_wtdr_config(&prof, &prof["volumes"][0]).unwrap();
         assert!(wtdr.contains("Show-OutDateWarning.ps1"));
@@ -1021,6 +1031,20 @@ mod tests {
         assert!(!wtdr.contains("R|powershell.exe|"));
         assert!(wtdr.contains(r"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|"));
         assert!(wtdr.contains("D_Task2="));
+        let deploying_sec = wtdr
+            .split("[Deploying]\r\n")
+            .nth(1)
+            .and_then(|s| s.split("[DeployOK]\r\n").next())
+            .unwrap_or("");
+        assert!(deploying_sec.contains("tis.exe"));
+        assert!(!deploying_sec.contains("Apply-DeployOpt.ps1"));
+        let deployok_sec = wtdr
+            .split("[DeployOK]\r\n")
+            .nth(1)
+            .and_then(|s| s.split("[FirstLogon]\r\n").next())
+            .unwrap_or("");
+        assert!(deployok_sec.contains(r"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|"));
+        assert!(deployok_sec.contains("Apply-DeployOpt.ps1"));
 
         let tcat = json!({
             "forcedDisabledTisKeys": ["Optimize/DeleteScheduledDefrag", "Security/DisableSpectreMeltdownPatch"],

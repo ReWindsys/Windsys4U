@@ -18,6 +18,8 @@ fn main() {
         return;
     }
     let is_deploying = wshub_lib::is_deploying_mode();
-    configure_webview2_env(is_deploying);
+    if !is_deploying {
+        configure_webview2_env(false);
+    }
     wshub_lib::run();
 }
