@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  ArrowRight,
   Copy,
   Download,
   ExternalLink,
@@ -37,6 +38,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
   Tabs,
   TabsContent,
 } from '../../components/ui';
@@ -86,6 +88,17 @@ export function SoftwareStep() {
   React.useEffect(() => {
     if (!selectedToolId && tools.length > 0) setSelectedToolId(tools[0].id);
   }, [selectedToolId, tools]);
+
+  const enabledToolCount = React.useMemo(
+    () => tools.filter((t) => Boolean(localTbEnabled[t.id])).length,
+    [tools, localTbEnabled]
+  );
+  const toolboxMasterEnabled = Boolean((p?.packs.windsystool as { enabled?: boolean } | undefined)?.enabled);
+  const setToolboxMasterEnabled = (checked: boolean) =>
+    s.mutateProfile((d) => {
+      if (!d.packs.windsystool || typeof d.packs.windsystool !== 'object') d.packs.windsystool = {};
+      (d.packs.windsystool as { enabled: boolean }).enabled = checked;
+    });
 
   const filteredTools = React.useMemo(() => {
     const q = tbSearch.trim().toLowerCase();
@@ -453,7 +466,14 @@ export function SoftwareStep() {
                               />
                             </td>
                             <td className="min-w-[180px] px-2 font-medium text-fg">
-                              <div className="truncate">{pk.name}</div>
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span className="truncate">{pk.name}</span>
+                                {pk.id === 'windsystool' && (
+                                  <Badge variant="info" className="shrink-0 tabular-nums">
+                                    总开关 · 已选 {enabledToolCount} 项
+                                  </Badge>
+                                )}
+                              </div>
                             </td>
                             <td className="w-[74px] px-2">
                               <Badge variant={pk.firstDesktop ? 'info' : 'neutral'}>
@@ -562,7 +582,7 @@ export function SoftwareStep() {
           {/* Sub-tab 2: WindsysTool toolbox */}
           <TabsContent value="toolbox" className="animate-view-enter flex h-full flex-col focus:outline-none">
             <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border bg-surface px-3.5 py-2.5">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="primary"
@@ -585,6 +605,14 @@ export function SoftwareStep() {
                   <UploadCloud className="h-3.5 w-3.5" />
                   导入文件夹
                 </Button>
+                <label className="ml-1 inline-flex cursor-pointer items-center gap-2 rounded-[6px] border border-border bg-subtle px-2.5 py-1 text-[12px] text-fg-secondary">
+                  <Switch
+                    checked={toolboxMasterEnabled}
+                    onCheckedChange={(c) => setToolboxMasterEnabled(c === true)}
+                    aria-label="在当前方案中启用工具箱"
+                  />
+                  <span>在当前方案中启用工具箱</span>
+                </label>
                 <HelpTip help={s.helpFor('customImportModes')} />
               </div>
 
@@ -596,6 +624,22 @@ export function SoftwareStep() {
                 className="w-[220px]"
               />
             </div>
+
+            {!toolboxMasterEnabled && (
+              <div className="px-3.5 pt-2.5">
+                <AlertBanner
+                  tone="warning"
+                  title="当前方案未启用工具箱"
+                  action={
+                    <Button size="sm" variant="primary" onClick={() => setToolboxMasterEnabled(true)}>
+                      立即启用
+                    </Button>
+                  }
+                >
+                  你可以在下方自由勾选工具并点击「本地重打包」，但只有打开上方总开关后，工具箱才会被打包进本次镜像。
+                </AlertBanner>
+              </div>
+            )}
 
             <div className="flex-1 overflow-y-auto">
               {CAT_ORDER.map((cat) => {
@@ -843,6 +887,22 @@ export function SoftwareStep() {
                   </div>
 
                   <div className="flex flex-col gap-2">
+                    {selectedPack.id === 'windsystool' && (
+                      <div className="flex flex-col gap-2 rounded-[8px] border border-border bg-subtle p-3 text-[12px] text-fg-secondary">
+                        <div>
+                          此处是<strong>当前方案是否包含工具箱的总开关</strong>；具体收录哪些工具（当前已勾选{' '}
+                          <strong className="text-fg tabular-nums">{enabledToolCount}</strong> 项）请在「WindsysTool 工具箱」页签定制。
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => s.setSoftwareTab('toolbox')}
+                        >
+                          定制工具箱子项
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    )}
                     {canReplace && (
                       <Button
                         size="sm"

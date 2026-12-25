@@ -96,7 +96,7 @@ packs:
     isMsi: false
     silentArgs: "/silent /install"
     msiArgs: "/qn /norestart"
-    firstDesktop: true
+    firstDesktop: false
     osUpdate: true
     defaultEnabled: false
     description: 官方 64 位 Standalone 离线安装包（亦支持手动替换为企业版 MSI）；若启用欧盟区域并卸载 Edge，建议勾选 Chrome 作为备用浏览器。

@@ -296,7 +296,7 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
     let mut ready_tasks: Vec<&str> = Vec::new();
     if get_bool(profile, &["deployUi", "outDateWarning"], false) {
         ready_tasks.push(
-            r#"R|powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Show-OutDateWarning.ps1""#,
+            r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Show-OutDateWarning.ps1"|1"#,
         );
     }
     if get_bool(profile, &["deployUi", "wshub"], false) {
@@ -350,8 +350,8 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
     };
     let del_me = if cleanup { "Y" } else { "N" };
 
-    let deploy_ps = r#"R|powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DeployOpt.ps1"|1"#;
-    let desktop_ps = r#"R|powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DesktopOpt.ps1"|1"#;
+    let deploy_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DeployOpt.ps1"|1"#;
+    let desktop_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DesktopOpt.ps1"|1"#;
 
     Ok(format!(
         ";Windsys For You - WTDR Configuration (UTF-8 NoBOM)\r\n\
@@ -1018,6 +1018,8 @@ mod tests {
         let wtdr = render_wtdr_config(&prof, &prof["volumes"][0]).unwrap();
         assert!(wtdr.contains("Show-OutDateWarning.ps1"));
         assert!(!wtdr.contains("OutDate.exe"));
+        assert!(!wtdr.contains("R|powershell.exe|"));
+        assert!(wtdr.contains(r"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|"));
         assert!(wtdr.contains("D_Task2="));
 
         let tcat = json!({

@@ -1,24 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
-
-fn configure_webview2_temp_dir() {
-    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_some() {
-        return;
+fn configure_webview2_env(is_deploying: bool) {
+    if std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none() {
+        let dir = wshub_lib::resolve_webview_data_dir(is_deploying);
+        std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
     }
-    let base = std::env::var_os("TEMP")
-        .or_else(|| std::env::var_os("TMP"))
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"C:\Windows\Temp"));
-    let dir = base.join("WSHub_WebView2");
-    let _ = std::fs::create_dir_all(&dir);
-    std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir);
+    if is_deploying && std::env::var_os("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").is_none() {
+        std::env::set_var(
+            "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
+            "--no-sandbox --disable-gpu",
+        );
+    }
 }
 
 fn main() {
     if wshub_lib::print_cli_info_if_requested() {
         return;
     }
-    configure_webview2_temp_dir();
+    let is_deploying = wshub_lib::is_deploying_mode();
+    configure_webview2_env(is_deploying);
     wshub_lib::run();
 }

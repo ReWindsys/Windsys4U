@@ -92,6 +92,7 @@ if ($cfg.eeaRegion -and $cfg.eeaRegion.enabled) {
     if ($cfg.eeaRegion.uninstallEdge) {
         $edgeAppDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application'
         if (Test-Path -LiteralPath $edgeAppDir) {
+            Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
             $setupCandidates = Get-ChildItem -Path $edgeAppDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
                 Where-Object { $_.Directory.Name -eq 'Installer' -and $_.FullName -notmatch 'EdgeWebView' } |
                 Sort-Object LastWriteTime -Descending
@@ -99,8 +100,9 @@ if ($cfg.eeaRegion -and $cfg.eeaRegion.enabled) {
                 $edgeSetup = $setupCandidates[0].FullName
                 Write-OptLog "Attempting SYSTEM-level EEA Edge uninstall via: $edgeSetup"
                 try {
-                    $proc = Start-Process -FilePath $edgeSetup -ArgumentList '--uninstall --system-level --force-uninstall --verbose-logging' -Wait -PassThru -WindowStyle Hidden
-                    Write-OptLog "Edge uninstall exited with code: $($proc.ExitCode)"
+                    $proc = Start-Process -FilePath $edgeSetup -ArgumentList '--uninstall --msedge --system-level --verbose-logging --force-uninstall' -Wait -PassThru -WindowStyle Hidden
+                    $stillPresent = Test-Path -LiteralPath (Join-Path $edgeAppDir 'msedge.exe')
+                    Write-OptLog "Edge uninstall exited with code: $($proc.ExitCode); msedge.exe still present: $stillPresent"
                 } catch {
                     Write-OptLog "WARN: Edge uninstall failed: $($_.Exception.Message)"
                 }

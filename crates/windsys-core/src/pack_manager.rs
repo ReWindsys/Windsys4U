@@ -30,6 +30,34 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
 
+fn write_chrome_exe_wrapper(
+    meta_payload: &Path,
+    exe_name: &str,
+    silent_args: &str,
+) -> Result<(), String> {
+    let safe_exe = sanitize_cmd_token(exe_name, "Chrome 安装文件名", true)?;
+    let safe_args = sanitize_cmd_token(silent_args, "Chrome 静默参数", false)?;
+    let content = format!(
+        "@echo off\r\n\
+setlocal\r\n\
+\"%~dp0{safe_exe}\" {safe_args}\r\n\
+set /a _w=0\r\n\
+:wait_chrome\r\n\
+tasklist /FI \"IMAGENAME eq GoogleUpdateSetup.exe\" 2>nul | find /I \"GoogleUpdateSetup.exe\" >nul\r\n\
+if not errorlevel 1 goto sleep_step\r\n\
+if exist \"%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe\" goto done\r\n\
+if exist \"%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe\" goto done\r\n\
+:sleep_step\r\n\
+if %_w% GEQ 90 goto done\r\n\
+set /a _w+=1\r\n\
+ping -n 3 127.0.0.1 >nul\r\n\
+goto wait_chrome\r\n\
+:done\r\n\
+exit /b 0\r\n"
+    );
+    write_text_gbk(&meta_payload.join("install_chrome.cmd"), &content)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SoftwareUpdateItem {
@@ -1207,6 +1235,9 @@ where
                             fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
                             before_tasks.push("R|ext.reg".into());
                         }
+                    } else if id == "chrome" {
+                        write_chrome_exe_wrapper(&meta_payload, &file_name, silent)?;
+                        after_tasks.push("R|install_chrome.cmd||1".into());
                     } else {
                         after_tasks.push(format!("R|{file_name}|{silent}"));
                     }
@@ -1987,6 +2018,9 @@ pub fn replace_core_pack_from_file(
                     fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
                     before_tasks.push("R|ext.reg".into());
                 }
+            } else if pack_id.eq_ignore_ascii_case("chrome") {
+                write_chrome_exe_wrapper(&meta_payload, &main_file, &resolved_args)?;
+                after_tasks.push("R|install_chrome.cmd||1".into());
             } else if resolved_args.contains(['"', '<', '>', '|', '&'])
                 || main_file.contains(['\\', '/'])
             {
@@ -2383,6 +2417,42 @@ mod tests {
         assert!(root.join(r"tools\7zip\7z.exe").is_file());
         assert!(root.join(r"tools\7zip\7z.dll").is_file());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replaces_chrome_exe_with_wait_wrapper_in_deploy_phase() {
+        let root = std::env::temp_dir().join(format!("ws_chrome_wrap_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src = root.join("src");
+        let cat = root.join("catalog");
+        fs::create_dir_all(&src).unwrap();
+        fs::create_dir_all(&cat).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\catalog\packs-catalog.yaml"),
+            cat.join("packs-catalog.yaml"),
+        )
+        .unwrap();
+        let fake_chrome = src.join("ChromeStandaloneSetup64.exe");
+        fs::write(&fake_chrome, b"MZ_CHROME_TEST").unwrap();
+
+        let res = replace_core_pack_from_file(&root, "chrome", &fake_chrome, None, None).unwrap();
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["file"], "Chrome_Standalone_X64_Pack.7z");
+
+        let pack_path = root.join(r"assets\packs\Chrome_Standalone_X64_Pack.7z");
+        assert!(pack_path.is_file());
+        let tools = crate::tools::find_workflow_tools(&root);
+        if let Some(sz) = tools.seven_zip_path {
+            let ext = root.join("ext");
+            extract_archive_7z(&sz, &pack_path, &ext).unwrap();
+            let cfg = crate::encoding::read_text_auto_encoding(&ext.join(r"@@Pack@@\Config.ini")).unwrap();
+            assert!(cfg.contains("RunTiming=\r\n"), "Chrome must run in Deploy phase, got:\n{cfg}");
+            assert!(cfg.contains("Task1=R|install_chrome.cmd||1"), "got:\n{cfg}");
+            let cmd = crate::encoding::read_text_auto_encoding(&ext.join(r"@@Pack@@\install_chrome.cmd")).unwrap();
+            assert!(cmd.contains("GoogleUpdateSetup.exe"));
+            assert!(cmd.contains("/silent /install"));
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

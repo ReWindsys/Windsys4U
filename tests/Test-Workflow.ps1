@@ -359,6 +359,10 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
     $packCfgText = [System.Text.Encoding]::GetEncoding(936).GetString([System.IO.File]::ReadAllBytes($packCfgPath))
     Assert-True ($packCfgText -match '/ai9 /gm2' -and $packCfgText -notmatch '/aiR\b') "$prof VC++ uses /ai9 /gm2 (NOT /aiR)"
 
+    $wtdrCfgPath = Join-Path $stage 'volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini'
+    $wtdrCfgText = [System.IO.File]::ReadAllText($wtdrCfgPath, [System.Text.Encoding]::UTF8)
+    Assert-True ($wtdrCfgText -notmatch '(?i)R\|powershell\.exe\|' -and $wtdrCfgText -match '(?i)R\|%SystemDrive%\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe\|') "$prof WTDR_Config.ini uses full powershell.exe path"
+
     $tisText = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\tis\config.ini'), [System.Text.Encoding]::UTF8)
     foreach ($bannedRule in @('Optimize/DeleteScheduledDefrag', 'Optimize/Less_AutoEndTasks_AppTimeout', 'Security/DisableSpectreMeltdownPatch', 'Security/Network_EnableOldSecureProtocols', 'Security/Network_DisableFireWall')) {
         Assert-True ($tisText -match "(?s)\[$([regex]::Escape($bannedRule))\].*?apply=0") "$prof TIS disables rule: $bannedRule"
