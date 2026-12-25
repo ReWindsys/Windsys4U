@@ -130,7 +130,16 @@ jobs:
         run: |
           $tag = '${{ github.ref_name }}'
           $repo = '${{ github.repository }}'
-          $prevUrl = gh api "repos/$repo/releases" --jq "[.[] | select(.tag_name != \"$tag\") | .assets[] | select(.name == \"WindsysToolsPlus.zip\")][0].browser_download_url // empty"
+          $releases = (gh api "repos/$repo/releases") | ConvertFrom-Json
+          $prevUrl = $null
+          foreach ($rel in @($releases)) {
+              if ($rel.tag_name -eq $tag) { continue }
+              $hit = @($rel.assets) | Where-Object { $_.name -eq 'WindsysToolsPlus.zip' } | Select-Object -First 1
+              if ($hit) {
+                  $prevUrl = $hit.browser_download_url
+                  break
+              }
+          }
           if (-not [string]::IsNullOrWhiteSpace($prevUrl)) {
               Write-Host "Reusing WindsysTools+.zip from previous release: $prevUrl"
               Invoke-WebRequest -Uri $prevUrl -OutFile 'WindsysToolsPlus.zip'
