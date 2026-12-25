@@ -176,7 +176,7 @@ if (Test-Path -LiteralPath $origEsd) {
     Assert-True ($esdLen -eq 4894015096) 'Original ESD intact (4,894,015,096 bytes)' "got=$esdLen"
 }
 
-$gitignoreText = [System.IO.File]::ReadAllText((Join-Path $RepoRoot '.gitignore'), [System.Text.Encoding]::UTF8)
+$gitignoreText = ([System.IO.File]::ReadAllText((Join-Path $RepoRoot '.gitignore'), [System.Text.Encoding]::UTF8)) -replace "`r`n", "`n"
 Assert-True (
     $gitignoreText -match '(?m)^profiles/\*\.yaml$' -and
     $gitignoreText -match '(?m)^!profiles/pro-standard\.yaml$' -and
