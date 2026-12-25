@@ -82,7 +82,7 @@ jobs:
           }
 
           New-Item -ItemType Directory -Path (Join-Path $stage 'scripts') -Force | Out-Null
-          foreach ($sf in @('Launch-Studio.ps1', 'Test-ElevatedPipeline.ps1')) {
+          foreach ($sf in @('Launch-Studio.ps1', 'Test-ElevatedPipeline.ps1', 'Pack-WindsysToolsPlus.ps1')) {
               Copy-Item (Join-Path 'scripts' $sf) (Join-Path $stage "scripts\$sf") -Force
           }
 
@@ -101,22 +101,40 @@ jobs:
           Get-ChildItem -LiteralPath $stage -Recurse -Filter 'AGENTS.md' -File | Remove-Item -Force
 
           $zipName = "Windsys-For-You-${{ github.ref_name }}-win-x64.zip"
-          Compress-Archive -Path $stage -DestinationPath $zipName -Force
-          Write-Host "Packaged $zipName"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipName -Force
+          $zipInfo = Get-Item -LiteralPath $zipName
+          $zipHash = (Get-FileHash -LiteralPath $zipName -Algorithm SHA256).Hash
+          Write-Host ("Packaged {0} ({1:N2} MB, {2} bytes)" -f $zipName, ($zipInfo.Length / 1MB), $zipInfo.Length)
+          Write-Host "SHA256=$zipHash"
+          Write-Host "Top-level stage entries:"
+          Get-ChildItem -LiteralPath $stage -Force | Select-Object -ExpandProperty Name | Sort-Object | ForEach-Object { Write-Host "  $_" }
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           name: 'Windsys For You ${{ github.ref_name }}'
           body: |
-            **Windsys For You ${{ github.ref_name }}** — Windows 11 离线定制镜像工作流（开箱即用便携版）
+            **Windsys For You ${{ github.ref_name }}** — Windows 11 离线定制镜像工作流（开箱即用双压缩包版）
 
-            ### 解压即用（Out-of-the-Box）
-            1. 下载并解压 `Windsys-For-You-${{ github.ref_name }}-win-x64.zip`
-            2. 直接双击根目录 **`Windsys Studio.exe`**（采用 MSVC 静态 CRT 与静态 WebView2Loader 编译，无需额外 `WebView2Loader.dll` 或 `VCRUNTIME140.dll`，同目录附带 `windsys-cli.exe`）
-            3. `WSHub.exe` 已内置于 **`runtime/wshub/`**（源码同时保留在仓库 `apps/wshub/` 与 `apps/windsys-studio/`），便携版 `wimlib` 已预置在 **`tools/wimlib/`**（缺失时亦可在 Studio「环境与设置」一键下载）
-            4. （可选）如需旧版 `DirectX 9`、`Win32Calc` 或无法自动抓取的离线便携工具（AIDA64 / DiskGenius / CCleaner / CPU-Z / GPU-Z 等），可下载本 Release 附带的 `Windsys-For-You-Legacy-Assets.7z` 并解压至根目录。
+            ### 使用方式（双压缩包根目录层级完全一致）
+            1. 下载并解压完整核心包 `Windsys-For-You-${{ github.ref_name }}-win-x64.zip` 至任意目录，该目录即为工作流根目录。
+            2. （可选）下载离线补充包 `WindsysTools+.zip`（无版本号，跨版本复用；含 `DirectX 9.0c`、`Win32Calc` 以及无法自动在线获取的离线工具 / Legacy 工具包），**直接解压到核心包根目录**即可无冲突自动补全 `assets/`。
+            3. 双击根目录 **`Windsys Studio.exe`** 即可开始（采用 MSVC 静态 CRT 与静态 WebView2Loader 编译，零外部 `WebView2Loader.dll` / `VCRUNTIME140.dll` 依赖；同目录附带 `windsys-cli.exe`，`runtime/wshub/` 内置 `WSHub.exe`，`tools/wimlib/` 预置便携版 `wimlib`）。
           files: |
             Windsys-For-You-${{ github.ref_name }}-win-x64.zip
-            target/release/windsys-cli.exe
-            runtime/wshub/WSHub.exe
+
+      - name: Reuse WindsysTools+.zip from previous release (if available)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = '${{ github.ref_name }}'
+          $repo = '${{ github.repository }}'
+          $prevUrl = gh api "repos/$repo/releases" --jq "[.[] | select(.tag_name != \"$tag\") | .assets[] | select(.name == \"WindsysToolsPlus.zip\")][0].browser_download_url // empty"
+          if (-not [string]::IsNullOrWhiteSpace($prevUrl)) {
+              Write-Host "Reusing WindsysTools+.zip from previous release: $prevUrl"
+              Invoke-WebRequest -Uri $prevUrl -OutFile 'WindsysToolsPlus.zip'
+              gh release upload $tag 'WindsysToolsPlus.zip#WindsysTools+.zip' -R $repo --clobber
+          } else {
+              Write-Host 'No previous WindsysToolsPlus.zip asset found; upload manually for initial release.'
+          }

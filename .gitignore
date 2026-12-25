@@ -30,6 +30,8 @@ assets/toolbox-legacy/*
 /windsys-studio.exe
 /windsys-cli.exe
 /WebView2Loader.dll
+/WindsysToolsPlus*.zip
+/WindsysTools+*.zip
 /Windsys-For-You-Legacy-Assets*.7z
 
 # Windows image files (keep local read-only ESD/ISO/WIM out of Git)

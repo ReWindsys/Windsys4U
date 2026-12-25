@@ -128,7 +128,7 @@
 2. 从 GitHub Releases 下载并解压 `Windsys-For-You-<tag>-win-x64.zip`：
    - 根目录直接双击 **`Windsys Studio.exe`**（Release 版采用 MSVC 静态 CRT 与静态 WebView2Loader，无需额外 `WebView2Loader.dll` 或 `VCRUNTIME140.dll`，同目录附带 `windsys-cli.exe`；无需安装 Node.js / Rust）
    - `WSHub.exe` 已内置于 **`runtime/wshub/`**（默认关闭，可在第 2 步按需开启）
-   - *（可选）* 如需旧版 `DirectX 9.0c`、`Win32Calc` 或无法自动抓取的离线工具箱组件（AIDA64 / DiskGenius / CCleaner / CPU-Z / GPU-Z 等），可一并下载 Release 附件 **`Windsys-For-You-Legacy-Assets.7z`** 解压至根目录。
+   - *（可选）* 如需旧版 `DirectX 9.0c`、`Win32Calc` 或无法自动从互联网获取的离线/Legacy 工具箱组件（AIDA64 / DiskGenius / CCleaner / CPU-Z / GPU-Z 等），可一并下载 Release 附件 **`WindsysTools+.zip`**（无版本号，可跨版本复用），其目录层级与核心包完全一致，打开后直接解压至核心包根目录即可自动补全 `assets/`。
 3. 在 **Windsys Studio** 中按 **`1 → 6`** 流水线完成定制：
    `源镜像与方案起点` → `镜像与部署` → `系统特性与调优` → `预装 UWP 应用` → `软件与工具箱（先点检查更新拉取运行库/工具）` → `核验并静默 UAC 构建`。
 
@@ -180,8 +180,8 @@ cd ..\..
 # 可选：启动桌面端（优先探测根目录 Windsys Studio.exe，其次 target\release\）
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Launch-Studio.ps1
 
-# 可选：将本地不入 Git 的 ESD 提取离线工具打包为 Release 附件
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Pack-LegacyAssets.ps1
+# 可选：将离线工具、防抓取组件与 Legacy 资产打包为 WindsysTools+ 补充包（与核心包根目录层级一致）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Pack-WindsysToolsPlus.ps1
 ```
 
 运行自动化测试：
@@ -248,7 +248,7 @@ sudo .\windsys-cli.exe test-elevated
 
 GitHub 对单文件设有 `100 MB` 硬上限（`WindsysTool_Custom_X64_Pack.7z` 约 `237 MB`、`Chrome_Standalone_X64_Pack.7z` 约 `159 MB`）。因此：
 - Git 源码树仅跟踪体积小且必需的基础资产（`runtime/` 约 `11.86 MB` + `assets/` 下约 `5.84 MB` 的 `Notepad_Open`、`UserDirChanger`、`Intel_RST_VMD_Legacy`、`DriveLetterNote.exe`、`DnsClear.bat`）；含微软版权文件的 `Win32Calc_X64_Pack.7z` 不入 Git 源码树；
-- [`scripts/Pack-LegacyAssets.ps1`](scripts/Pack-LegacyAssets.ps1) 按 `catalog/toolbox-catalog.yaml` 过滤，仅将无法自动在线更新的 `esd_legacy` / `scrapeOnly: true` 离线工具以及 `DirectX 9` / `Win32Calc` 打包为可选 Release 附件；可自动在线更新的工具统一由更新中心实时拉取最新版。
+- [`scripts/Pack-WindsysToolsPlus.ps1`](scripts/Pack-WindsysToolsPlus.ps1) 会将无法自动在线获取的离线工具、防抓取组件、Legacy 工具包以及 `DirectX 9` / `Win32Calc` 统一打包为 **`WindsysTools+`** `.zip` 补充包（默认包含全部 24 项本地离线工具，也可加 `-OfflineOnly` 仅打包 `esd_legacy` / `scrapeOnly: true` 条目）；解压到核心包根目录即可直接补全。
 
 </details>
 

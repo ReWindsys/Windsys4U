@@ -21,7 +21,7 @@
 | **DriveLetterNote.exe** | `assets/toolbox-legacy/DriveLetterNote.exe` | Companion drive-letter recording helper for WTDR drive-letter restoration. Copyrights belong to its original author. |
 | **DnsClear.bat** | `assets/toolbox-legacy/DnsClear.bat` | Simple batch script (`ipconfig /flushdns`) for flushing local DNS cache. |
 
-> Note: `Win32Calc_X64_Pack.7z` contains copyrighted Microsoft calculator binaries and is **excluded from Git tracking** (see `.gitignore`). It can be extracted locally from an existing reference ESD via `scripts/Init-FromOldEsd.ps1` or packaged into optional Release attachments via `scripts/Pack-LegacyAssets.ps1`.
+> Note: `Win32Calc_X64_Pack.7z` contains copyrighted Microsoft calculator binaries and is **excluded from Git tracking** (see `.gitignore`). It can be extracted locally from an existing reference ESD via `scripts/Init-FromOldEsd.ps1` or packaged into the optional `WindsysTools+` Release attachment via `scripts/Pack-WindsysToolsPlus.ps1`.
 
 ## Dynamically Downloaded External Tools & Packages (NOT stored in Git)
 

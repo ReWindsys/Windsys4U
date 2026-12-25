@@ -7,7 +7,7 @@
 | `Launch-Studio.ps1` | 否 | 启动 `Windsys Studio`（优先探测根目录 `Windsys Studio.exe`，其次 `apps\windsys-studio\src-tauri\target\release\`）并注入 `WINDSYS_FOR_YOU_ROOT` / `WINDSYS_WORKFLOW_ROOT`（支持 `-Dev`） |
 | `Install-DevToolchain.ps1` | 仅安装 VS Build Tools 时需 UAC | 通过 `winget` 安装 Node.js LTS、Rustup 与 Visual Studio 2022 C++ Build Tools |
 | `Init-FromOldEsd.ps1` | 否 | 自包含脚本：从旧版参考 ESD 只读迁移核心运行组件至 `runtime/`、无 VBS 改造 `Win32Calc` 并过滤黑名单工具至 `assets/toolbox-legacy/` |
-| `Pack-LegacyAssets.ps1` | 否 | 将不入 Git 源码树的 ESD 提取资产（`DirectX 9`、`Win32Calc` 与已精简的 `assets/toolbox-legacy/` 离线/防抓取工具）打包为 `output\Windsys-For-You-Legacy-Assets.7z` 供 Release 附件分发 |
+| `Pack-WindsysToolsPlus.ps1` | 否 | 将不入 Git 源码树的 `DirectX 9`、`Win32Calc` 及离线/防抓取/Legacy 工具打包为 **`WindsysTools+.zip`**（`output\WindsysToolsPlus.zip`，默认含全部 24 项，`-OfflineOnly` 仅含 `esd_legacy`/`scrapeOnly`；与核心包根目录层级一致，可跨版本复用） |
 | `Test-ElevatedPipeline.ps1` | **是**（推荐 `sudo`） | 薄包装器：调用 `windsys-cli.exe test-elevated`，使用隔离的合成 WIM 与真实二进制注册表 Hive 端到端实测 DISM 挂载/提交、`offline_reg` 补丁、`boot.wim` `LabConfig` 与多卷 `wimlib` ESD 管道 |
 
 ## 常用命令

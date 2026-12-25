@@ -1,19 +1,20 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Packages Git-ignored ESD-extracted legacy assets for optional GitHub Release attachment.
-    Outputs output\Windsys-For-You-Legacy-Assets.7z preserving relative assets\... paths so
-    users can extract directly into the Windsys For You root directory.
+    Packages Git-ignored offline, anti-scrape, and legacy tools plus DirectX 9 and Win32Calc
+    into the versionless WindsysTools+ companion .zip archive (output\WindsysToolsPlus.zip).
+    The ZIP preserves exact root-relative assets\... paths matching the core release archive
+    hierarchy so users can extract it directly into the Windsys For You root directory.
 #>
 param(
     [string]$OutputPath = '',
-    [switch]$IncludeAllLegacy
+    [switch]$OfflineOnly
 )
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Path $PSScriptRoot -Parent
 if ([string]::IsNullOrWhiteSpace($OutputPath)) {
-    $OutputPath = Join-Path $RepoRoot 'output\Windsys-For-You-Legacy-Assets.7z'
+    $OutputPath = Join-Path $RepoRoot 'output\WindsysToolsPlus.zip'
 } elseif (-not [System.IO.Path]::IsPathRooted($OutputPath)) {
     $OutputPath = [System.IO.Path]::GetFullPath((Join-Path (Get-Location).Path $OutputPath))
 }
@@ -45,14 +46,14 @@ foreach ($packRel in @(
     }
 }
 
-# Filter assets/toolbox-legacy/ by catalog/toolbox-catalog.yaml so only offline (esd_legacy)
-# and anti-scrape (scrapeOnly: true) tools are packaged, excluding Git-tracked essentials
-# and online-updatable tools (which are fetched fresh by Update-Packs / Studio Update Center).
+# Exclude Git-tracked essentials already inside the core release ZIP (zero overwrite prompts).
+# Default includes all 24 offline/unfetchable/legacy items in assets\toolbox-legacy\;
+# pass -OfflineOnly to filter strictly to sourceType=='esd_legacy' or scrapeOnly==true.
 $trackedLegacy = @('DriveLetterNote.exe', 'DnsClear.bat')
 $legacyDir = Join-Path $RepoRoot 'assets\toolbox-legacy'
 $allowedLegacyNames = New-Object 'System.Collections.Generic.HashSet[string]' ([System.StringComparer]::OrdinalIgnoreCase)
 
-if (-not $IncludeAllLegacy) {
+if ($OfflineOnly) {
     $catPath = Join-Path $RepoRoot 'catalog\toolbox-catalog.yaml'
     if (-not (Test-Path -LiteralPath $catPath -PathType Leaf)) {
         throw "Catalog not found: $catPath"
@@ -76,14 +77,14 @@ if (-not $IncludeAllLegacy) {
 
 if (Test-Path -LiteralPath $legacyDir -PathType Container) {
     Get-ChildItem -LiteralPath $legacyDir -Force | Where-Object {
-        ($_.Name -notin $trackedLegacy) -and ($IncludeAllLegacy -or $allowedLegacyNames.Contains($_.Name))
+        ($_.Name -notin $trackedLegacy) -and ((-not $OfflineOnly) -or $allowedLegacyNames.Contains($_.Name))
     } | Sort-Object Name | ForEach-Object {
         $targets.Add("assets\toolbox-legacy\$($_.Name)")
     }
 }
 
 if ($targets.Count -eq 0) {
-    throw 'No Git-ignored legacy assets found to package.'
+    throw 'No WindsysTools+ offline/legacy asset entries found to package.'
 }
 
 $outDir = Split-Path -Path $OutputPath -Parent
@@ -94,10 +95,10 @@ if (Test-Path -LiteralPath $OutputPath) {
     Remove-Item -LiteralPath $OutputPath -Force
 }
 
-Write-Host "Packaging $($targets.Count) legacy asset entries -> $OutputPath" -ForegroundColor Cyan
+Write-Host "Packaging WindsysTools+ ($($targets.Count) entries) -> $OutputPath" -ForegroundColor Cyan
 Push-Location -LiteralPath $RepoRoot
 try {
-    & $7z a -t7z -mx=5 -mmt=on "$OutputPath" @targets
+    & $7z a -tzip -mcu=on -mx=5 -mmt=on "$OutputPath" @targets
     if ($LASTEXITCODE -ne 0) {
         throw "7-Zip packaging failed (exit $LASTEXITCODE)"
     }
@@ -106,4 +107,6 @@ try {
 }
 
 $fi = Get-Item -LiteralPath $OutputPath
-Write-Host ("Done: {0} ({1:N2} MB)" -f $fi.FullName, ($fi.Length / 1MB)) -ForegroundColor Green
+$hash = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash
+Write-Host ("Done: {0} ({1:N2} MB, {2} bytes)" -f $fi.FullName, ($fi.Length / 1MB), $fi.Length) -ForegroundColor Green
+Write-Host "SHA256=$hash" -ForegroundColor Green
