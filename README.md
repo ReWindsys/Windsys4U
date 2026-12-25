@@ -223,7 +223,7 @@ sudo .\windsys-cli.exe test-elevated
 | `scripts/` | 启动、工具链安装、自包含 ESD 迁移、Release 附件打包与提权自测脚本 | [README](scripts/README.md) · [AGENTS](scripts/AGENTS.md) |
 | `tests/` | 非管理员双引擎（PS 5.1 / PS 7）回归测试套件 | [README](tests/README.md) · [AGENTS](tests/AGENTS.md) |
 | `docs/design/` | Windsys Studio UI/UX 设计归档与设计系统规范 | [README](docs/design/README.md) |
-| `.github/` | GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml) / [release.yml](.github/workflows/release.yml)）与 Issue/PR 模板 | [README](.github/README.md) · [AGENTS](.github/AGENTS.md) |
+| `.github/` | GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml) / [release.yml](.github/workflows/release.yml)）与 Issue/PR 模板 | [WORKFLOWS](.github/WORKFLOWS.md) · [AGENTS](.github/AGENTS.md) |
 
 ---
 
