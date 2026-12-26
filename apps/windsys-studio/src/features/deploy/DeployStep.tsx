@@ -280,8 +280,8 @@ export function DeployStep() {
               {[
                 {
                   id: 'wshub',
-                  label: '启用轻量开源 WSHub',
-                  desc: '忠实复刻原版界面的 Tauri v2 组件（约 4 MB，零 VBS 依赖），默认关闭保持极简。',
+                  label: '启用 WSHub',
+                  desc: '复刻原版界面的 Tauri v2 组件，如果关闭在OOBE过程中将不显示信息面板。',
                   checked: p.deployUi.wshub,
                   badge: (
                     <Badge variant={s.catalog?.tools.wshubBuilt ? 'success' : 'warning'}>
@@ -292,8 +292,8 @@ export function DeployStep() {
                 },
                 {
                   id: 'outDateWarning',
-                  label: '启用 OutDate 过期弹窗（开源自定义）',
-                  desc: '部署阶段弹出可自定义文案与链接的时效提醒窗，替代旧闭源 OutDate.exe。',
+                  label: '启用 OutDate 过期弹窗',
+                  desc: '部署阶段弹出可自定义文案与链接的时效提醒窗',
                   checked: p.deployUi.outDateWarning,
                   set: (v: boolean) => s.mutateProfile((d) => {
                     d.deployUi.outDateWarning = v;
@@ -326,7 +326,7 @@ export function DeployStep() {
                 {
                   id: 'cleanupSetupDir',
                   label: '首启桌面后清理 C:\\Windsys_Setup',
-                  desc: '保持目标系统盘整洁，无安装临时目录残留。',
+                  desc: '保持目标系统盘整洁，清理安装临时目录残留。',
                   checked: p.deployUi.cleanupSetupDir,
                   set: (v: boolean) => s.mutateProfile((d) => { d.deployUi.cleanupSetupDir = v; }),
                 },

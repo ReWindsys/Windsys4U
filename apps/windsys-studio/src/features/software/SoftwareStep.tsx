@@ -977,7 +977,7 @@ export function SoftwareStep() {
                                 <span className="truncate">{pk.name}</span>
                                 {pk.id === 'windsystool' && (
                                   <Badge variant="info" className="shrink-0 tabular-nums">
-                                    总开关 · 已选 {enabledToolCount} 项
+                                    工具箱前置开关 · 已选 {enabledToolCount} 项
                                   </Badge>
                                 )}
                               </div>

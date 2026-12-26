@@ -279,11 +279,11 @@ export function TweaksStep() {
                 <div>
                   <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
                     <span>启用欧盟 / EEA 区域合规模式</span>
-                    <Badge variant="info">纯注册表安全模式</Badge>
+                    <Badge variant="info">欧盟权益</Badge>
                     <HelpTip help={h('eeaEnabled')} />
                   </div>
                   <div className="text-[11.5px] text-fg-secondary">
-                    仅写入 DeviceRegion 注册表，绝不修改签名文件 IntegratedServicesRegionPolicySet.json。
+                    写入 DeviceRegion 注册表，启用Windows在欧盟区域内允许的功能。
                   </div>
                 </div>
                 <Switch
@@ -298,7 +298,7 @@ export function TweaksStep() {
                     <span>同步默认 / 当前用户区域为欧盟</span>
                     <HelpTip help={h('eeaSyncGeo')} />
                   </div>
-                  <div className="text-[11.5px] text-fg-secondary">保持中文显示语言与东八区时区不变。</div>
+                  <div className="text-[11.5px] text-fg-secondary">显示语言与时区不受影响</div>
                 </div>
                 <Switch
                   checked={p.eeaRegion.syncUserGeo}
@@ -314,7 +314,7 @@ export function TweaksStep() {
                     <HelpTip help={h('eeaUninstallEdge')} />
                   </div>
                   <div className="text-[11.5px] text-fg-secondary">
-                    调用官方卸载器移除浏览器本体，严格保留 EdgeWebView2 运行时。
+                    开启EEA合规模式后调用官方卸载器移除浏览器本体，保留 EdgeWebView2 运行时。
                   </div>
                 </div>
                 <Switch
@@ -347,7 +347,7 @@ export function TweaksStep() {
               <div className="flex min-w-0 items-center gap-2 text-[12px] text-fg-secondary">
                 <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-success" strokeWidth={1.75} />
                 <span className="truncate">
-                  已强制屏蔽 SSD TRIM 禁用、BootExecute 清空、Spectre/Meltdown 关闭等危险规则
+                  由于现代化考虑 SSD TRIM 禁用、BootExecute 清空、Spectre/Meltdown 关闭等危险规则已被禁用
                 </span>
               </div>
               <SearchInput

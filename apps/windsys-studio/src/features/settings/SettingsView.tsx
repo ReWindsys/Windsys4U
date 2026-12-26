@@ -127,9 +127,9 @@ export function SettingsView() {
   }> = [
     {
       id: 'rust',
-      name: 'Windsys Core 原生引擎 (Rust)',
+      name: 'Windsys Core 原生引擎',
       ok: tools?.rustEngine !== false,
-      note: '并发更新检测、零挂载 UWP 扫描、离线构建引擎与命名管道提权通信',
+      note: '并发更新检测、UWP 扫描、离线构建引擎与命名管道提权通信',
     },
     {
       id: '7zip',
@@ -234,7 +234,7 @@ export function SettingsView() {
                     ? '缺少必需的核心构建工具（7-Zip 或 oscdimg），请在下方一键下载便携版或导入本地可执行文件。'
                     : !tools?.wimlib
                     ? '未检测到便携版 wimlib（约 1.4 MB）：缺失时 ESD 压缩将回退较慢的原生 DISM，建议点击「一键下载」。'
-                    : '可选组件 WSHub 未就绪，仅影响启用「WSHub 部署助手」的构建配置。'}
+                    : '可选组件 WSHub 未就绪，仅影响启用「WSHub 部署面板」的构建配置。'}
                 </AlertBanner>
               </div>
             )}
@@ -356,7 +356,7 @@ export function SettingsView() {
                 <div>
                   <div className="text-[13px] font-medium text-fg">界面主题</div>
                   <div className="text-[11.5px] text-fg-secondary">
-                    同步调整 Win11 原生标题栏明暗色（保留原生 Snap 分屏布局）
+                    调整应用主题
                   </div>
                 </div>
                 <div className="box-border inline-flex h-[32px] items-stretch gap-[2px] rounded-[7px] border border-border bg-subtle p-[2px]">
@@ -451,9 +451,9 @@ export function SettingsView() {
           {/* About */}
           <section className="flex items-center justify-between gap-4 rounded-[8px] border border-border bg-surface px-4 py-3 text-[12px] text-fg-secondary">
             <div>
-              <strong className="text-fg">Windsys Studio v1.0.0 · Windsys For You</strong>
+              <strong className="text-fg">Windsys Studio · Windsys For You</strong>
               <span className="mx-2 text-border-strong">·</span>
-              <span>Tauri v2 + React 19 + Tailwind CSS v4 + Radix UI · MIT License</span>
+              <span>Made with ❤️ as a tribute to Windsys Project & Whatk</span>
             </div>
             {s.catalog?.repoRoot && (
               <Button size="sm" variant="ghost" onClick={revealWs}>

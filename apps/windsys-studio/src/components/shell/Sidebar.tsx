@@ -164,7 +164,7 @@ export function Sidebar() {
             </div>
             <div className="min-w-0 leading-tight">
               <div className="truncate text-[13px] font-semibold text-fg">Windsys Studio</div>
-              <div className="truncate text-[10.5px] text-fg-muted">Win11 离线构建</div>
+              <div className="truncate text-[10.5px] text-fg-muted">Windows 个性化镜像构建</div>
             </div>
           </div>
         )}

@@ -2,15 +2,15 @@
 items:
   - id: wshub
     title: WSHub 轻量开源助手
-    what: 本项目用 Tauri v2（Rust + Win11 原生 WebView2）忠实复刻原版界面的轻量可选组件（约 4 MB，零 VBS 依赖；MSVC 静态 Release 无需额外 DLL，本地 MinGW GNU 构建随附 157 KB WebView2Loader.dll）。包含 800×400 部署监控进度窗口与 900×500「关于系统」窗口（读取 Windows\Windsys.ini 与硬件/激活/UEFI 信息）。
+    what: 本项目用 Tauri v2复刻的原版WSHub组件；在OOBE时展示性能面板和安装进度。安装后可查看安装版本和安装日期。。
     recommended: 默认关闭以保持极简；若你希望展示镜像版本页与部署监控界面可开启。
-    notes: 已预编译存放于 runtime/wshub/（MSVC 静态 Release 仅需 WSHub.exe，本地 MinGW GNU 构建同时随附 WebView2Loader.dll）。
+    notes: 已预编译存放于 runtime/wshub/。
 
   - id: outDateWarning
-    title: OutDate 过期弹窗提示（开源可自定义）
-    what: 使用内置零依赖开源脚本 deploy/Show-OutDateWarning.ps1 替代原闭源 OutDate.exe。部署阶段自动读取 Windows\Windsys.ini 与 ModernOpt\config.json，支持按“构建后 N 天”或“指定截止日期”触发，并支持自定义标题、正文模板变量（${buildDate}/${elapsedDays}/${expireDays}/${code}/${version}/${website}）、跳转按钮与自动倒计时。
+    title: OutDate 过期弹窗提示
+    what: 使用内置开源脚本 deploy/Show-OutDateWarning.ps1 替代原闭源 OutDate.exe。部署阶段自动读取 Windows\Windsys.ini 与 ModernOpt\config.json，支持按“构建后 N 天”或“指定截止日期”触发，并支持自定义标题、正文模板变量（${buildDate}/${elapsedDays}/${expireDays}/${code}/${version}/${website}）、跳转按钮与自动倒计时。
     recommended: 个人长期自用建议关闭；面向他人分发或定期维护时建议开启并在界面内预览效果。
-    notes: 启用后脚本会随 deploy\ 自动打包进镜像，不依赖任何闭源第三方程序。
+    notes: 启用后脚本会随 deploy\ 自动打包进镜像。
 
   - id: oobeBlackTheme
     title: 部署背景深色风格
@@ -22,7 +22,7 @@ items:
     title: 盘符自动理顺/恢复
     what: 读取提前通过工具箱 DriveLetterNote.exe 生成的记录文件，在重装系统后自动按历史习惯重新分配 D/E/F 等数据盘盘符。
     recommended: 多硬盘/多分区台式机建议开启。
-    notes: 如未生成记录文件，WTDR 会自动跳过，不会乱改盘符。
+    notes: 如未生成记录文件，WTDR 会自动跳过。
 
   - id: osUpdateHook
     title: 接管大版本覆盖升级 (OSUpdate)
