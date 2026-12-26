@@ -142,7 +142,8 @@ jobs:
           }
           if (-not [string]::IsNullOrWhiteSpace($prevUrl)) {
               Write-Host "Reusing WindsysTools+.zip from previous release: $prevUrl"
-              Invoke-WebRequest -Uri $prevUrl -OutFile 'WindsysToolsPlus.zip'
+              curl.exe -fsSL --retry 3 -o 'WindsysToolsPlus.zip' $prevUrl
+              if ($LASTEXITCODE -ne 0) { throw "Failed downloading WindsysToolsPlus.zip (exit $LASTEXITCODE)" }
               gh release upload $tag 'WindsysToolsPlus.zip#WindsysTools+.zip' -R $repo --clobber
           } else {
               Write-Host 'No previous WindsysToolsPlus.zip asset found; upload manually for initial release.'
