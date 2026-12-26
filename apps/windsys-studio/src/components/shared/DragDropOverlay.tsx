@@ -23,13 +23,13 @@ export function DragDropOverlay({ kind, leafName }: { kind: DragKind; leafName?:
     software: {
       icon: PackagePlus,
       title: '松开以导入或替换本地软件',
-      desc: '自动探测安装器签名，支持导入工具箱、封装 WTDR.Pack 或直接替换核心组件',
+      desc: '自动识别安装包签名或 WTDR.Pack 元信息，支持原样导入、封装任务、导入工具箱或替换核心组件',
       tone: 'border-success bg-success-soft/90 text-success',
     },
     unknown: {
       icon: AlertTriangle,
       title: '不支持的文件类型',
-      desc: '仅支持 .iso / .wim / .esd、.yaml 配置快照，以及 .exe / .msi / .zip / .7z / 文件夹',
+      desc: '仅支持 .iso / .wim / .esd、.yaml 配置快照，以及 .pack / .7z / .zip / .exe / .msi / .cmd / .bat / .ps1 / .reg / .msix / .appx / 文件夹',
       tone: 'border-warning bg-warning-soft/90 text-warning',
     },
   }[kind];

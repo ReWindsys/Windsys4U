@@ -57,13 +57,37 @@ export interface PackItem {
   description: string;
 }
 
+export type PackRunTiming = 'pack_default' | 'deploy' | 'desktop';
+
+export type PackOrderCustomize = '' | 'BeforeTask' | 'AfterTask';
+
+export type ImportIntent = 'auto' | 'wtdr_pack';
+
+export interface WtdrPackMeta {
+  title: string;
+  configVer: string;
+  sys: string;
+  arch: string;
+  applyPath: string;
+  runTiming: string;
+  setupPath: string;
+  beforeTasks: string[];
+  afterTasks: string[];
+}
+
 export interface CustomPackManifestItem {
   id: string;
   file: string;
   title: string;
   description: string;
+  sourceKind?: 'wtdr_pack' | 'executable' | 'script' | 'appx';
   silentArgs: string;
   mainFile: string;
+  runTiming?: PackRunTiming;
+  hideWindow?: boolean;
+  noWait?: boolean;
+  hasVbsWarning?: boolean;
+  packMeta?: WtdrPackMeta;
   firstDesktop: boolean;
   osUpdate: boolean;
   importedAt: string;
@@ -154,6 +178,7 @@ export interface CustomPackRef {
   id?: string;
   file: string;
   title?: string;
+  runTiming?: PackRunTiming;
   firstDesktop?: boolean;
   osUpdate?: boolean;
 }
@@ -226,6 +251,9 @@ export interface ProfileData {
   securityAndTweaks: Record<string, boolean | string>;
   packs: {
     customPacks?: Array<string | CustomPackRef>;
+    packOrder?: string[];
+    deployOrderCustomize?: PackOrderCustomize;
+    desktopOrderCustomize?: PackOrderCustomize;
     [key: string]: unknown;
   };
   drivers: {
@@ -269,13 +297,19 @@ export interface ImportInspection {
   Path: string;
   IsDirectory: boolean;
   Kind: string;
-  SuggestedMode: 'portable_toolbox' | 'silent_install' | 'manual_installer';
+  SuggestedMode: 'portable_toolbox' | 'silent_install' | 'manual_installer' | 'import_wtdr_pack';
   SuggestedSilentArgs: string;
   SuggestedName: string;
   SuggestedId: string;
   SignatureNote: string;
   CandidateExes: string[];
   SizeBytes: number;
+  IsWtdrPack?: boolean;
+  WtdrPackMeta?: WtdrPackMeta | null;
+  HasVbsWarning?: boolean;
+  SuggestedRunTiming?: PackRunTiming;
+  SuggestedHideWindow?: boolean;
+  SuggestedNoWait?: boolean;
 }
 
 export interface TaskLogEvent {

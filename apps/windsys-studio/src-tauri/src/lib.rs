@@ -378,7 +378,7 @@ fn get_catalog_bundle(state: State<'_, AppState>) -> Result<Value, String> {
             if p.is_file()
                 && p.extension()
                     .and_then(|e| e.to_str())
-                    .map(|s| s.eq_ignore_ascii_case("7z"))
+                    .map(|s| matches!(s.to_ascii_lowercase().as_str(), "7z" | "pack"))
                     .unwrap_or(false)
             {
                 let size_mb = p

@@ -164,6 +164,12 @@ enum ImportAction {
         #[arg(long)]
         os_update: bool,
         #[arg(long)]
+        run_timing: Option<String>,
+        #[arg(long)]
+        hide_window: Option<bool>,
+        #[arg(long)]
+        no_wait: Option<bool>,
+        #[arg(long)]
         profile: Option<String>,
         #[arg(long)]
         description: Option<String>,
@@ -488,6 +494,9 @@ async fn run_cli(cli: Cli) -> Result<(), String> {
                 silent_args,
                 first_desktop,
                 os_update,
+                run_timing,
+                hide_window,
+                no_wait,
                 profile,
                 description,
                 json,
@@ -503,6 +512,9 @@ async fn run_cli(cli: Cli) -> Result<(), String> {
                     silent_args,
                     first_desktop: Some(first_desktop),
                     os_update: Some(os_update),
+                    run_timing,
+                    hide_window,
+                    no_wait,
                     profile_name: profile,
                     description,
                 };

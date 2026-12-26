@@ -31,7 +31,10 @@ function classifyDroppedPath(pathStr: string): DragKind {
   if (!pathStr) return 'unknown';
   if (/\.(iso|wim|esd)$/i.test(pathStr)) return 'image';
   if (/\.ya?ml$/i.test(pathStr)) return 'profile';
-  if (/\.(exe|msi|zip|7z)$/i.test(pathStr) || !/\.[a-z0-9]{1,6}$/i.test(getPathLeaf(pathStr))) {
+  if (
+    /\.(exe|msi|zip|7z|pack|cmd|bat|ps1|reg|msix|appx|appxbundle|vbs)$/i.test(pathStr) ||
+    !/\.[a-z0-9]{1,10}$/i.test(getPathLeaf(pathStr))
+  ) {
     return 'software';
   }
   return 'unknown';

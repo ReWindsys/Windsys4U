@@ -332,6 +332,23 @@ export function mergeProfileWithDefaults(
   if (!Array.isArray(mergedPacks.customPacks)) {
     mergedPacks.customPacks = [];
   }
+  if (Array.isArray(packsPatch.packOrder)) {
+    mergedPacks.packOrder = packsPatch.packOrder
+      .map((x) => String(x || '').trim())
+      .filter(Boolean);
+  } else {
+    delete mergedPacks.packOrder;
+  }
+  const sanitizeOrderCustomize = (val: unknown): '' | 'BeforeTask' | 'AfterTask' => {
+    const s = typeof val === 'string' ? val.trim() : '';
+    return s === 'BeforeTask' || s === 'AfterTask' ? s : '';
+  };
+  const depOrd = sanitizeOrderCustomize(packsPatch.deployOrderCustomize);
+  const deskOrd = sanitizeOrderCustomize(packsPatch.desktopOrderCustomize);
+  if (depOrd) mergedPacks.deployOrderCustomize = depOrd;
+  else delete mergedPacks.deployOrderCustomize;
+  if (deskOrd) mergedPacks.desktopOrderCustomize = deskOrd;
+  else delete mergedPacks.desktopOrderCustomize;
 
   const appxPatch: Record<string, unknown> = isRecord(raw.appx) ? raw.appx : {};
   const mergedAppx: ProfileData['appx'] = {

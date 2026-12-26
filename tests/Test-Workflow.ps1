@@ -238,7 +238,7 @@ if ($cliExe) {
         Assert-True ($addSil.Ok -eq $true -and (Test-Path -LiteralPath $addSil.Path)) 'windsys-cli import add creates silent_install WTDR.Pack'
         if ($7z) {
             $pkList = (& $7z l $addSil.Path) -join "`n"
-            Assert-True ($pkList -match 'install\.cmd') 'Custom silent pack includes install.cmd wrapper'
+            Assert-True ($pkList -match '_wfy_run\.cmd') 'Custom silent pack includes _wfy_run.cmd wrapper'
         }
         $rmSil = ((& $cliExe --repo-root $RepoRoot import remove --id _ut_inno --kind pack --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($rmSil.Ok -eq $true -and -not (Test-Path -LiteralPath $addSil.Path)) 'windsys-cli import remove cleans up silent pack'
@@ -376,8 +376,83 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
     }
 }
 
-# 8. Rust unit test suites
-Write-Host "`n[8] Rust Workspace & Studio Unit Tests" -ForegroundColor Yellow
+# 8. Rust CLI WTDR.Pack / script import integration tests
+Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow
+if ($cliExe -and $7z) {
+    $impTmp = Join-Path $env:TEMP "ws_cli_imp_$PID"
+    $packId = "wfytestpack$PID"
+    $cmdId = "wfytestcmd$PID"
+    try {
+        if (Test-Path -LiteralPath $impTmp) { Remove-Item -LiteralPath $impTmp -Recurse -Force }
+        $stagePack = Join-Path $impTmp 'stage\@@Pack@@'
+        New-Item -ItemType Directory -Path $stagePack -Force | Out-Null
+        $gbk = [System.Text.Encoding]::GetEncoding(936)
+        $iniBytes = $gbk.GetBytes("[Pack]`r`nConfigVer=2`r`nTitle=TestWTDRPack`r`nSys=Win11`r`nArch=X64`r`nApply_Path=`r`nRunTiming=2`r`n[Pack.Before]`r`n[Pack.After]`r`nTask1=R|demo.exe|/S|1`r`n")
+        [System.IO.File]::WriteAllBytes((Join-Path $stagePack 'Config.ini'), $iniBytes)
+        $samplePack = Join-Path $impTmp 'WfySmokeTest.Pack'
+        Push-Location -LiteralPath (Join-Path $impTmp 'stage')
+        & $7z a -t7z -mx=5 -y $samplePack '*' | Out-Null
+        Pop-Location
+
+        $inspPackRaw = & $cliExe --repo-root $RepoRoot import inspect --source $samplePack --json
+        $inspPack = ($inspPackRaw | Select-Object -Last 1) | ConvertFrom-Json
+        Assert-True ($inspPack.IsWtdrPack -eq $true -and $inspPack.SuggestedMode -eq 'import_wtdr_pack') 'CLI detects .Pack archive as WTDR.Pack'
+
+        & $cliExe --repo-root $RepoRoot import add --source $samplePack --mode import_wtdr_pack --name 'WfySmokePack' --id $packId --run-timing pack_default --json | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack'))) 'CLI imports .Pack preserving extension'
+
+        & $cliExe --repo-root $RepoRoot import remove --id $packId --kind pack --json | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack'))) 'CLI removes real .Pack filename from assets/packs'
+
+        $sampleCmd = Join-Path $impTmp 'install.cmd'
+        [System.IO.File]::WriteAllText($sampleCmd, "@echo off`r`necho TEST_MARKER`r`n", [System.Text.Encoding]::ASCII)
+        $inspCmdRaw = & $cliExe --repo-root $RepoRoot import inspect --source $sampleCmd --json
+        $inspCmd = ($inspCmdRaw | Select-Object -Last 1) | ConvertFrom-Json
+        Assert-True ($inspCmd.Kind -eq 'script_cmd' -and $inspCmd.SuggestedMode -eq 'silent_install') 'CLI inspects .cmd script for WTDR.Pack wrapping'
+
+        $addCmdRaw = & $cliExe --repo-root $RepoRoot import add --source $sampleCmd --mode silent_install --name 'WfySmokeCmd' --id $cmdId --run-timing deploy --hide-window true --no-wait false --json
+        $addCmd = ($addCmdRaw | Select-Object -Last 1) | ConvertFrom-Json
+        $cmdPackPath = Join-Path $RepoRoot "assets\packs\$($addCmd.File)"
+        Assert-True (Test-Path -LiteralPath $cmdPackPath) 'CLI wraps install.cmd into custom WTDR.Pack'
+        $cmdEntries = (& $7z l -ba $cmdPackPath) -join "`n"
+        Assert-True ($cmdEntries -match '_wfy_run\.cmd' -and $cmdEntries -match 'install\.cmd') 'Custom script pack preserves install.cmd alongside _wfy_run.cmd'
+
+        & $cliExe --repo-root $RepoRoot import remove --id $cmdId --kind pack --json | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $cmdPackPath)) 'CLI removes custom script pack cleanly'
+
+        $sampleVbs = Join-Path $impTmp 'blocked.vbs'
+        [System.IO.File]::WriteAllText($sampleVbs, 'MsgBox 1', [System.Text.Encoding]::ASCII)
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & $cliExe --repo-root $RepoRoot import inspect --source $sampleVbs --json 2>&1 | Out-Null
+            $vbsExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        Assert-True ($vbsExit -ne 0) 'CLI rejects direct .vbs script import'
+    } finally {
+        $prevEapFinally = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            if ((Get-Location).Path -like "$impTmp*") { Pop-Location -ErrorAction SilentlyContinue }
+            Remove-Item -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack') -Force -ErrorAction SilentlyContinue
+            & $cliExe --repo-root $RepoRoot import remove --id $packId --kind pack --json 2>$null | Out-Null
+            & $cliExe --repo-root $RepoRoot import remove --id $cmdId --kind pack --json 2>$null | Out-Null
+            Remove-Item -LiteralPath $impTmp -Recurse -Force -ErrorAction SilentlyContinue
+            $manifestPath = Join-Path $RepoRoot 'assets\packs\custom-packs-manifest.json'
+            if (Test-Path -LiteralPath $manifestPath) {
+                $mText = ([System.IO.File]::ReadAllText($manifestPath, [System.Text.Encoding]::UTF8)).Trim()
+                if ($mText -eq '[]') { Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue }
+            }
+        } finally {
+            $ErrorActionPreference = $prevEapFinally
+        }
+    }
+}
+
+# 9. Rust unit test suites
+Write-Host "`n[9] Rust Workspace & Studio Unit Tests" -ForegroundColor Yellow
 $cargoCmd = Get-Command 'cargo.exe' -ErrorAction SilentlyContinue
 $cargoExe = if ($cargoCmd) { $cargoCmd.Source } else { '' }
 if ([string]::IsNullOrWhiteSpace($cargoExe)) {
@@ -407,8 +482,8 @@ if (-not [string]::IsNullOrWhiteSpace($cargoExe)) {
     }
 }
 
-# 9. Subproject structure check
-Write-Host "`n[9] Nested Subproject Artifacts Check" -ForegroundColor Yellow
+# 10. Subproject structure check
+Write-Host "`n[10] Nested Subproject Artifacts Check" -ForegroundColor Yellow
 Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'Cargo.toml')) 'Root Cargo.toml present'
 Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\Cargo.toml')) 'crates/windsys-core/Cargo.toml present'
 Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates\windsys-cli\Cargo.toml')) 'crates/windsys-cli/Cargo.toml present'

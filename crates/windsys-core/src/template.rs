@@ -292,6 +292,17 @@ pub fn render_unattend_xml(profile: &Value, volume: &Value) -> Result<String, St
     Ok(xml)
 }
 
+fn normalize_pack_order_customize(raw: &str, field: &str) -> Result<&'static str, String> {
+    match raw.trim() {
+        "" => Ok(""),
+        "BeforeTask" => Ok("BeforeTask"),
+        "AfterTask" => Ok("AfterTask"),
+        other => Err(format!(
+            "Invalid {field} value '{other}': expected '', 'BeforeTask', or 'AfterTask'."
+        )),
+    }
+}
+
 pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, String> {
     let mut ready_tasks: Vec<&str> = Vec::new();
     if get_bool(profile, &["deployUi", "outDateWarning"], false) {
@@ -349,6 +360,14 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
         ""
     };
     let del_me = if cleanup { "Y" } else { "N" };
+    let deploy_order = normalize_pack_order_customize(
+        get_str(profile, &["packs", "deployOrderCustomize"]),
+        "packs.deployOrderCustomize",
+    )?;
+    let desktop_order = normalize_pack_order_customize(
+        get_str(profile, &["packs", "desktopOrderCustomize"]),
+        "packs.desktopOrderCustomize",
+    )?;
 
     let deploy_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DeployOpt.ps1"|1"#;
     let desktop_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DesktopOpt.ps1"|1"#;
@@ -376,8 +395,8 @@ OOBE_BG=1\r\n\
 BlackTheme={oobe_bg_black}\r\n\
 [Pack]\r\n\
 Pack=1\r\n\
-Deploy_OrderCustomize=\r\n\
-Desktop_OrderCustomize=\r\n\
+Deploy_OrderCustomize={deploy_order}\r\n\
+Desktop_OrderCustomize={desktop_order}\r\n\
 [HostName]\r\n\
 Changer={host_changer}\r\n\
 Mode={host_mode}\r\n\
@@ -512,6 +531,29 @@ pub fn render_pack_config(
         .map(Vec::as_slice)
         .unwrap_or(&[]);
 
+    enum PackEntryKind<'a> {
+        Core {
+            id: &'a str,
+            meta: &'a Value,
+            cfg: &'a Value,
+            archive_name: String,
+        },
+        Custom {
+            file: String,
+            title: String,
+            run_timing: Option<&'static str>,
+            os_update: bool,
+        },
+    }
+
+    struct PendingPackEntry<'a> {
+        default_pos: usize,
+        order_keys: Vec<String>,
+        kind: PackEntryKind<'a>,
+    }
+
+    let mut entries: Vec<PendingPackEntry<'_>> = Vec::new();
+
     for meta in cat_packs {
         let id = get_str(meta, &["id"]);
         let Some(cfg) = pack_profiles.get(id) else {
@@ -531,76 +573,31 @@ pub fn render_pack_config(
                 ));
             }
         }
-
-        if id == "vcredist" {
-            let mode = cfg
-                .get("mode")
-                .and_then(Value::as_str)
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or("modern_only");
-            if mode == "full_aio" {
-                lines.push(format!("[Pack{pack_idx}]"));
-                lines.push("Run=1".into());
-                lines.push(format!("Pack_Name={archive_name}"));
-                lines.push("Pack_Title=Visual C++ 运行库 (2010-2026 / VSTOR / Extra)".into());
-                lines.push("OSUpdate=1".into());
-                lines.push("FirstDesktop=0".into());
-                lines.push("Pack.After.Task1=R|VisualCppRedist_AIO_x86_x64.exe|/aiX239TE /gm2".into());
-                pack_idx += 1;
-
-                lines.push(format!("[Pack{pack_idx}]"));
-                lines.push("Run=1".into());
-                lines.push(format!("Pack_Name={archive_name}"));
-                lines.push("Pack_Title=Visual C++ 运行库 (2005/2008)".into());
-                lines.push("OSUpdate=1".into());
-                lines.push("FirstDesktop=1".into());
-                lines.push("Pack.After.Task1=R|VisualCppRedist_AIO_x86_x64.exe|/ai58 /gm2".into());
-                pack_idx += 1;
-            } else {
-                // modern_only: ONLY v14 (2015-2026) via /ai9 /gm2 (NEVER /aiR!)
-                lines.push(format!("[Pack{pack_idx}]"));
-                lines.push("Run=1".into());
-                lines.push(format!("Pack_Name={archive_name}"));
-                lines.push("Pack_Title=Visual C++ 运行库 v14 (2015-2026)".into());
-                lines.push("OSUpdate=1".into());
-                lines.push("FirstDesktop=0".into());
-                lines.push("Pack.After.Task1=R|VisualCppRedist_AIO_x86_x64.exe|/ai9 /gm2".into());
-                pack_idx += 1;
-            }
-            continue;
-        }
-
-        lines.push(format!("[Pack{pack_idx}]"));
-        lines.push("Run=1".into());
-        lines.push(format!("Pack_Name={archive_name}"));
-        lines.push(format!("Pack_Title={}", get_str(meta, &["name"])));
-        if get_bool(meta, &["osUpdate"], false) {
-            lines.push("OSUpdate=1".into());
-        }
-        let first_desktop = if id == "chrome"
-            && archive_name.eq_ignore_ascii_case("Chrome_Enterprise_X64_Pack.7z")
-        {
-            true
-        } else {
-            get_bool(meta, &["firstDesktop"], false)
-        };
-        if first_desktop {
-            lines.push("FirstDesktop=1".into());
-        }
-        pack_idx += 1;
+        let pos = entries.len();
+        entries.push(PendingPackEntry {
+            default_pos: pos,
+            order_keys: vec![id.to_ascii_lowercase()],
+            kind: PackEntryKind::Core {
+                id,
+                meta,
+                cfg,
+                archive_name,
+            },
+        });
     }
 
     if let Some(custom_packs) = pack_profiles.get("customPacks").and_then(Value::as_array) {
         for cp in custom_packs {
-            let (cp_name, cp_title, first_desktop, os_update) = if let Some(s) = cp.as_str() {
+            let (cp_id, cp_name, cp_title, run_timing, os_update) = if let Some(s) = cp.as_str() {
                 let title = Path::new(s)
                     .file_stem()
                     .and_then(|x| x.to_str())
                     .unwrap_or(s)
                     .to_string();
-                (s.to_string(), title, false, false)
+                (String::new(), s.to_string(), title, None, false)
             } else if cp.is_object() {
                 let f = get_str(cp, &["file"]).to_string();
+                let id_str = get_str(cp, &["id"]).trim().to_string();
                 let t = get_str(cp, &["title"]);
                 let title = if t.is_empty() {
                     Path::new(&f)
@@ -611,36 +608,183 @@ pub fn render_pack_config(
                 } else {
                     t.to_string()
                 };
+                let rt = match cp
+                    .get("runTiming")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    Some("deploy") => Some("deploy"),
+                    Some("desktop") => Some("desktop"),
+                    Some("pack_default") => Some("pack_default"),
+                    Some(other) => {
+                        return Err(format!(
+                            "Invalid runTiming '{other}' for custom pack '{f}' (expected 'pack_default', 'deploy', or 'desktop')."
+                        ));
+                    }
+                    None => {
+                        if get_bool(cp, &["firstDesktop"], false) {
+                            Some("desktop")
+                        } else {
+                            None
+                        }
+                    }
+                };
                 (
+                    id_str,
                     f,
                     title,
-                    get_bool(cp, &["firstDesktop"], false),
+                    rt,
                     get_bool(cp, &["osUpdate"], false),
                 )
             } else {
                 continue;
             };
-            if cp_name.trim().is_empty() {
+            let trimmed_name = cp_name.trim().to_string();
+            if trimmed_name.is_empty() {
                 continue;
             }
-            let cp_path = packs_dir.join(&cp_name);
+            if trimmed_name.contains("..")
+                || trimmed_name.contains(['/', '\\', ':', '\r', '\n', '\0'])
+            {
+                return Err(format!("非法自定义软件包文件名: {trimmed_name}"));
+            }
+            let cp_path = packs_dir.join(&trimmed_name);
             if !cp_path.is_file() {
-                missing.push(format!("custom:{cp_name}"));
+                missing.push(format!("custom:{trimmed_name}"));
                 if strict_check {
                     return Err(format!("Custom pack not found: {}", cp_path.display()));
                 }
             }
-            lines.push(format!("[Pack{pack_idx}]"));
-            lines.push("Run=1".into());
-            lines.push(format!("Pack_Name={cp_name}"));
-            lines.push(format!("Pack_Title={cp_title}"));
-            if os_update {
-                lines.push("OSUpdate=1".into());
+            let mut keys = Vec::new();
+            if !cp_id.is_empty() {
+                keys.push(format!("custom:{}", cp_id.to_ascii_lowercase()));
             }
-            if first_desktop {
-                lines.push("FirstDesktop=1".into());
+            keys.push(format!("custom:{}", trimmed_name.to_ascii_lowercase()));
+            keys.push(trimmed_name.to_ascii_lowercase());
+            let pos = entries.len();
+            entries.push(PendingPackEntry {
+                default_pos: pos,
+                order_keys: keys,
+                kind: PackEntryKind::Custom {
+                    file: trimmed_name,
+                    title: cp_title,
+                    run_timing,
+                    os_update,
+                },
+            });
+        }
+    }
+
+    if let Some(order_arr) = pack_profiles.get("packOrder").and_then(Value::as_array) {
+        let mut rank_map: HashMap<String, usize> = HashMap::new();
+        for (idx, item) in order_arr.iter().enumerate() {
+            if let Some(s) = item.as_str() {
+                let k = s.trim().to_ascii_lowercase();
+                if !k.is_empty() {
+                    rank_map.entry(k).or_insert(idx);
+                }
             }
-            pack_idx += 1;
+        }
+        if !rank_map.is_empty() {
+            entries.sort_by_key(|e| {
+                let rank = e
+                    .order_keys
+                    .iter()
+                    .filter_map(|k| rank_map.get(k).copied())
+                    .min()
+                    .unwrap_or(usize::MAX);
+                (rank, e.default_pos)
+            });
+        }
+    }
+
+    for entry in entries {
+        match entry.kind {
+            PackEntryKind::Core {
+                id,
+                meta,
+                cfg,
+                archive_name,
+            } => {
+                if id == "vcredist" {
+                    let mode = cfg
+                        .get("mode")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty())
+                        .unwrap_or("modern_only");
+                    if mode == "full_aio" {
+                        lines.push(format!("[Pack{pack_idx}]"));
+                        lines.push("Run=1".into());
+                        lines.push(format!("Pack_Name={archive_name}"));
+                        lines.push("Pack_Title=Visual C++ 运行库 (2010-2026 / VSTOR / Extra)".into());
+                        lines.push("OSUpdate=1".into());
+                        lines.push("FirstDesktop=0".into());
+                        lines.push("Pack.After.Task1=R|VisualCppRedist_AIO_x86_x64.exe|/aiX239TE /gm2".into());
+                        pack_idx += 1;
+
+                        lines.push(format!("[Pack{pack_idx}]"));
+                        lines.push("Run=1".into());
+                        lines.push(format!("Pack_Name={archive_name}"));
+                        lines.push("Pack_Title=Visual C++ 运行库 (2005/2008)".into());
+                        lines.push("OSUpdate=1".into());
+                        lines.push("FirstDesktop=1".into());
+                        lines.push("Pack.After.Task1=R|VisualCppRedist_AIO_x86_x64.exe|/ai58 /gm2".into());
+                        pack_idx += 1;
+                    } else {
+                        // modern_only: ONLY v14 (2015-2026) via /ai9 /gm2 (NEVER /aiR!)
+                        lines.push(format!("[Pack{pack_idx}]"));
+                        lines.push("Run=1".into());
+                        lines.push(format!("Pack_Name={archive_name}"));
+                        lines.push("Pack_Title=Visual C++ 运行库 v14 (2015-2026)".into());
+                        lines.push("OSUpdate=1".into());
+                        lines.push("FirstDesktop=0".into());
+                        lines.push("Pack.After.Task1=R|VisualCppRedist_AIO_x86_x64.exe|/ai9 /gm2".into());
+                        pack_idx += 1;
+                    }
+                    continue;
+                }
+
+                lines.push(format!("[Pack{pack_idx}]"));
+                lines.push("Run=1".into());
+                lines.push(format!("Pack_Name={archive_name}"));
+                lines.push(format!("Pack_Title={}", get_str(meta, &["name"])));
+                if get_bool(meta, &["osUpdate"], false) {
+                    lines.push("OSUpdate=1".into());
+                }
+                let first_desktop = if id == "chrome"
+                    && archive_name.eq_ignore_ascii_case("Chrome_Enterprise_X64_Pack.7z")
+                {
+                    true
+                } else {
+                    get_bool(meta, &["firstDesktop"], false)
+                };
+                if first_desktop {
+                    lines.push("FirstDesktop=1".into());
+                }
+                pack_idx += 1;
+            }
+            PackEntryKind::Custom {
+                file,
+                title,
+                run_timing,
+                os_update,
+            } => {
+                lines.push(format!("[Pack{pack_idx}]"));
+                lines.push("Run=1".into());
+                lines.push(format!("Pack_Name={file}"));
+                lines.push(format!("Pack_Title={title}"));
+                if os_update {
+                    lines.push("OSUpdate=1".into());
+                }
+                match run_timing {
+                    Some("deploy") => lines.push("FirstDesktop=0".into()),
+                    Some("desktop") => lines.push("FirstDesktop=1".into()),
+                    // pack_default or legacy false omits FirstDesktop so WTDR.Pack follows pack-internal RunTiming
+                    _ => {}
+                }
+                pack_idx += 1;
+            }
         }
     }
 
@@ -1092,5 +1236,56 @@ mod tests {
         ]);
         assert!(render_workflow_artifacts(&stage, &dup_prof, &json!({}), &json!({}), Path::new("nonexistent"), &vars, "", false).is_err());
         let _ = fs::remove_dir_all(&stage);
+    }
+
+    #[test]
+    fn renders_pack_order_tristate_timing_and_stage_order() {
+        let pcat = json!({
+            "packs": [
+                { "id": "vcredist", "name": "VC++", "packFilePattern": "VisualCppRedist_*_Pack.7z", "defaultPackFile": "VisualCppRedist_AIO_Pack.7z" },
+                { "id": "7zip", "name": "7-Zip", "packFilePattern": "7Zip*_X64_Pack.7z", "defaultPackFile": "7Zip_X64_Pack.7z" }
+            ]
+        });
+        let prof = json!({
+            "meta": { "code": "Std", "version": "261227", "website": "", "registeredOrganization": "W", "registeredOwner": "U", "timeZone": "China Standard Time", "workgroup": "WORKGROUP" },
+            "deployUi": { "hostname": { "enabled": false, "mode": 3, "name": "W11" } },
+            "packs": {
+                "deployOrderCustomize": "BeforeTask",
+                "desktopOrderCustomize": "AfterTask",
+                "vcredist": { "enabled": true, "mode": "full_aio" },
+                "7zip": { "enabled": true },
+                "packOrder": ["custom:pre-tool", "vcredist", "7zip", "custom:post-script"],
+                "customPacks": [
+                    { "id": "post-script", "file": "Post.Pack", "title": "Post", "runTiming": "pack_default", "osUpdate": true },
+                    { "id": "pre-tool", "file": "Pre_Pack.7z", "title": "Pre", "runTiming": "deploy", "osUpdate": false },
+                    { "id": "legacy-desk", "file": "Legacy_Pack.7z", "title": "Legacy", "firstDesktop": true }
+                ]
+            },
+            "volumes": [{ "key": "Admin", "inherit": false, "enableAdminUser": true, "skipOobe": true, "nameTemplate": "A", "descTemplate": "A" }]
+        });
+
+        let pk = render_pack_config(&prof, &pcat, Path::new("nonexistent"), false).unwrap();
+        assert_eq!(pk.pack_count, 6);
+        let p1 = pk.content.find("[Pack1]\r\nRun=1\r\nPack_Name=Pre_Pack.7z").unwrap();
+        let p2 = pk.content.find("[Pack2]\r\nRun=1\r\nPack_Name=VisualCppRedist_AIO_Pack.7z").unwrap();
+        let p3 = pk.content.find("[Pack3]\r\nRun=1\r\nPack_Name=VisualCppRedist_AIO_Pack.7z").unwrap();
+        let p4 = pk.content.find("[Pack4]\r\nRun=1\r\nPack_Name=7Zip_X64_Pack.7z").unwrap();
+        let p5 = pk.content.find("[Pack5]\r\nRun=1\r\nPack_Name=Post.Pack").unwrap();
+        let p6 = pk.content.find("[Pack6]\r\nRun=1\r\nPack_Name=Legacy_Pack.7z").unwrap();
+        assert!(p1 < p2 && p2 < p3 && p3 < p4 && p4 < p5 && p5 < p6);
+        assert!(pk.content.contains("Pack_Name=Pre_Pack.7z\r\nPack_Title=Pre\r\nFirstDesktop=0"));
+        assert!(pk.content.contains("Pack_Name=Post.Pack\r\nPack_Title=Post\r\nOSUpdate=1\r\n[Pack6]"));
+        assert!(pk.content.contains("Pack_Name=Legacy_Pack.7z\r\nPack_Title=Legacy\r\nFirstDesktop=1"));
+
+        let wtdr = render_wtdr_config(&prof, &prof["volumes"][0]).unwrap();
+        assert!(wtdr.contains("Deploy_OrderCustomize=BeforeTask\r\nDesktop_OrderCustomize=AfterTask"));
+
+        let mut bad_stage = prof.clone();
+        bad_stage["packs"]["deployOrderCustomize"] = json!("InvalidVal");
+        assert!(render_wtdr_config(&bad_stage, &bad_stage["volumes"][0]).is_err());
+
+        let mut bad_rt = prof.clone();
+        bad_rt["packs"]["customPacks"][0]["runTiming"] = json!("bogus");
+        assert!(render_pack_config(&bad_rt, &pcat, Path::new("nonexistent"), false).is_err());
     }
 }

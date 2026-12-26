@@ -1,12 +1,17 @@
 import * as React from 'react';
 import {
   ArrowRight,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Download,
   ExternalLink,
   FolderOpen,
+  GripVertical,
+  PackageCheck,
   PackagePlus,
   RefreshCw,
+  RotateCcw,
   Save,
   SearchCheck,
   Trash2,
@@ -15,7 +20,15 @@ import {
 import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
 import { cn, copyToClipboard, matchPackPattern } from '../../lib/utils';
-import type { PackItem, SoftwareUpdateItem, ToolboxItem } from '../../types';
+import type {
+  CustomPackManifestItem,
+  CustomPackRef,
+  PackItem,
+  PackOrderCustomize,
+  PackRunTiming,
+  SoftwareUpdateItem,
+  ToolboxItem,
+} from '../../types';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import { InspectorPanel } from '../../components/shell/InspectorPanel';
 import {
@@ -60,6 +73,90 @@ function formatSizeMb(sizeMb: number): string {
   return `${sizeMb.toFixed(1)} MB`;
 }
 
+function getCustomPackRef(
+  list: Array<string | CustomPackRef> | undefined,
+  cm: CustomPackManifestItem
+): { index: number; raw: string | CustomPackRef; ref: CustomPackRef } | null {
+  if (!Array.isArray(list)) return null;
+  const idLow = cm.id.toLowerCase();
+  const fileLow = cm.file.toLowerCase();
+  const idx = list.findIndex((entry) => {
+    if (typeof entry === 'string') return entry.toLowerCase() === fileLow;
+    const eid = (entry.id || '').toLowerCase();
+    const ef = (entry.file || '').toLowerCase();
+    return (Boolean(eid) && eid === idLow) || ef === fileLow;
+  });
+  if (idx < 0) return null;
+  const raw = list[idx];
+  const ref: CustomPackRef =
+    typeof raw === 'string'
+      ? { id: cm.id, file: raw, title: cm.title, firstDesktop: cm.firstDesktop, osUpdate: cm.osUpdate }
+      : raw;
+  return { index: idx, raw, ref };
+}
+
+function resolveCustomTiming(
+  ref: CustomPackRef | null | undefined,
+  cm: CustomPackManifestItem
+): PackRunTiming {
+  if (ref?.runTiming === 'pack_default' || ref?.runTiming === 'deploy' || ref?.runTiming === 'desktop') {
+    return ref.runTiming;
+  }
+  if (cm.runTiming === 'pack_default' || cm.runTiming === 'deploy' || cm.runTiming === 'desktop') {
+    return cm.runTiming;
+  }
+  if (ref?.firstDesktop === true || cm.firstDesktop) return 'desktop';
+  if (cm.sourceKind === 'wtdr_pack') return 'pack_default';
+  return 'deploy';
+}
+
+function formatInternalPackTiming(raw?: string): string {
+  const val = (raw || '').trim();
+  if (val === '1') return '部署期';
+  if (val === '2') return '桌面期';
+  return '均可';
+}
+
+function getCustomTimingBadge(
+  timing: PackRunTiming,
+  internalRunTiming?: string
+): { label: string; variant: 'neutral' | 'info' } {
+  if (timing === 'desktop') return { label: '桌面期', variant: 'info' };
+  if (timing === 'deploy') return { label: '部署期', variant: 'neutral' };
+  const inner = (internalRunTiming || '').trim();
+  if (inner === '2') return { label: '包内桌面', variant: 'info' };
+  if (inner === '1') return { label: '包内部署', variant: 'neutral' };
+  return { label: '包内默认', variant: 'neutral' };
+}
+
+function getSourceKindLabel(sourceKind?: CustomPackManifestItem['sourceKind']): string {
+  if (sourceKind === 'wtdr_pack') return 'WTDR.Pack';
+  if (sourceKind === 'script') return '脚本';
+  if (sourceKind === 'appx') return 'UWP 包';
+  return '可执行';
+}
+
+interface OrderedPackItem {
+  key: string;
+  orderKeys: string[];
+  isCustom: boolean;
+  phase: 'deploy' | 'desktop';
+  id: string;
+  name: string;
+  phaseLabel: string;
+  phaseVariant: 'neutral' | 'info';
+  defaultPos: number;
+}
+
+interface PointerDragState {
+  phase: 'deploy' | 'desktop';
+  key: string;
+  startY: number;
+  active: boolean;
+  targetKey: string | null;
+  insertAfter: boolean;
+}
+
 export function SoftwareStep() {
   const s = useStudio();
   const p = s.profileData;
@@ -68,12 +165,25 @@ export function SoftwareStep() {
   const customManifest = s.catalog?.customPacksManifest || [];
   const tools = s.catalog?.toolbox.tools || [];
 
-  const [selectedPackId, setSelectedPackId] = React.useState<string | null>(null);
+  const [selectedPackKey, setSelectedPackKey] = React.useState<string | null>(null);
   const [selectedToolId, setSelectedToolId] = React.useState<string | null>(null);
+  const [pointerDrag, setPointerDrag] = React.useState<PointerDragState | null>(null);
+  const pointerDragRef = React.useRef<PointerDragState | null>(null);
+  const orderRowRefs = React.useRef<Map<string, HTMLLIElement>>(new Map());
+  const phaseListsRef = React.useRef<{
+    deploy: OrderedPackItem[];
+    desktop: OrderedPackItem[];
+  }>({ deploy: [], desktop: [] });
+  const commitPhaseReorderRef = React.useRef<
+    (phase: 'deploy' | 'desktop', nextPhaseKeys: string[]) => void
+  >(() => {});
   const [tbSearch, setTbSearch] = React.useState('');
   const [savingTb, setSavingTb] = React.useState(false);
   const [localTbEnabled, setLocalTbEnabled] = React.useState<Record<string, boolean>>({});
   const searchRef = React.useRef<HTMLInputElement>(null);
+
+  const selectedPackId = selectedPackKey?.startsWith('core:') ? selectedPackKey.slice(5) : null;
+  const selectedCustomId = selectedPackKey?.startsWith('custom:') ? selectedPackKey.slice(7) : null;
 
   React.useEffect(() => {
     const map: Record<string, boolean> = {};
@@ -82,8 +192,8 @@ export function SoftwareStep() {
   }, [tools]);
 
   React.useEffect(() => {
-    if (!selectedPackId && packs.length > 0) setSelectedPackId(packs[0].id);
-  }, [packs, selectedPackId]);
+    if (!selectedPackKey && packs.length > 0) setSelectedPackKey(`core:${packs[0].id}`);
+  }, [packs, selectedPackKey]);
 
   React.useEffect(() => {
     if (!selectedToolId && tools.length > 0) setSelectedToolId(tools[0].id);
@@ -122,14 +232,14 @@ export function SoftwareStep() {
         return;
       }
       if (s.softwareTab === 'packs') {
-        if (!packs.length) return;
+        if (!packs.length || !selectedPackKey?.startsWith('core:')) return;
         const idx = packs.findIndex((x) => x.id === selectedPackId);
         if (e.key === 'ArrowDown') {
           e.preventDefault();
-          setSelectedPackId(packs[Math.min(packs.length - 1, idx + 1)].id);
+          setSelectedPackKey(`core:${packs[Math.min(packs.length - 1, idx + 1)].id}`);
         } else if (e.key === 'ArrowUp') {
           e.preventDefault();
-          setSelectedPackId(packs[Math.max(0, idx <= 0 ? 0 : idx - 1)].id);
+          setSelectedPackKey(`core:${packs[Math.max(0, idx <= 0 ? 0 : idx - 1)].id}`);
         } else if (e.key === ' ' && selectedPackId && p) {
           e.preventDefault();
           const pk = packs.find((x) => x.id === selectedPackId);
@@ -158,12 +268,327 @@ export function SoftwareStep() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [filteredTools, p, packs, s, selectedPackId, selectedToolId]);
+  }, [filteredTools, p, packs, s, selectedPackId, selectedPackKey, selectedToolId]);
+
+  const orderedEnabledPacks = React.useMemo<OrderedPackItem[]>(() => {
+    if (!p) return [];
+    const items: OrderedPackItem[] = [];
+    for (const pk of packs) {
+      const cfg = p.packs[pk.id] as { enabled?: boolean; mode?: string } | undefined;
+      if (!cfg?.enabled) continue;
+      const isVcFull = pk.id === 'vcredist' && cfg.mode === 'full_aio';
+      const localHit = localPacks.find((x) =>
+        matchPackPattern(x.name, pk.packFilePattern, pk.defaultPackFile)
+      );
+      const isDesktop =
+        pk.firstDesktop ||
+        (pk.id === 'chrome' &&
+          (localHit?.name || pk.defaultPackFile).toLowerCase() ===
+            'chrome_enterprise_x64_pack.7z');
+      items.push({
+        key: pk.id,
+        orderKeys: [pk.id.toLowerCase()],
+        isCustom: false,
+        phase: isDesktop ? 'desktop' : 'deploy',
+        id: pk.id,
+        name: pk.name,
+        phaseLabel: isVcFull ? '部署+桌面' : isDesktop ? '桌面期' : '部署期',
+        phaseVariant: isVcFull || isDesktop ? 'info' : 'neutral',
+        defaultPos: items.length,
+      });
+    }
+    const rawCustomList = Array.isArray(p.packs.customPacks) ? p.packs.customPacks : [];
+    for (const raw of rawCustomList) {
+      const file = typeof raw === 'string' ? raw.trim() : (raw.file || '').trim();
+      if (!file) continue;
+      const rawId = typeof raw === 'string' ? '' : (raw.id || '').trim();
+      const cm = customManifest.find(
+        (m) =>
+          (Boolean(rawId) && m.id.toLowerCase() === rawId.toLowerCase()) ||
+          m.file.toLowerCase() === file.toLowerCase()
+      );
+      const id = cm?.id || rawId || file;
+      const canonicalKey = `custom:${cm?.id || rawId || file}`;
+      const orderKeys = [canonicalKey.toLowerCase(), `custom:${file.toLowerCase()}`, file.toLowerCase()];
+      const title = (typeof raw === 'object' && raw.title) || cm?.title || file;
+      const timing: PackRunTiming = cm
+        ? resolveCustomTiming(typeof raw === 'object' ? raw : null, cm)
+        : typeof raw === 'object' &&
+          (raw.runTiming === 'pack_default' || raw.runTiming === 'deploy' || raw.runTiming === 'desktop')
+        ? raw.runTiming
+        : typeof raw === 'object' && raw.firstDesktop
+        ? 'desktop'
+        : 'deploy';
+      const isDesktop =
+        timing === 'desktop' ||
+        (timing === 'pack_default' && cm?.packMeta?.runTiming?.trim() === '2');
+      const badge = getCustomTimingBadge(timing, cm?.packMeta?.runTiming);
+      items.push({
+        key: canonicalKey,
+        orderKeys,
+        isCustom: true,
+        phase: isDesktop ? 'desktop' : 'deploy',
+        id,
+        name: title,
+        phaseLabel: badge.label,
+        phaseVariant: badge.variant,
+        defaultPos: items.length,
+      });
+    }
+
+    const orderArr = Array.isArray(p.packs.packOrder) ? p.packs.packOrder : [];
+    if (orderArr.length > 0) {
+      const rankMap = new Map<string, number>();
+      orderArr.forEach((k, idx) => {
+        const low = String(k || '').trim().toLowerCase();
+        if (low && !rankMap.has(low)) rankMap.set(low, idx);
+      });
+      if (rankMap.size > 0) {
+        items.sort((a, b) => {
+          const ra = Math.min(
+            ...a.orderKeys.map((k) => (rankMap.has(k) ? rankMap.get(k)! : Number.MAX_SAFE_INTEGER))
+          );
+          const rb = Math.min(
+            ...b.orderKeys.map((k) => (rankMap.has(k) ? rankMap.get(k)! : Number.MAX_SAFE_INTEGER))
+          );
+          return ra !== rb ? ra - rb : a.defaultPos - b.defaultPos;
+        });
+      }
+    }
+    return items;
+  }, [customManifest, localPacks, p, packs]);
+
+  const deployOrderedPacks = React.useMemo(
+    () => orderedEnabledPacks.filter((it) => it.phase === 'deploy'),
+    [orderedEnabledPacks]
+  );
+  const desktopOrderedPacks = React.useMemo(
+    () => orderedEnabledPacks.filter((it) => it.phase === 'desktop'),
+    [orderedEnabledPacks]
+  );
+  phaseListsRef.current = {
+    deploy: deployOrderedPacks,
+    desktop: desktopOrderedPacks,
+  };
+
+  const packPhaseRankMap = React.useMemo(() => {
+    const m = new Map<string, { phase: 'deploy' | 'desktop'; index: number; total: number }>();
+    const register = (phase: 'deploy' | 'desktop', list: OrderedPackItem[]) => {
+      list.forEach((it, idx) => {
+        const info = { phase, index: idx + 1, total: list.length };
+        m.set(it.key.toLowerCase(), info);
+        it.orderKeys.forEach((k) => {
+          if (!m.has(k)) m.set(k, info);
+        });
+      });
+    };
+    register('deploy', deployOrderedPacks);
+    register('desktop', desktopOrderedPacks);
+    return m;
+  }, [deployOrderedPacks, desktopOrderedPacks]);
+
+  const commitPhaseReorder = React.useCallback(
+    (phase: 'deploy' | 'desktop', nextPhaseKeys: string[]) => {
+      const deployKeys =
+        phase === 'deploy'
+          ? nextPhaseKeys
+          : phaseListsRef.current.deploy.map((it) => it.key);
+      const desktopKeys =
+        phase === 'desktop'
+          ? nextPhaseKeys
+          : phaseListsRef.current.desktop.map((it) => it.key);
+      s.mutateProfile((d) => {
+        d.packs.packOrder = [...deployKeys, ...desktopKeys];
+      });
+    },
+    [s]
+  );
+  commitPhaseReorderRef.current = commitPhaseReorder;
+
+  const isDragging = Boolean(pointerDrag);
+  React.useEffect(() => {
+    if (!isDragging) return;
+    const clearDrag = () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      pointerDragRef.current = null;
+      setPointerDrag(null);
+    };
+    const onMove = (ev: PointerEvent) => {
+      const cur = pointerDragRef.current;
+      if (!cur) return;
+      const active = cur.active || Math.abs(ev.clientY - cur.startY) >= 4;
+      if (!active) return;
+      document.body.style.cursor = 'grabbing';
+      document.body.style.userSelect = 'none';
+      const list =
+        cur.phase === 'deploy'
+          ? phaseListsRef.current.deploy
+          : phaseListsRef.current.desktop;
+      let targetKey: string | null = null;
+      let insertAfter = false;
+      let firstKey: string | null = null;
+      let firstTop = Number.POSITIVE_INFINITY;
+      let lastKey: string | null = null;
+      let lastBottom = Number.NEGATIVE_INFINITY;
+      for (const item of list) {
+        const el = orderRowRefs.current.get(item.key);
+        if (!el) continue;
+        const r = el.getBoundingClientRect();
+        if (r.top < firstTop) {
+          firstTop = r.top;
+          firstKey = item.key;
+        }
+        if (r.bottom > lastBottom) {
+          lastBottom = r.bottom;
+          lastKey = item.key;
+        }
+        if (ev.clientY >= r.top && ev.clientY <= r.bottom) {
+          targetKey = item.key;
+          insertAfter = ev.clientY > r.top + r.height / 2;
+          break;
+        }
+      }
+      if (!targetKey) {
+        if (ev.clientY < firstTop && firstKey) {
+          targetKey = firstKey;
+          insertAfter = false;
+        } else if (ev.clientY > lastBottom && lastKey) {
+          targetKey = lastKey;
+          insertAfter = true;
+        }
+      }
+      const next: PointerDragState = {
+        ...cur,
+        active: true,
+        targetKey,
+        insertAfter,
+      };
+      pointerDragRef.current = next;
+      setPointerDrag(next);
+    };
+    const onUp = () => {
+      const cur = pointerDragRef.current;
+      if (cur && cur.active && cur.targetKey && cur.targetKey !== cur.key) {
+        const list =
+          cur.phase === 'deploy'
+            ? phaseListsRef.current.deploy
+            : phaseListsRef.current.desktop;
+        const keys = list.map((it) => it.key);
+        const remaining = keys.filter((k) => k !== cur.key);
+        const targetIdx = remaining.indexOf(cur.targetKey);
+        if (targetIdx >= 0) {
+          const insertIdx = cur.insertAfter ? targetIdx + 1 : targetIdx;
+          remaining.splice(insertIdx, 0, cur.key);
+          const changed = remaining.some((k, i) => k !== keys[i]);
+          if (changed) {
+            commitPhaseReorderRef.current(cur.phase, remaining);
+          }
+        }
+      }
+      clearDrag();
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') clearDrag();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [isDragging]);
 
   if (!p) return null;
 
+  const movePackByKey = (orderKey: string, delta: -1 | 1) => {
+    const low = orderKey.toLowerCase();
+    for (const phase of ['deploy', 'desktop'] as const) {
+      const list = phase === 'deploy' ? deployOrderedPacks : desktopOrderedPacks;
+      const idx = list.findIndex(
+        (it) => it.key.toLowerCase() === low || it.orderKeys.includes(low)
+      );
+      if (idx < 0) continue;
+      const target = idx + delta;
+      if (target < 0 || target >= list.length) return;
+      const keys = list.map((it) => it.key);
+      [keys[idx], keys[target]] = [keys[target], keys[idx]];
+      commitPhaseReorder(phase, keys);
+      return;
+    }
+  };
+
+  const resetPackOrder = () => {
+    s.mutateProfile((d) => {
+      delete d.packs.packOrder;
+    });
+    s.notify('已恢复默认安装顺序', 'success');
+  };
+
+  const hasCustomOrder = Array.isArray(p.packs.packOrder) && p.packs.packOrder.length > 0;
+
+  const toggleCustomPack = (cm: CustomPackManifestItem, checked: boolean) => {
+    s.mutateProfile((d) => {
+      const list = Array.isArray(d.packs.customPacks) ? [...d.packs.customPacks] : [];
+      const idLow = cm.id.toLowerCase();
+      const fileLow = cm.file.toLowerCase();
+      const filtered = list.filter((entry) => {
+        if (typeof entry === 'string') return entry.toLowerCase() !== fileLow;
+        return (
+          (entry.id || '').toLowerCase() !== idLow &&
+          (entry.file || '').toLowerCase() !== fileLow
+        );
+      });
+      if (checked) {
+        const timing = resolveCustomTiming(null, cm);
+        filtered.push({
+          id: cm.id,
+          file: cm.file,
+          title: cm.title,
+          runTiming: timing,
+          firstDesktop:
+            timing === 'desktop' ||
+            (timing === 'pack_default' && cm.packMeta?.runTiming?.trim() === '2'),
+          osUpdate: Boolean(cm.osUpdate),
+        });
+      }
+      d.packs.customPacks = filtered;
+    });
+  };
+
+  const updateCustomPackRef = (cm: CustomPackManifestItem, patch: Partial<CustomPackRef>) => {
+    s.mutateProfile((d) => {
+      const list = Array.isArray(d.packs.customPacks) ? [...d.packs.customPacks] : [];
+      const hit = getCustomPackRef(list, cm);
+      if (!hit) return;
+      const merged: CustomPackRef = {
+        ...hit.ref,
+        id: cm.id,
+        file: cm.file,
+        title: cm.title,
+        ...patch,
+      };
+      if (patch.runTiming) {
+        merged.firstDesktop =
+          patch.runTiming === 'desktop' ||
+          (patch.runTiming === 'pack_default' && cm.packMeta?.runTiming?.trim() === '2');
+      }
+      list[hit.index] = merged;
+      d.packs.customPacks = list;
+    });
+  };
+
   const findLocalPack = (pk: PackItem) =>
     localPacks.find((x) => matchPackPattern(x.name, pk.packFilePattern, pk.defaultPackFile));
+
+  const findLocalFile = (fileName: string) =>
+    localPacks.find((x) => x.name.toLowerCase() === fileName.toLowerCase());
 
   const getPackStatus = (pkId: string): SoftwareUpdateItem | undefined =>
     s.updateStatusMap[`pack:${pkId}`];
@@ -193,8 +618,10 @@ export function SoftwareStep() {
     const targetIdLower = id.toLowerCase();
     try {
       await studioApi.removeCustomSoftware(id, 'pack', s.profileName);
-      if (s.profileData && Array.isArray(s.profileData.packs.customPacks)) {
-        const prevList = s.profileData.packs.customPacks;
+      if (s.profileData) {
+        const prevList = Array.isArray(s.profileData.packs.customPacks)
+          ? s.profileData.packs.customPacks
+          : [];
         const filtered = prevList.filter((entry) => {
           if (typeof entry === 'string') {
             const low = entry.toLowerCase();
@@ -207,15 +634,32 @@ export function SoftwareStep() {
             (!targetFileLower || entryFile !== targetFileLower)
           );
         });
-        if (filtered.length !== prevList.length) {
+        const prevOrder = Array.isArray(s.profileData.packs.packOrder)
+          ? s.profileData.packs.packOrder
+          : [];
+        const filteredOrder = prevOrder.filter((k) => {
+          const low = String(k || '').toLowerCase();
+          return (
+            low !== `custom:${targetIdLower}` &&
+            (!targetFileLower || (low !== `custom:${targetFileLower}` && low !== targetFileLower))
+          );
+        });
+        if (
+          filtered.length !== prevList.length ||
+          filteredOrder.length !== prevOrder.length
+        ) {
           const clone = JSON.parse(JSON.stringify(s.profileData));
           clone.packs.customPacks = filtered;
+          if (prevOrder.length > 0) clone.packs.packOrder = filteredOrder;
           // Non-builtin profile YAML on disk was already synced by backend; preserve existing dirty flag.
           s.replaceProfileData(clone, s.dirty);
         }
       }
+      if (selectedPackKey?.toLowerCase() === `custom:${targetIdLower}`) {
+        setSelectedPackKey(packs[0] ? `core:${packs[0].id}` : null);
+      }
       await s.reloadCatalog();
-      s.notify(`已移除自定义安装包：${id}`, 'success');
+      s.notify(`已移除自定义软件包：${id}`, 'success');
     } catch (err) {
       s.notify(`移除失败：${String(err)}`, 'danger');
     }
@@ -259,7 +703,10 @@ export function SoftwareStep() {
     await s.runWorkflowTask('update_toolbox', s.proxyOverride || s.prefs.defaultProxy, only);
   };
 
-  const selectedPack = packs.find((x) => x.id === selectedPackId) || null;
+  const selectedPack = selectedPackId ? packs.find((x) => x.id === selectedPackId) || null : null;
+  const selectedCustomPack = selectedCustomId
+    ? customManifest.find((x) => x.id.toLowerCase() === selectedCustomId.toLowerCase()) || null
+    : null;
   const selectedTool = tools.find((x) => x.id === selectedToolId) || null;
   const isPacksTab = s.softwareTab === 'packs';
   const proxy = s.proxyOverride || s.prefs.defaultProxy;
@@ -408,29 +855,75 @@ export function SoftwareStep() {
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {/* Sub-tab 1: WTDR.Pack core & custom silent packages */}
           <TabsContent value="packs" className="animate-view-enter flex-1 overflow-y-auto focus:outline-none">
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border bg-surface px-3.5 py-2">
-              <div className="flex items-center gap-2 text-[12px] text-fg-secondary">
+            <div className="flex flex-col gap-2 border-b border-border bg-surface px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   size="sm"
                   variant="secondary"
                   onClick={async () => {
-                    const f = await studioApi.pickFile('导入或替换安装包', ['exe', 'msi', 'zip', '7z']);
-                    if (f) await s.openImportForPath(f);
+                    const f = await studioApi.pickFile('选择安装包、可执行文件或脚本', [
+                      'exe',
+                      'msi',
+                      'cmd',
+                      'bat',
+                      'ps1',
+                      'reg',
+                      'msix',
+                      'appx',
+                      'appxbundle',
+                      'zip',
+                      '7z',
+                      'pack',
+                    ]);
+                    if (f) await s.openImportForPath(f, 'auto');
                   }}
                 >
-                  <PackagePlus className="h-3.5 w-3.5" />
-                  导入 / 替换安装包
+                  <PackagePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                  导入可执行文件
                 </Button>
-                <span className="hidden text-fg-muted sm:inline">
-                  也可直接将 <code>.exe</code> / <code>.msi</code> / <code>.7z</code> 拖入窗口替换任意组件
-                </span>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={async () => {
+                    const f = await studioApi.pickFile('选择自定义 WTDR.Pack 软件包', [
+                      '7z',
+                      'pack',
+                    ]);
+                    if (f) await s.openImportForPath(f, 'wtdr_pack');
+                  }}
+                >
+                  <PackageCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  导入自定义 WTDR.Pack
+                </Button>
+                <span className="text-[12px] text-fg-muted">支持拖动操作</span>
+                {packsWithUpdate.length > 0 && (
+                  <Badge variant="warning" className="ml-auto">
+                    检测到 {packsWithUpdate.length} 项有可用更新
+                  </Badge>
+                )}
               </div>
-              {packsWithUpdate.length > 0 && (
-                <Badge variant="warning">检测到 {packsWithUpdate.length} 项有可用更新</Badge>
-              )}
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-fg-secondary">
+                <span>此功能由 WTDR 驱动</span>
+                <button
+                  type="button"
+                  aria-label="什么是 WTDR？在浏览器打开 WTDR 官方文档"
+                  title="https://github.com/whatk233/WTDR-Docs"
+                  onClick={async () => {
+                    try {
+                      await studioApi.openExternalUrl('https://github.com/whatk233/WTDR-Docs');
+                    } catch (err) {
+                      s.notify(String(err), 'danger');
+                    }
+                  }}
+                  className="inline-flex min-h-6 items-center gap-1 rounded-[4px] px-1 py-0.5 font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                >
+                  <span>什么是 WTDR？</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </div>
             </div>
 
-            <CollapsibleGroup title="核心软件与运行库 (WTDR.Pack)" count={packs.length} defaultOpen>
+            <CollapsibleGroup title="核心软件与运行库" count={packs.length} defaultOpen>
               <table className="w-full table-fixed border-collapse text-left text-[12.5px]">
                 <tbody className="divide-y divide-border/70">
                   {packs.map((pk) => {
@@ -440,14 +933,28 @@ export function SoftwareStep() {
                     };
                     const hit = findLocalPack(pk);
                     const st = getPackStatus(pk.id);
-                    const isSel = selectedPackId === pk.id;
+                    const isSel = selectedPackKey === `core:${pk.id}`;
                     const canReplace = pk.id !== 'windsystool';
+                    const rank = cfg.enabled ? packPhaseRankMap.get(pk.id.toLowerCase()) : undefined;
+                    const isVcFull = pk.id === 'vcredist' && cfg.mode === 'full_aio';
+                    const isDesktop =
+                      pk.firstDesktop ||
+                      (pk.id === 'chrome' &&
+                        (hit?.name || pk.defaultPackFile).toLowerCase() ===
+                          'chrome_enterprise_x64_pack.7z');
+                    const phaseChip = rank
+                      ? `${isVcFull ? '双段' : isDesktop ? '桌面' : '部署'} #${rank.index}`
+                      : isVcFull
+                      ? '部署+桌面'
+                      : isDesktop
+                      ? '桌面期'
+                      : '部署期';
                     return (
                       <ContextMenu key={pk.id}>
                         <ContextMenuTrigger asChild>
                           <tr
                             aria-selected={isSel}
-                            onClick={() => setSelectedPackId(pk.id)}
+                            onClick={() => setSelectedPackKey(`core:${pk.id}`)}
                             className={cn(
                               'h-10 cursor-pointer transition-colors duration-100',
                               isSel ? 'bg-selected' : 'hover:bg-hover/55'
@@ -475,12 +982,15 @@ export function SoftwareStep() {
                                 )}
                               </div>
                             </td>
-                            <td className="w-[74px] px-2">
-                              <Badge variant={pk.firstDesktop ? 'info' : 'neutral'}>
-                                {pk.firstDesktop ? '桌面期' : '部署期'}
+                            <td className="w-[96px] px-2">
+                              <Badge
+                                variant={isDesktop || isVcFull ? 'info' : 'neutral'}
+                                className="tabular-nums whitespace-nowrap"
+                              >
+                                {phaseChip}
                               </Badge>
                             </td>
-                            <td className="hidden w-[104px] px-2 text-right font-mono text-[11px] text-fg-muted tabular-nums lg:table-cell">
+                            <td className="hidden w-[96px] px-2 text-right font-mono text-[11px] text-fg-muted tabular-nums lg:table-cell">
                               {hit ? formatSizeMb(hit.sizeMb) : '—'}
                             </td>
                             <td className="w-[100px] pr-3.5 pl-2 text-right">
@@ -499,12 +1009,30 @@ export function SoftwareStep() {
                           >
                             {cfg.enabled ? '禁用此软件包' : '启用此软件包'}
                           </ContextMenuItem>
+                          {rank !== undefined && (
+                            <>
+                              <ContextMenuItem
+                                disabled={rank.index <= 1}
+                                onSelect={() => movePackByKey(pk.id, -1)}
+                              >
+                                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                上移安装顺序
+                              </ContextMenuItem>
+                              <ContextMenuItem
+                                disabled={rank.index >= rank.total}
+                                onSelect={() => movePackByKey(pk.id, 1)}
+                              >
+                                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                下移安装顺序
+                              </ContextMenuItem>
+                            </>
+                          )}
                           {isPackOnlineUpdatable(pk) && (
                             <ContextMenuItem
                               disabled={Boolean(s.activeTaskId)}
                               onSelect={() => s.runWorkflowTask('update_packs', proxy, [pk.id])}
                             >
-                              <Download className="h-3.5 w-3.5" />
+                              <Download className="h-3.5 w-3.5" aria-hidden="true" />
                               {st?.hasUpdate ? '更新至最新版' : '重新在线更新'}
                             </ContextMenuItem>
                           )}
@@ -512,7 +1040,7 @@ export function SoftwareStep() {
                             <ContextMenuItem
                               onSelect={() => s.setReplaceTarget({ kind: 'pack', id: pk.id })}
                             >
-                              <UploadCloud className="h-3.5 w-3.5" />
+                              <UploadCloud className="h-3.5 w-3.5" aria-hidden="true" />
                               替换安装文件…
                             </ContextMenuItem>
                           )}
@@ -520,8 +1048,8 @@ export function SoftwareStep() {
                             <>
                               <ContextMenuSeparator />
                               <ContextMenuItem onSelect={() => revealLocalPack(hit.name)}>
-                                <FolderOpen className="h-3.5 w-3.5" />
-                                在资源管理器中定位 .7z
+                                <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                                在资源管理器中定位文件
                               </ContextMenuItem>
                               <ContextMenuItem
                                 onSelect={async () => {
@@ -529,7 +1057,7 @@ export function SoftwareStep() {
                                   s.notify('已复制包文件名', 'success');
                                 }}
                               >
-                                <Copy className="h-3.5 w-3.5" />
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                                 复制文件名
                               </ContextMenuItem>
                             </>
@@ -543,39 +1071,308 @@ export function SoftwareStep() {
             </CollapsibleGroup>
 
             <CollapsibleGroup
-              title="已封装的自定义静默安装包"
+              title="自定义软件包与可执行任务"
               count={customManifest.length}
               defaultOpen
             >
               {customManifest.length === 0 ? (
-                <div className="px-4 py-6 text-[12px] text-fg-muted bg-surface">
-                  暂无自定义静默安装包。可点击上方「导入 / 替换安装包」选择 .exe/.msi 并封装为 WTDR.Pack。
+                <div className="bg-surface px-4 py-5 text-[12px] text-fg-muted">
+                  暂无自定义软件包或脚本任务。可点击上方「导入可执行文件」或「导入自定义 WTDR.Pack」添加。
                 </div>
               ) : (
-                <div className="divide-y divide-border bg-surface">
-                  {customManifest.map((cm) => (
-                    <div key={cm.id} className="flex items-center justify-between gap-3 px-4 py-2.5">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-[12.5px] font-medium text-fg">{cm.title}</span>
-                          <Badge variant={cm.firstDesktop ? 'info' : 'neutral'}>
-                            {cm.firstDesktop ? '桌面期' : '部署期'}
-                          </Badge>
-                          <Badge variant="success">用户导入</Badge>
-                        </div>
-                        <div className="truncate text-[11.5px] text-fg-muted">
-                          <code className="mr-1.5">{cm.file}</code>
-                          参数：{cm.silentArgs || '(无)'}
-                        </div>
-                      </div>
-                      <Button size="sm" variant="danger" onClick={() => removeCustomPack(cm.id)}>
-                        <Trash2 className="h-3.5 w-3.5" />
-                        移除
-                      </Button>
-                    </div>
-                  ))}
-                </div>
+                <table className="w-full table-fixed border-collapse text-left text-[12.5px]">
+                  <tbody className="divide-y divide-border/70">
+                    {customManifest.map((cm) => {
+                      const entryHit = getCustomPackRef(p.packs.customPacks, cm);
+                      const enabled = Boolean(entryHit);
+                      const timing = resolveCustomTiming(entryHit?.ref, cm);
+                      const tBadge = getCustomTimingBadge(timing, cm.packMeta?.runTiming);
+                      const localHit = findLocalFile(cm.file);
+                      const isSel =
+                        selectedPackKey?.toLowerCase() === `custom:${cm.id.toLowerCase()}`;
+                      const orderKey = `custom:${cm.id}`;
+                      const rank = enabled
+                        ? packPhaseRankMap.get(orderKey.toLowerCase()) ||
+                          packPhaseRankMap.get(`custom:${cm.file.toLowerCase()}`)
+                        : undefined;
+                      const customPhaseChip = rank
+                        ? `${rank.phase === 'desktop' ? '桌面' : '部署'} #${rank.index}`
+                        : tBadge.label;
+                      return (
+                        <ContextMenu key={cm.id}>
+                          <ContextMenuTrigger asChild>
+                            <tr
+                              aria-selected={isSel}
+                              onClick={() => setSelectedPackKey(orderKey)}
+                              className={cn(
+                                'h-10 cursor-pointer transition-colors duration-100',
+                                isSel ? 'bg-selected' : 'hover:bg-hover/55'
+                              )}
+                            >
+                              <td className="w-10 px-3 text-center" onClick={(e) => e.stopPropagation()}>
+                                <Checkbox
+                                  checked={enabled}
+                                  aria-label={`在当前方案启用 ${cm.title}`}
+                                  onCheckedChange={(c) => toggleCustomPack(cm, c === true)}
+                                />
+                              </td>
+                              <td className="min-w-[180px] px-2 font-medium text-fg">
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span className="truncate">{cm.title}</span>
+                                  <Badge variant="neutral" className="shrink-0">
+                                    {getSourceKindLabel(cm.sourceKind)}
+                                  </Badge>
+                                  {cm.hasVbsWarning && (
+                                    <Badge variant="warning" className="shrink-0">
+                                      含 VBS
+                                    </Badge>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="w-[96px] px-2">
+                                <Badge
+                                  variant={tBadge.variant}
+                                  className="tabular-nums whitespace-nowrap"
+                                >
+                                  {customPhaseChip}
+                                </Badge>
+                              </td>
+                              <td className="hidden w-[96px] px-2 text-right font-mono text-[11px] text-fg-muted tabular-nums lg:table-cell">
+                                {localHit ? formatSizeMb(localHit.sizeMb) : '缺失'}
+                              </td>
+                              <td className="w-[100px] pr-3.5 pl-2 text-right">
+                                <Badge variant={localHit ? 'success' : 'danger'}>
+                                  {localHit ? '已就绪' : '文件缺失'}
+                                </Badge>
+                              </td>
+                            </tr>
+                          </ContextMenuTrigger>
+                          <ContextMenuContent>
+                            <ContextMenuItem onSelect={() => toggleCustomPack(cm, !enabled)}>
+                              {enabled ? '从当前方案停用' : '在当前方案启用'}
+                            </ContextMenuItem>
+                            {rank !== undefined && (
+                              <>
+                                <ContextMenuItem
+                                  disabled={rank.index <= 1}
+                                  onSelect={() => movePackByKey(orderKey, -1)}
+                                >
+                                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                  上移安装顺序
+                                </ContextMenuItem>
+                                <ContextMenuItem
+                                  disabled={rank.index >= rank.total}
+                                  onSelect={() => movePackByKey(orderKey, 1)}
+                                >
+                                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                  下移安装顺序
+                                </ContextMenuItem>
+                              </>
+                            )}
+                            {localHit && (
+                              <>
+                                <ContextMenuSeparator />
+                                <ContextMenuItem onSelect={() => revealLocalPack(cm.file)}>
+                                  <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                                  在资源管理器中定位文件
+                                </ContextMenuItem>
+                                <ContextMenuItem
+                                  onSelect={async () => {
+                                    await copyToClipboard(cm.file);
+                                    s.notify('已复制包文件名', 'success');
+                                  }}
+                                >
+                                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                  复制文件名
+                                </ContextMenuItem>
+                              </>
+                            )}
+                            <ContextMenuSeparator />
+                            <ContextMenuItem danger onSelect={() => removeCustomPack(cm.id)}>
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              从磁盘彻底移除
+                            </ContextMenuItem>
+                          </ContextMenuContent>
+                        </ContextMenu>
+                      );
+                    })}
+                  </tbody>
+                </table>
               )}
+            </CollapsibleGroup>
+
+            <CollapsibleGroup
+              title="安装顺序与阶段调用"
+              count={orderedEnabledPacks.length}
+              defaultOpen
+            >
+              <div className="flex flex-col bg-surface">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2 text-[11.5px] text-fg-secondary">
+                  <span>按住行拖动或点击上下按钮调整同阶段顺序；部署期包全部完成后才会执行桌面期包。</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={!hasCustomOrder}
+                    onClick={resetPackOrder}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    恢复默认顺序
+                  </Button>
+                </div>
+
+                {(['deploy', 'desktop'] as const).map((phase) => {
+                  const list = phase === 'deploy' ? deployOrderedPacks : desktopOrderedPacks;
+                  const isDeploy = phase === 'deploy';
+                  const stageVal = isDeploy
+                    ? p.packs.deployOrderCustomize || '__default__'
+                    : p.packs.desktopOrderCustomize || '__default__';
+                  return (
+                    <div
+                      key={phase}
+                      className={cn(
+                        'flex flex-col',
+                        !isDeploy && 'border-t border-border'
+                      )}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-subtle/60 px-3.5 py-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[12px] font-semibold text-fg">
+                            {isDeploy ? '阶段 1 · 系统部署期' : '阶段 2 · 首次进入桌面期'}
+                          </span>
+                          <Badge variant={isDeploy ? 'neutral' : 'info'} className="tabular-nums">
+                            {list.length}
+                          </Badge>
+                        </div>
+                        <label className="flex items-center gap-2 text-[11.5px] text-fg-secondary">
+                          <span className="whitespace-nowrap">
+                            {isDeploy ? '部署期包调用时机' : '桌面期包调用时机'}
+                          </span>
+                          <Select
+                            value={stageVal}
+                            onValueChange={(v) =>
+                              s.mutateProfile((d) => {
+                                if (isDeploy) {
+                                  if (v === '__default__') delete d.packs.deployOrderCustomize;
+                                  else d.packs.deployOrderCustomize = v as PackOrderCustomize;
+                                } else {
+                                  if (v === '__default__') delete d.packs.desktopOrderCustomize;
+                                  else d.packs.desktopOrderCustomize = v as PackOrderCustomize;
+                                }
+                              })
+                            }
+                          >
+                            <SelectTrigger className="h-7 w-[148px] bg-surface text-[11.5px]">
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="__default__">
+                                {isDeploy ? '默认 · 任务后' : '默认 · 任务前'}
+                              </SelectItem>
+                              <SelectItem value="BeforeTask">
+                                {isDeploy ? '部署任务前调用' : '桌面任务前调用'}
+                              </SelectItem>
+                              <SelectItem value="AfterTask">
+                                {isDeploy ? '部署任务后调用' : '桌面任务后调用'}
+                              </SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </label>
+                      </div>
+
+                      {list.length === 0 ? (
+                        <div className="px-4 py-4 text-[12px] text-fg-muted">
+                          {isDeploy ? '当前阶段无启用软件包。' : '当前阶段无启用软件包。'}
+                        </div>
+                      ) : (
+                        <ul
+                          className="divide-y divide-border/70"
+                          aria-label={isDeploy ? '系统部署期安装顺序列表' : '首次进入桌面期安装顺序列表'}
+                        >
+                          {list.map((item, idx) => {
+                            const isDragged =
+                              pointerDrag?.active && pointerDrag.key === item.key;
+                            const isTarget =
+                              pointerDrag?.active &&
+                              pointerDrag.phase === phase &&
+                              pointerDrag.targetKey === item.key &&
+                              pointerDrag.key !== item.key;
+                            return (
+                              <li
+                                key={item.key}
+                                ref={(el) => {
+                                  if (el) orderRowRefs.current.set(item.key, el);
+                                  else orderRowRefs.current.delete(item.key);
+                                }}
+                                onPointerDown={(e) => {
+                                  if (e.button !== 0) return;
+                                  if ((e.target as HTMLElement).closest('button')) return;
+                                  e.preventDefault();
+                                  const initState: PointerDragState = {
+                                    phase,
+                                    key: item.key,
+                                    startY: e.clientY,
+                                    active: false,
+                                    targetKey: null,
+                                    insertAfter: false,
+                                  };
+                                  pointerDragRef.current = initState;
+                                  setPointerDrag(initState);
+                                }}
+                                className={cn(
+                                  'flex h-10 cursor-grab touch-none items-center gap-2 px-3 transition-colors select-none',
+                                  isDragged
+                                    ? 'bg-primary-soft/60 opacity-60'
+                                    : 'hover:bg-hover/45',
+                                  isTarget && !pointerDrag?.insertAfter && 'border-t-2 border-t-primary',
+                                  isTarget && pointerDrag?.insertAfter && 'border-b-2 border-b-primary'
+                                )}
+                              >
+                                <GripVertical
+                                  className="h-3.5 w-3.5 shrink-0 text-fg-muted"
+                                  aria-hidden="true"
+                                />
+                                <span className="w-7 shrink-0 font-mono text-[11px] font-semibold text-fg-muted tabular-nums">
+                                  #{idx + 1}
+                                </span>
+                                <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg">
+                                  {item.name}
+                                </span>
+                                <Badge variant="neutral" className="hidden shrink-0 sm:inline-flex">
+                                  {item.isCustom ? '自定义' : '核心'}
+                                </Badge>
+                                <Badge variant={item.phaseVariant} className="shrink-0">
+                                  {item.phaseLabel}
+                                </Badge>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    aria-label={`上移 ${item.name} 安装顺序`}
+                                    onClick={() => movePackByKey(item.key, -1)}
+                                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] border border-border bg-subtle text-fg-secondary hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                                  >
+                                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === list.length - 1}
+                                    aria-label={`下移 ${item.name} 安装顺序`}
+                                    onClick={() => movePackByKey(item.key, 1)}
+                                    className="inline-flex h-6 w-6 cursor-pointer items-center justify-center rounded-[5px] border border-border bg-subtle text-fg-secondary hover:bg-hover hover:text-fg disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                                  >
+                                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </CollapsibleGroup>
           </TabsContent>
 
@@ -946,6 +1743,139 @@ export function SoftwareStep() {
                         在资源管理器中定位 .7z
                       </Button>
                     )}
+                  </div>
+                </div>
+              );
+            })()
+          ) : isPacksTab && selectedCustomPack ? (
+            (() => {
+              const entryHit = getCustomPackRef(p.packs.customPacks, selectedCustomPack);
+              const enabled = Boolean(entryHit);
+              const timing = resolveCustomTiming(entryHit?.ref, selectedCustomPack);
+              const tBadge = getCustomTimingBadge(timing, selectedCustomPack.packMeta?.runTiming);
+              const localHit = findLocalFile(selectedCustomPack.file);
+              const isWtdr = selectedCustomPack.sourceKind === 'wtdr_pack';
+              const meta = selectedCustomPack.packMeta;
+              return (
+                <div className="flex flex-col gap-3.5">
+                  <div>
+                    <h3 className="text-[14px] font-semibold text-fg">{selectedCustomPack.title}</h3>
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      <Badge variant="neutral">{getSourceKindLabel(selectedCustomPack.sourceKind)}</Badge>
+                      <Badge variant={tBadge.variant}>{tBadge.label}</Badge>
+                      <Badge variant={localHit ? 'success' : 'danger'}>
+                        {localHit ? '已就绪' : '文件缺失'}
+                      </Badge>
+                    </div>
+                  </div>
+
+                  <p className="text-[12.5px] leading-relaxed text-fg-secondary">
+                    {selectedCustomPack.description}
+                  </p>
+
+                  {selectedCustomPack.hasVbsWarning && (
+                    <AlertBanner tone="warning" title="包内包含 .vbs 脚本">
+                      Win11 24H2 起微软已弃用 VBScript，相关任务可能无法正常执行。
+                    </AlertBanner>
+                  )}
+
+                  {enabled && (
+                    <div className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-subtle p-3">
+                      <label className="flex flex-col gap-1 text-[12px] font-semibold text-fg">
+                        <span>当前方案执行时机</span>
+                        <Select
+                          value={timing}
+                          onValueChange={(val) =>
+                            updateCustomPackRef(selectedCustomPack, {
+                              runTiming: val as PackRunTiming,
+                            })
+                          }
+                        >
+                          <SelectTrigger className="bg-surface">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {isWtdr && (
+                              <SelectItem value="pack_default">
+                                遵循包内配置 — {formatInternalPackTiming(meta?.runTiming)}
+                              </SelectItem>
+                            )}
+                            <SelectItem value="deploy">系统部署期 — SYSTEM 权限</SelectItem>
+                            <SelectItem value="desktop">首次进入桌面期</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </label>
+                      <label className="flex min-h-6 cursor-pointer items-center gap-2 text-[12px] text-fg-secondary">
+                        <Checkbox
+                          checked={Boolean(entryHit?.ref.osUpdate)}
+                          onCheckedChange={(c) =>
+                            updateCustomPackRef(selectedCustomPack, { osUpdate: c === true })
+                          }
+                        />
+                        大版本覆盖升级时重新应用
+                      </label>
+                    </div>
+                  )}
+
+                  {isWtdr && meta && (
+                    <div className="flex flex-col gap-1.5 rounded-[8px] border border-border bg-subtle p-3 text-[11.5px] text-fg-secondary">
+                      <div className="font-semibold text-fg">Config.ini 摘要</div>
+                      <div>包内标题：<span className="text-fg">{meta.title || '未填写'}</span></div>
+                      <div>适用系统：<span className="text-fg">{meta.sys || '不限'}</span></div>
+                      <div>架构限制：<span className="text-fg">{meta.arch || '不限'}</span></div>
+                      <div>包内时机：<span className="text-fg">{formatInternalPackTiming(meta.runTiming)}</span></div>
+                      <div>释放路径：<code className="text-fg break-all">{meta.applyPath || '系统盘根目录'}</code></div>
+                      {(meta.beforeTasks.length > 0 || meta.afterTasks.length > 0) && (
+                        <div className="mt-1 flex flex-col gap-0.5 border-t border-border/70 pt-1.5 font-mono text-[11px] text-fg-muted">
+                          {meta.beforeTasks.slice(0, 3).map((t, i) => (
+                            <div key={`b-${i}`} className="truncate">前 {i + 1}: {t}</div>
+                          ))}
+                          {meta.afterTasks.slice(0, 3).map((t, i) => (
+                            <div key={`a-${i}`} className="truncate">后 {i + 1}: {t}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="flex flex-col gap-1.5 border-t border-border pt-3 text-[11.5px] text-fg-muted">
+                    <div>
+                      包文件：<code className="text-fg-secondary break-all">{selectedCustomPack.file}</code>
+                    </div>
+                    {!isWtdr && (
+                      <>
+                        <div>
+                          主文件：<code className="text-fg-secondary break-all">{selectedCustomPack.mainFile}</code>
+                        </div>
+                        <div>
+                          运行参数：<code className="text-fg-secondary break-all">{selectedCustomPack.silentArgs || '无'}</code>
+                        </div>
+                        <div>
+                          选项：<span className="text-fg-secondary">
+                            {selectedCustomPack.hideWindow === false ? '显示窗口' : '隐藏窗口'}
+                            {selectedCustomPack.noWait ? ' · 不等待完成' : ' · 等待完成'}
+                          </span>
+                        </div>
+                      </>
+                    )}
+                    {localHit && (
+                      <div>
+                        包体积：<code className="text-fg-secondary">{formatSizeMb(localHit.sizeMb)}</code>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    {localHit && (
+                      <Button size="sm" variant="secondary" onClick={() => revealLocalPack(selectedCustomPack.file)}>
+                        <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                        在资源管理器中定位文件
+                      </Button>
+                    )}
+                    <Button size="sm" variant="danger" onClick={() => removeCustomPack(selectedCustomPack.id)}>
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      从磁盘彻底移除
+                    </Button>
                   </div>
                 </div>
               );

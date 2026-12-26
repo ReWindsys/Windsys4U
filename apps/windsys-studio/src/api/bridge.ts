@@ -6,6 +6,7 @@ import type {
   CatalogBundle,
   ImageAppxScanResult,
   ImportInspection,
+  PackRunTiming,
   ProfileData,
   ProfileListItem,
   SoftwareUpdateItem,
@@ -126,7 +127,7 @@ export const studioApi = {
     invoke<ImportInspection>('inspect_import_file', { path }),
   importCustomSoftware: (req: {
     sourcePath: string;
-    mode: 'portable_toolbox' | 'silent_install' | 'manual_installer';
+    mode: 'portable_toolbox' | 'silent_install' | 'manual_installer' | 'import_wtdr_pack';
     name: string;
     id?: string;
     category?: string;
@@ -135,13 +136,21 @@ export const studioApi = {
     silentArgs?: string;
     firstDesktop?: boolean;
     osUpdate?: boolean;
+    runTiming?: PackRunTiming;
+    hideWindow?: boolean;
+    noWait?: boolean;
     profileName?: string;
     description?: string;
   }) =>
-    invoke<{ Ok: boolean; Kind: string; Id: string; File?: string }>(
-      'import_custom_software',
-      { req }
-    ),
+    invoke<{
+      Ok: boolean;
+      Kind: string;
+      Id: string;
+      File?: string;
+      RunTiming?: PackRunTiming;
+      FirstDesktop?: boolean;
+      OsUpdate?: boolean;
+    }>('import_custom_software', { req }),
   removeCustomSoftware: (id: string, kind: 'toolbox' | 'pack', profileName?: string) =>
     invoke<{ Ok: boolean }>('remove_custom_software', { id, kind, profileName }),
   previewOutDateDialog: (args: {

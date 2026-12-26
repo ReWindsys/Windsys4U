@@ -7,6 +7,7 @@ import type {
   CatalogBundle,
   ImageAppxScanResult,
   ImportInspection,
+  ImportIntent,
   NavView,
   ProfileData,
   ProfileListItem,
@@ -164,8 +165,9 @@ export interface StudioContextValue {
   snapshotCandidate: SnapshotCandidate | null;
   setSnapshotCandidate: (c: SnapshotCandidate | null) => void;
   importInspection: ImportInspection | null;
+  importIntent: ImportIntent;
   setImportInspection: (i: ImportInspection | null) => void;
-  openImportForPath: (path: string) => Promise<void>;
+  openImportForPath: (path: string, intent?: ImportIntent) => Promise<void>;
   openSnapshotFile: (path: string) => Promise<void>;
   openEmbeddedSnapshot: () => Promise<void>;
 
@@ -236,7 +238,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [deleteProfileOpen, setDeleteProfileOpen] = React.useState(false);
   const [unsavedAction, setUnsavedAction] = React.useState<PendingUnsavedAction | null>(null);
   const [snapshotCandidate, setSnapshotCandidate] = React.useState<SnapshotCandidate | null>(null);
-  const [importInspection, setImportInspection] = React.useState<ImportInspection | null>(null);
+  const [importInspection, setImportInspectionState] = React.useState<ImportInspection | null>(null);
+  const [importIntent, setImportIntent] = React.useState<ImportIntent>('auto');
+  const setImportInspection = React.useCallback((i: ImportInspection | null) => {
+    setImportInspectionState(i);
+    if (i === null) setImportIntent('auto');
+  }, []);
   const [updateStatusMap, setUpdateStatusMap] = React.useState<Record<string, SoftwareUpdateItem>>({});
   const [checkingUpdates, setCheckingUpdates] = React.useState<'none' | 'packs' | 'toolbox' | 'all'>('none');
   const [updateCenter, setUpdateCenter] = React.useState<UpdateCenterSession>(INITIAL_UPDATE_CENTER);
@@ -1465,10 +1472,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const openImportForPath = React.useCallback(
-    async (path: string) => {
+    async (path: string, intent?: ImportIntent) => {
       try {
         const info = await studioApi.inspectImportFile(path);
-        setImportInspection(info);
+        setImportIntent(intent ?? 'auto');
+        setImportInspectionState(info);
       } catch (err) {
         notify(`无法识别导入项：${String(err)}`, 'danger');
       }
@@ -1722,6 +1730,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       snapshotCandidate,
       setSnapshotCandidate,
       importInspection,
+      importIntent,
       setImportInspection,
       openImportForPath,
       openSnapshotFile,
@@ -1800,6 +1809,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       unsavedAction,
       snapshotCandidate,
       importInspection,
+      importIntent,
+      setImportInspection,
       openImportForPath,
       openSnapshotFile,
       openEmbeddedSnapshot,

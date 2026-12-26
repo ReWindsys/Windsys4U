@@ -157,10 +157,10 @@ items:
     notes: 绝不会误用 /aiR 参数（该参数会卸载已有运行库）。
 
   - id: customImportModes
-    title: 三合一本地软件导入说明
-    what: 1) 便携工具：解压/复制到工具箱并自动生成开始菜单快捷方式；2) 自动静默安装包：自动检测 MSI/Inno/NSIS 静默参数并封装为标准 WTDR.Pack 在装机时自动安装；3) 原样存工具箱：不做静默安装，放入工具箱供装机后手动双击安装。
-    recommended: 绿色软件选“便携工具”；需要装机即用选“自动静默安装包”；参数不明的复杂安装包选“原样存工具箱”。
-    notes: 所有用户导入内容保存在本地 assets/ 下，不会被 Git 提交。
+    title: 本地软件、WTDR.Pack 与脚本导入说明
+    what: 1) 自定义 WTDR.Pack：原样导入 *.Pack 或 *_Pack.7z，自动解析包内 Config.ini 并支持覆盖执行时机；2) 可执行文件与脚本任务：支持 .exe、.msi、.cmd、.bat、.ps1、.reg、.msix、.appx、.appxbundle，自动生成独立包装脚本并保留原始编码；3) 便携工具与手动安装包：加入 WindsysTool 工具箱并生成开始菜单快捷方式；4) 安装顺序控制：可在预装软件页拖拽或上下移动核心包与自定义包的执行顺序，并设置相对部署/桌面任务的调用时机。
+    recommended: 绿色工具放入工具箱；需要装机自动执行时封装为 WTDR.Pack；涉及修改 Defender 或受保护系统组件时优先选择系统部署期。
+    notes: 新建封装任务严格禁止 .vbs。导入的本地软件包与工具保存在本地 assets/ 下，不会提交到 Git。
 
   - id: outputThreads
     title: wimlib 压缩线程数 (output.threads)
