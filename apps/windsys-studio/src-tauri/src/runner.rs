@@ -56,7 +56,7 @@ impl TaskRegistry {
         };
         match handle {
             TaskCancelHandle::AtomicToken(flag) => {
-                flag.store(true, Ordering::Relaxed);
+                flag.store(true, Ordering::Release);
                 Ok(true)
             }
             #[cfg(windows)]
@@ -79,6 +79,7 @@ pub struct TaskDoneEvent {
     pub task_id: String,
     pub code: i32,
     pub ok: bool,
+    pub cancelled: bool,
 }
 
 pub fn ps_quote(val: &str) -> String {

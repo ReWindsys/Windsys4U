@@ -15,6 +15,19 @@ jobs:
         run: cargo test --workspace
       - name: Build windsys-cli release
         run: cargo build --release -p windsys-cli
+      - name: Build WindsysTakeover release & smoke test
+        shell: pwsh
+        run: |
+          cargo build --release -p windsys-deploy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target/release/windsys-takeover.exe runtime/wtdr/WindsysTakeover.exe -Force
+          $tmp = Join-Path $env:TEMP 'wtk_ci.json'
+          $p = Start-Process -FilePath './runtime/wtdr/WindsysTakeover.exe' -ArgumentList '--check' -RedirectStandardOutput $tmp -Wait -NoNewWindow -PassThru
+          $out = Get-Content -LiteralPath $tmp -Raw
+          Write-Host $out
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $obj = $out | ConvertFrom-Json
+          if ($obj.shouldStop -ne $true) { throw "Expected shouldStop=true on CI host" }
 
   powershell-tests:
     runs-on: windows-latest
@@ -23,6 +36,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build windsys-cli for integration tests
         run: cargo build --release -p windsys-cli
+      - name: Build WindsysTakeover for workflow tests
+        shell: pwsh
+        run: |
+          cargo build --release -p windsys-deploy
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target/release/windsys-takeover.exe runtime/wtdr/WindsysTakeover.exe -Force
       - name: Run workflow tests (Windows PowerShell 5.1)
         shell: powershell
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1

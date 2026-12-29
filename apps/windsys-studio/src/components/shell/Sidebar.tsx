@@ -163,7 +163,14 @@ export function Sidebar() {
               W
             </div>
             <div className="min-w-0 leading-tight">
-              <div className="truncate text-[13px] font-semibold text-fg">Windsys Studio</div>
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-[13px] font-semibold text-fg">Windsys Studio</span>
+                {s.appVersion && (
+                  <span className="shrink-0 rounded-[4px] bg-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-fg-muted tabular-nums">
+                    v{s.appVersion}
+                  </span>
+                )}
+              </div>
               <div className="truncate text-[10.5px] text-fg-muted">Windows 个性化镜像构建</div>
             </div>
           </div>

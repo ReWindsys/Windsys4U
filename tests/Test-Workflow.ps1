@@ -144,8 +144,24 @@ Assert-True ($codenameHits.Count -eq 0) 'Zero Owari/Oat legacy codenames across 
 
 # 4. Runtime directory, WSHub, built-in profiles & original ESD integrity
 Write-Host "`n[4] Runtime Directory, WSHub, Profiles & Source ESD Audit" -ForegroundColor Yellow
-foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\Wallpaper.jpg', 'tis\tis.exe', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
+foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\WindsysTakeover.exe', 'wtdr\Wallpaper.jpg', 'tis\tis.exe', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
     Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot "runtime\$req")) "runtime\$req exists"
+}
+$takeoverExe = Join-Path $RepoRoot 'runtime\wtdr\WindsysTakeover.exe'
+if (Test-Path -LiteralPath $takeoverExe) {
+    $tkLen = (Get-Item -LiteralPath $takeoverExe).Length
+    Assert-True ($tkLen -lt 2MB) "WindsysTakeover.exe is compact ($([math]::Round($tkLen/1KB,1)) KB)"
+    $tkTmp = Join-Path $env:TEMP "wtk_check_$PID.json"
+    if (Test-Path -LiteralPath $tkTmp) { Remove-Item -Force $tkTmp }
+    $tkp = Start-Process -FilePath $takeoverExe -ArgumentList '--check' -RedirectStandardOutput $tkTmp -Wait -NoNewWindow -PassThru
+    $tkOut = if (Test-Path -LiteralPath $tkTmp) { (Get-Content -LiteralPath $tkTmp -Raw -Encoding UTF8).Trim() } else { '' }
+    Remove-Item -Force $tkTmp -ErrorAction SilentlyContinue
+    $tkOk = $false
+    try {
+        $tkObj = $tkOut | ConvertFrom-Json
+        $tkOk = ($tkp.ExitCode -eq 0 -and $tkObj.name -eq 'WindsysTakeover' -and ($tkObj.version -match '^\d+\.\d+\.\d+') -and -not [string]::IsNullOrWhiteSpace($tkObj.osVersion) -and $tkObj.shouldStop -eq $true)
+    } catch { }
+    Assert-True $tkOk 'WindsysTakeover.exe --check returns valid JSON with shouldStop=true' $tkOut
 }
 $oversized = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'runtime') -Recurse -File | Where-Object { $_.Length -gt 10MB })
 Assert-True ($oversized.Count -eq 0) 'All runtime/ files < 10 MB (GitHub safe)' ($oversized.Name -join ', ')
@@ -202,7 +218,7 @@ foreach ($baseProf in @('pro-standard', 'pro-ltsc-like')) {
     $outSec = Get-YamlSectionText -Text $pTxt -Section 'output'
     $volCount = ([regex]::Matches($volSec, '(?m)^\s*-\s*key:\s*\S+')).Count
     Assert-True ($eeaSec -match '(?m)^\s*enabled:\s*false\s*$') "$baseProf baseline eeaRegion.enabled=false"
-    Assert-True ($uiSec -match '(?m)^\s*wshub:\s*false\s*$' -and $uiSec -match '(?m)^\s*outDateWarning:\s*false\s*$') "$baseProf baseline wshub=false & outDateWarning=false"
+    Assert-True ($uiSec -match '(?m)^\s*wshub:\s*true\s*$' -and $uiSec -match '(?m)^\s*outDateWarning:\s*false\s*$') "$baseProf baseline wshub=true & outDateWarning=false"
     Assert-True ($volCount -eq 2) "$baseProf baseline has 2 volumes" "count=$volCount"
     Assert-True ($outSec -match '(?m)^\s*iso:\s*true\s*$' -and $outSec -match '(?m)^\s*esd:\s*true\s*$' -and $outSec -match '(?m)^\s*threads:\s*auto\s*$') "$baseProf baseline output iso/esd=true & threads=auto"
 }
@@ -489,6 +505,18 @@ Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\Ca
 Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates\windsys-cli\Cargo.toml')) 'crates/windsys-cli/Cargo.toml present'
 Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\package.json')) 'apps/windsys-studio/package.json present'
 Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'apps\wshub\src-tauri\Cargo.toml')) 'apps/wshub/src-tauri/Cargo.toml present'
+$verScript = Join-Path $RepoRoot 'scripts\Set-AppVersion.ps1'
+Assert-True (Test-Path -LiteralPath $verScript -PathType Leaf) 'scripts/Set-AppVersion.ps1 present'
+if (Test-Path -LiteralPath $verScript -PathType Leaf) {
+    $prevEapVer = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $verOut = (& $verScript -Check 2>&1 | Out-String).Trim()
+        Assert-True ($LASTEXITCODE -eq 0 -and -not [string]::IsNullOrWhiteSpace($verOut)) 'Studio / CLI / Core SemVer manifests stay in sync' $verOut
+    } finally {
+        $ErrorActionPreference = $prevEapVer
+    }
+}
 
 Write-Host "`n==========================================================" -ForegroundColor Cyan
 Write-Host ("  TEST RESULT: {0} passed, {1} failed" -f $script:Passed, $script:Failed) -ForegroundColor $(if ($script:Failed -eq 0) { 'Green' } else { 'Red' })

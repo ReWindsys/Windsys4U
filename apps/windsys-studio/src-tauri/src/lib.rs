@@ -301,6 +301,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 async fn check_software_updates(
     scope: String,
     only: Option<Vec<String>>,
+    enabled_packs: Option<Vec<String>>,
     proxy: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
@@ -311,6 +312,7 @@ async fn check_software_updates(
         &root,
         &scope,
         &only_vec,
+        enabled_packs.as_deref(),
         proxy.as_deref(),
         false,
         cancel,
@@ -756,6 +758,7 @@ fn run_workflow_task(
     proxy: Option<String>,
     only: Option<Vec<String>>,
     scope: Option<String>,
+    enabled_packs: Option<Vec<String>>,
     app: AppHandle,
     state: State<'_, AppState>,
     registry: State<'_, TaskRegistry>,
@@ -796,6 +799,7 @@ fn run_workflow_task(
                             &root,
                             &safe_scope,
                             &only_vec,
+                            enabled_packs.as_deref(),
                             proxy_clean.as_deref(),
                             true,
                             Arc::clone(&cancel),
@@ -861,16 +865,20 @@ fn run_workflow_task(
                     g.remove(&task_id);
                 }
 
-                let ok = res.is_ok();
-                if let Err(err) = res {
+                let was_cancelled = cancel.load(std::sync::atomic::Ordering::Acquire);
+                let ok = res.is_ok() && !was_cancelled;
+                if was_cancelled {
+                    emit_log("system", "> 任务已终止。");
+                } else if let Err(err) = res {
                     emit_log("stderr", &err);
                 }
                 let _ = app.emit(
                     "task-done",
                     TaskDoneEvent {
                         task_id,
-                        code: if ok { 0 } else { 1 },
+                        code: if ok { 0 } else if was_cancelled { -2 } else { 1 },
                         ok,
+                        cancelled: was_cancelled,
                     },
                 );
             });
@@ -1042,6 +1050,7 @@ fn launch_elevated_build(
                             task_id: tid_c.clone(),
                             code,
                             ok,
+                            cancelled: false,
                         },
                     );
                 }
@@ -1069,6 +1078,7 @@ fn launch_elevated_build(
                         task_id: tid_c,
                         code: -1,
                         ok: false,
+                        cancelled: false,
                     },
                 );
             }

@@ -74,9 +74,37 @@ export function SoftwareUpdateDialog() {
     [uc.items]
   );
 
+  const isItemEnabledInStep5 = React.useCallback(
+    (it: SoftwareUpdateItem): boolean => {
+      if (it.kind === 'pack') {
+        const cfg = s.profileData?.packs[it.id] as { enabled?: boolean } | undefined;
+        if (cfg && typeof cfg.enabled === 'boolean') return cfg.enabled;
+        const meta = s.catalog?.packs.packs.find((pk) => pk.id === it.id);
+        return meta ? Boolean(meta.defaultEnabled) : true;
+      }
+      if (it.id in s.toolboxEnabledMap) {
+        return Boolean(s.toolboxEnabledMap[it.id]);
+      }
+      const meta = s.catalog?.toolbox.tools.find((t) => t.id === it.id);
+      return meta ? Boolean(meta.enabled) : true;
+    },
+    [s.catalog, s.profileData, s.toolboxEnabledMap]
+  );
+
+  const availItemsRef = React.useRef(availItems);
+  availItemsRef.current = availItems;
+  const isItemEnabledRef = React.useRef(isItemEnabledInStep5);
+  isItemEnabledRef.current = isItemEnabledInStep5;
+
   React.useEffect(() => {
     if (uc.open) {
-      setSelectedKeys(new Set(availItems.map((x) => `${x.kind}:${x.id}`)));
+      setSelectedKeys(
+        new Set(
+          availItemsRef.current
+            .filter((x) => isItemEnabledRef.current(x))
+            .map((x) => `${x.kind}:${x.id}`)
+        )
+      );
     }
   }, [uc.checkedAt, uc.open]);
 
@@ -92,6 +120,10 @@ export function SoftwareUpdateDialog() {
     : null;
 
   const isBusy = Boolean(uc.updatingTaskId);
+  const isCancelling = isBusy && activeTask?.status === 'cancelled';
+  const selectedAvailCount = availItems.filter((x) =>
+    selectedKeys.has(`${x.kind}:${x.id}`)
+  ).length;
   const scopeLabel =
     uc.scope === 'packs'
       ? '核心软件包与运行库'
@@ -188,7 +220,9 @@ export function SoftwareUpdateDialog() {
             >
               <div className="flex items-center justify-between gap-2 text-[12px]">
                 <span className="font-semibold text-fg truncate">
-                  正在更新：{currentItem?.name || uc.currentKey || '准备中…'}
+                  {isCancelling
+                    ? '正在中止更新…'
+                    : `正在更新：${currentItem?.name || uc.currentKey || '准备中…'}`}
                 </span>
                 <div className="flex shrink-0 items-center gap-2">
                   <span className="font-mono text-[11px] text-fg-secondary tabular-nums">
@@ -197,10 +231,11 @@ export function SoftwareUpdateDialog() {
                   <Button
                     size="sm"
                     variant="danger"
+                    disabled={isCancelling}
                     onClick={() => uc.updatingTaskId && s.cancelTask(uc.updatingTaskId)}
                   >
                     <Square className="h-3 w-3 fill-current" />
-                    中止
+                    {isCancelling ? '中止中…' : '中止'}
                   </Button>
                 </div>
               </div>
@@ -288,6 +323,9 @@ export function SoftwareUpdateDialog() {
                           <div className="flex items-center gap-1.5">
                             <span className="truncate font-medium text-fg">{it.name || it.id}</span>
                             <Badge variant="neutral">{it.kind === 'pack' ? '核心包' : '工具箱'}</Badge>
+                            {!isItemEnabledInStep5(it) && (
+                              <Badge variant="neutral">未启用</Badge>
+                            )}
                           </div>
                           <div>{renderVersionPair(it)}</div>
                         </div>
@@ -477,11 +515,11 @@ export function SoftwareUpdateDialog() {
             {availItems.length > 0 && (
               <Button
                 variant="primary"
-                disabled={isBusy || selectedKeys.size === 0}
+                disabled={isBusy || selectedAvailCount === 0}
                 onClick={runSelectedUpdates}
               >
                 <Download className="h-3.5 w-3.5" />
-                更新已勾选 ({availItems.filter((x) => selectedKeys.has(`${x.kind}:${x.id}`)).length})
+                更新已勾选 ({selectedAvailCount})
               </Button>
             )}
           </div>

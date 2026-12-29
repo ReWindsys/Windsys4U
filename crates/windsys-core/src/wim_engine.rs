@@ -9,7 +9,10 @@ use crate::offline_reg::{
     read_hklm_reg_dword, read_hklm_reg_sz, OfflineHiveGuard,
 };
 use crate::profiles::{read_yaml_as_json, resolve_profile_path};
-use crate::progress::{run_tracked_command, BuildEvent, BuildProgressOutput, BuildProgressTracker};
+use crate::progress::{
+    compute_output_stage_plan, run_tracked_command, BuildEvent, BuildProgressOutput,
+    BuildProgressTracker, OutputStagePlan,
+};
 use crate::template::{
     extract_pack_names_from_config_text, get_bool, get_i64, get_str, new_profile_snapshot_yaml,
     render_modernopt_config_json, render_workflow_artifacts, render_wtdr_sysopt_with_wallpaper,
@@ -99,6 +102,161 @@ pub fn get_safe_wimlib_threads(
     } else {
         cpu.max(1)
     }
+}
+
+pub const WIMLIB_ERR_DECOMPRESSION: i32 = 2;
+
+pub fn next_wimlib_esd_retry_threads(current_threads: usize, exit_code: i32) -> Option<usize> {
+    if exit_code == 0 || exit_code == WIMLIB_ERR_DECOMPRESSION {
+        return None;
+    }
+    if current_threads > 2 {
+        Some(2)
+    } else if current_threads > 1 {
+        Some(1)
+    } else {
+        None
+    }
+}
+
+pub fn get_disk_free_space_gb(path: &Path) -> Option<f64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+        let mut cur = path;
+        while !cur.exists() {
+            cur = cur.parent()?;
+        }
+        let mut wide: Vec<u16> = cur.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut free_avail: u64 = 0;
+        let mut total_bytes: u64 = 0;
+        let mut total_free: u64 = 0;
+        let ok = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_avail,
+                &mut total_bytes,
+                &mut total_free,
+            )
+        };
+        if ok != 0 {
+            return Some(free_avail as f64 / 1_073_741_824.0);
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+    }
+    None
+}
+
+pub fn volume_key(path: &Path) -> String {
+    let norm = strip_win_verbatim_prefix(path);
+    if let Some(rest) = norm.strip_prefix(r"\\") {
+        let mut parts = rest.split('\\').filter(|s| !s.is_empty());
+        if let (Some(server), Some(share)) = (parts.next(), parts.next()) {
+            return format!(
+                r"\\{}\{}",
+                server.to_ascii_lowercase(),
+                share.to_ascii_lowercase()
+            );
+        }
+        return String::new();
+    }
+    let bytes = norm.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return format!("{}:", (bytes[0] as char).to_ascii_uppercase());
+    }
+    String::new()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskSpaceAssessment {
+    pub warnings: Vec<String>,
+    pub error: Option<String>,
+}
+
+pub fn evaluate_disk_space(
+    work_free_gb: Option<f64>,
+    output_free_gb: Option<f64>,
+    same_volume: bool,
+    plan: &OutputStagePlan,
+) -> DiskSpaceAssessment {
+    const WORK_HARD_MIN_GB: f64 = 12.0;
+    const WORK_WARN_GB: f64 = 25.0;
+
+    let est_output_gb = (if plan.do_wim { 6.5 } else { 0.0 })
+        + (if plan.do_esd { 5.5 } else { 0.0 })
+        + (if plan.do_iso { 6.0 } else { 0.0 });
+    let mut warnings = Vec::new();
+    let mut error = None;
+
+    if same_volume {
+        if let Some(free) = work_free_gb {
+            if free < WORK_HARD_MIN_GB {
+                error = Some(format!(
+                    "工作与输出目录所在分区可用空间不足：当前仅剩 {free:.1} GB，构建至少需要 {WORK_HARD_MIN_GB:.0} GB。请清理磁盘或将工作目录与输出目录切换至空间充足的分区。"
+                ));
+            } else {
+                let warn_thr = WORK_WARN_GB.max(est_output_gb + 10.0);
+                if free < warn_thr {
+                    warnings.push(format!(
+                        "工作与输出目录所在分区可用空间偏紧：当前剩余 {free:.1} GB，建议预留至少 {warn_thr:.0} GB。"
+                    ));
+                }
+            }
+        }
+    } else {
+        if let Some(free) = work_free_gb {
+            if free < WORK_HARD_MIN_GB {
+                error = Some(format!(
+                    "工作目录所在分区可用空间不足：当前仅剩 {free:.1} GB，工作目录至少需要 {WORK_HARD_MIN_GB:.0} GB。请清理磁盘或更换工作目录所在分区。"
+                ));
+            } else if free < WORK_WARN_GB {
+                warnings.push(format!(
+                    "工作目录所在分区可用空间偏紧：当前剩余 {free:.1} GB，建议预留至少 {WORK_WARN_GB:.0} GB。"
+                ));
+            }
+        }
+        if error.is_none() {
+            let out_hard_min = (est_output_gb * 0.75).max(4.0);
+            let out_warn_thr = est_output_gb + 4.0;
+            if let Some(free) = output_free_gb {
+                if free < out_hard_min {
+                    error = Some(format!(
+                        "输出目录所在分区可用空间不足：当前仅剩 {free:.1} GB，预计产物至少需要 {out_hard_min:.1} GB。请清理磁盘或更换输出目录。"
+                    ));
+                } else if free < out_warn_thr {
+                    warnings.push(format!(
+                        "输出目录所在分区可用空间偏紧：当前剩余 {free:.1} GB，建议预留至少 {out_warn_thr:.0} GB。"
+                    ));
+                }
+            }
+        }
+    }
+
+    DiskSpaceAssessment { warnings, error }
+}
+
+fn move_or_copy_file(src: &Path, dst: &Path) -> Result<(), String> {
+    ensure_parent_dir(dst)?;
+    if dst.exists() {
+        let _ = fs::remove_file(dst);
+    }
+    if fs::rename(src, dst).is_err() {
+        fs::copy(src, dst).map_err(|e| {
+            format!(
+                "Failed copying '{}' -> '{}': {e}",
+                src.display(),
+                dst.display()
+            )
+        })?;
+        let _ = fs::remove_file(src);
+    }
+    Ok(())
 }
 
 fn clear_readonly_recursive(path: &Path) {
@@ -669,6 +827,39 @@ where
     };
     fs::create_dir_all(&work_dir).map_err(|e| format!("Failed creating WorkDir: {e}"))?;
 
+    let preflight_plan = compute_output_stage_plan(&profile, has_iso_input, tools.has_wimlib());
+    let wk_vol = volume_key(&work_dir);
+    let out_vol = volume_key(&output_dir);
+    let same_volume = !wk_vol.is_empty() && wk_vol == out_vol;
+    let work_free_gb = get_disk_free_space_gb(&work_dir);
+    let output_free_gb = if same_volume {
+        work_free_gb
+    } else {
+        get_disk_free_space_gb(&output_dir)
+    };
+    if same_volume {
+        if let Some(gb) = work_free_gb {
+            log_out(&mut on_event, &format!("  Free Space    : {gb:.1} GB ({wk_vol})"));
+        }
+    } else {
+        if let Some(gb) = work_free_gb {
+            log_out(&mut on_event, &format!("  Work Free     : {gb:.1} GB ({wk_vol})"));
+        }
+        if let Some(gb) = output_free_gb {
+            log_out(&mut on_event, &format!("  Output Free   : {gb:.1} GB ({out_vol})"));
+        }
+    }
+    let disk_check = evaluate_disk_space(work_free_gb, output_free_gb, same_volume, &preflight_plan);
+    for w in &disk_check.warnings {
+        log_err(&mut on_event, &format!("  WARN: {w}"));
+    }
+    if let Some(err) = disk_check.error {
+        if !req.keep_work_dir && work_dir.exists() {
+            let _ = fs::remove_dir_all(&work_dir);
+        }
+        return Err(err);
+    }
+
     let mut tracker = BuildProgressTracker::new(
         &profile_base,
         &output_dir_str,
@@ -952,6 +1143,9 @@ where
             return Err(format!("DISM Export-Image failed (exit {})", r.exit_code));
         }
     }
+    if has_iso_structure && raw_install_path.starts_with(&iso_stage_dir) && raw_install_path.is_file() {
+        let _ = fs::remove_file(&raw_install_path);
+    }
     tracker.update(
         "resolve",
         100.0,
@@ -1202,6 +1396,20 @@ where
         ));
     }
     fs::copy(&wtdr_exe, wtdr_dest.join("WTDR.exe")).map_err(|e| e.to_string())?;
+    let takeover_exe = runtime_dir.join(r"wtdr\WindsysTakeover.exe");
+    if get_bool(profile, &["deployUi", "wtdrTakeover"], false) {
+        if !takeover_exe.is_file() {
+            return Err(format!(
+                "Required runtime binary missing: {}. Run `cargo build --release -p windsys-deploy` and copy target\\release\\windsys-takeover.exe to runtime\\wtdr\\WindsysTakeover.exe.",
+                takeover_exe.display()
+            ));
+        }
+        fs::copy(&takeover_exe, wtdr_dest.join("WindsysTakeover.exe"))
+            .map_err(|e| e.to_string())?;
+    } else if takeover_exe.is_file() {
+        fs::copy(&takeover_exe, wtdr_dest.join("WindsysTakeover.exe"))
+            .map_err(|e| e.to_string())?;
+    }
     fs::copy(runtime_dir.join(r"wtdr\Wallpaper.jpg"), wtdr_dest.join("Wallpaper.jpg"))
         .map_err(|e| e.to_string())?;
     fs::copy(
@@ -1626,6 +1834,9 @@ where
     if clean_base_wim.exists() {
         let _ = fs::remove_file(&clean_base_wim);
     }
+    if working_wim.exists() {
+        let _ = fs::remove_file(&working_wim);
+    }
     tracker.update("commit", 100.0, "全部卷构建完成", true, on_event);
 
     // Stage 6: Optimize & package final outputs
@@ -1641,7 +1852,10 @@ where
         format!("manual={cfg_threads}")
     };
 
-    if get_bool(profile, &["output", "optimizeWim"], false) {
+    let plan = compute_output_stage_plan(profile, has_iso_structure, tools.has_wimlib());
+    let compress_mode = get_str(profile, &["output", "compress"]);
+
+    if plan.do_optimize_wim {
         if let Some(ref wimlib) = tools.wimlib_path {
             let lzx_threads = get_safe_wimlib_threads("lzx", &cfg_threads, 0, get_free_physical_memory_gb());
             log_out(on_event, &format!("  >> Optimizing WIM (LZX, threads={lzx_threads} [{thread_tag}])..."));
@@ -1675,6 +1889,11 @@ where
             }
             tracker.update("optimize", 100.0, "WIM 优化完成", true, on_event);
         }
+    } else if get_bool(profile, &["output", "optimizeWim"], false) && tools.has_wimlib() {
+        log_out(
+            on_event,
+            "  >> Skipping WIM optimize: no .wim output kept, proceeding directly to ESD.",
+        );
     }
 
     let out_wim_path = output_dir.join(format!("{base_image_name}.wim"));
@@ -1682,19 +1901,18 @@ where
     let out_iso_path = output_dir.join(format!("{base_image_name}.iso"));
     let mut generated_files = Vec::new();
 
-    if get_bool(profile, &["output", "wim"], false) {
-        fs::copy(&temp_out_wim, &out_wim_path).map_err(|e| e.to_string())?;
+    if plan.do_wim {
+        if !plan.need_esd && !plan.use_wim_in_iso {
+            move_or_copy_file(&temp_out_wim, &out_wim_path)?;
+        } else {
+            fs::copy(&temp_out_wim, &out_wim_path).map_err(|e| e.to_string())?;
+        }
         generated_files.push(out_wim_path);
     }
 
-    let compress_mode = get_str(profile, &["output", "compress"]);
-    let do_iso = get_bool(profile, &["output", "iso"], false);
-    let do_esd = get_bool(profile, &["output", "esd"], false);
-    let use_wim_in_iso = do_iso && !do_esd && compress_mode == "none";
-    let need_esd = do_esd || (do_iso && !use_wim_in_iso);
     let work_esd = work_dir.join("_final.esd");
 
-    if need_esd {
+    if plan.need_esd {
         if work_esd.exists() {
             let _ = fs::remove_file(&work_esd);
         }
@@ -1758,56 +1976,77 @@ where
                     true,
                     on_event,
                 );
-                let mut args_try = solid_args.clone();
-                args_try.push(format!("--threads={solid_threads}"));
-                let r_solid = run_tracked_command(
-                    wimlib,
-                    &args_try,
-                    None,
-                    Some(tracker),
-                    "esd",
-                    0.0,
-                    100.0,
-                    &format!("wimlib ESD ({solid_threads} 线程)"),
-                    false,
-                    cancel,
-                    on_event,
-                )?;
-                if r_solid.cancelled {
-                    return Err("构建已中止。".into());
-                }
-                let mut esd_exit = r_solid.exit_code;
-                if esd_exit != 0 {
-                    log_err(on_event, &format!("  WARN: wimlib ESD compression failed (exit {esd_exit}) with threads={solid_threads}."));
+                let mut current_threads = solid_threads;
+                loop {
+                    let mut args_try = solid_args.clone();
+                    args_try.push(format!("--threads={current_threads}"));
+                    let label = if current_threads == solid_threads {
+                        format!("wimlib ESD ({current_threads} 线程)")
+                    } else {
+                        format!("wimlib ESD 重试 ({current_threads} 线程)")
+                    };
+                    let r_solid = run_tracked_command(
+                        wimlib,
+                        &args_try,
+                        None,
+                        Some(tracker),
+                        "esd",
+                        0.0,
+                        100.0,
+                        &label,
+                        false,
+                        cancel,
+                        on_event,
+                    )?;
+                    if r_solid.cancelled {
+                        return Err("构建已中止。".into());
+                    }
+                    if r_solid.exit_code == 0 {
+                        break;
+                    }
                     let _ = fs::remove_file(&work_esd);
-                    if solid_threads > 2 {
-                        log_out(on_event, "  >> Retrying wimlib ESD compression with safe threads=2...");
-                        tracker.update("esd", 0.0, "wimlib 异常，降级为 2 线程重试...", true, on_event);
-                        let mut args_retry = solid_args;
-                        args_retry.push("--threads=2".into());
-                        let r_retry = run_tracked_command(
-                            wimlib,
-                            &args_retry,
-                            None,
-                            Some(tracker),
+                    if r_solid.exit_code == WIMLIB_ERR_DECOMPRESSION {
+                        log_err(
+                            on_event,
+                            &format!(
+                                "  WARN: wimlib ESD compression failed with exit 2 (WIMLIB_ERR_DECOMPRESSION) at threads={current_threads}: 中间 WIM 存在损坏压缩块，降线程重试无效，直接回退原生 DISM /Compress:recovery..."
+                            ),
+                        );
+                        tracker.update("esd", 0.0, "检测到 WIM 损坏块，直接回退原生 DISM...", true, on_event);
+                        invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
+                        break;
+                    }
+                    log_err(
+                        on_event,
+                        &format!(
+                            "  WARN: wimlib ESD compression failed (exit {}) with threads={current_threads}.",
+                            r_solid.exit_code
+                        ),
+                    );
+                    if let Some(next_threads) = next_wimlib_esd_retry_threads(current_threads, r_solid.exit_code) {
+                        log_out(
+                            on_event,
+                            &format!("  >> Retrying wimlib ESD compression with safe threads={next_threads}..."),
+                        );
+                        tracker.update(
                             "esd",
                             0.0,
-                            100.0,
-                            "wimlib ESD 重试 (2 线程)",
-                            false,
-                            cancel,
+                            &format!("wimlib 异常，降级为 {next_threads} 线程重试..."),
+                            true,
                             on_event,
-                        )?;
-                        if r_retry.cancelled {
-                            return Err("构建已中止。".into());
-                        }
-                        esd_exit = r_retry.exit_code;
-                    }
-                    if esd_exit != 0 {
-                        log_err(on_event, &format!("  WARN: wimlib ESD still failed (exit {esd_exit}). Falling back to native DISM /Compress:recovery..."));
-                        let _ = fs::remove_file(&work_esd);
+                        );
+                        current_threads = next_threads;
+                    } else {
+                        log_err(
+                            on_event,
+                            &format!(
+                                "  WARN: wimlib ESD still failed (exit {}). Falling back to native DISM /Compress:recovery...",
+                                r_solid.exit_code
+                            ),
+                        );
                         tracker.update("esd", 0.0, "回退至原生 DISM /Compress:recovery...", true, on_event);
                         invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
+                        break;
                     }
                 }
             }
@@ -1815,17 +2054,23 @@ where
             invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
         }
         tracker.update("esd", 100.0, "ESD 压缩导出完成", true, on_event);
+        if !plan.use_wim_in_iso && temp_out_wim.exists() {
+            let _ = fs::remove_file(&temp_out_wim);
+        }
     }
 
-    if do_esd {
-        fs::copy(&work_esd, &out_esd_path).map_err(|e| e.to_string())?;
+    if plan.do_esd {
+        if plan.do_iso && !plan.use_wim_in_iso {
+            fs::copy(&work_esd, &out_esd_path).map_err(|e| e.to_string())?;
+        } else {
+            move_or_copy_file(&work_esd, &out_esd_path)?;
+        }
         generated_files.push(out_esd_path);
     }
 
-    if do_iso {
-        if !has_iso_structure {
-            log_err(on_event, "  WARN: Source input was standalone WIM/ESD; skipping ISO creation.");
-        } else {
+    if get_bool(profile, &["output", "iso"], false) && !has_iso_structure {
+        log_err(on_event, "  WARN: Source input was standalone WIM/ESD; skipping ISO creation.");
+    } else if plan.do_iso {
             tracker.update("iso", 0.0, "准备修补 boot.wim...", true, on_event);
             let boot_wim = iso_stage_dir.join(r"sources\boot.wim");
             let need_boot_patch = get_bool(profile, &["bypass", "hardwareChecks"], false)
@@ -1911,7 +2156,7 @@ where
                 }
             }
 
-            tracker.update("iso", 38.0, "正在复制 install 镜像到 ISO 暂存区...", true, on_event);
+            tracker.update("iso", 38.0, "正在移入 install 镜像到 ISO 暂存区...", true, on_event);
             let old_wim = iso_stage_dir.join(r"sources\install.wim");
             let old_esd = iso_stage_dir.join(r"sources\install.esd");
             if old_wim.is_file() {
@@ -1920,10 +2165,10 @@ where
             if old_esd.is_file() {
                 let _ = fs::remove_file(&old_esd);
             }
-            if use_wim_in_iso {
-                fs::copy(&temp_out_wim, &old_wim).map_err(|e| e.to_string())?;
+            if plan.use_wim_in_iso {
+                move_or_copy_file(&temp_out_wim, &old_wim)?;
             } else {
-                fs::copy(&work_esd, &old_esd).map_err(|e| e.to_string())?;
+                move_or_copy_file(&work_esd, &old_esd)?;
             }
 
             if !req.no_embed_profile {
@@ -1991,7 +2236,6 @@ where
             }
             generated_files.push(out_iso_path);
             tracker.update("iso", 100.0, "ISO 封装完成", true, on_event);
-        }
     }
 
     if !req.no_profile_sidecar {
@@ -2152,7 +2396,11 @@ pub fn run_elevated_self_test(
             let g = OfflineHiveGuard::load(&mount_dir.join(r"Windows\System32\config\SYSTEM"), &format!("WF_CHK_SYS_{pid}"))?;
             let m = g.mount_name();
             let cmdline = read_hklm_reg_sz(&format!(r"{m}\Setup"), "CmdLine").unwrap_or_default();
-            rep.check(cmdline.contains("WTDR.exe -Deploy"), "SYSTEM Setup\\CmdLine injected", &cmdline);
+            rep.check(
+                cmdline == crate::offline_reg::WTDR_TAKEOVER_CMDLINE,
+                "SYSTEM Setup\\CmdLine injected (WindsysTakeover.exe)",
+                &cmdline,
+            );
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Control\BitLocker"), "PreventDeviceEncryption") == Some(1), "SYSTEM BitLocker PreventDeviceEncryption=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Setup\LabConfig"), "BypassTPMCheck") == Some(1), "SYSTEM LabConfig BypassTPMCheck=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile"), "EnableFirewall") == Some(0), "SYSTEM Firewall DomainProfile EnableFirewall=0", "");
@@ -2181,6 +2429,11 @@ pub fn run_elevated_self_test(
         vars.insert("edition".into(), "Professional".into());
         vars.insert("arch".into(), "X64".into());
         let rendered = render_workflow_artifacts(&stage_dir, &ltsc, &tweaks_cat, &packs_cat, &repo_root.join(r"assets\packs"), &vars, "26H2", false)?;
+        rep.check(
+            repo_root.join(r"runtime\wtdr\WindsysTakeover.exe").is_file(),
+            "runtime\\wtdr\\WindsysTakeover.exe present",
+            "",
+        );
         let v1 = &rendered.volumes[0];
         let v2 = &rendered.volumes[1];
         copy_dir_recursive(&v1.dir, &mount_dir)?;
@@ -2257,5 +2510,89 @@ mod tests {
         assert_eq!(get_safe_wimlib_threads("lzms_solid", "6", 16, 9.4), 6);
         assert_eq!(get_safe_wimlib_threads("lzms_solid", "64", 16, 64.0), 16);
         assert_eq!(get_safe_wimlib_threads("lzms_solid", "auto", 16, 9.4), 4);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn queries_windows_disk_free_space() {
+        let tmp = std::env::temp_dir();
+        let gb = get_disk_free_space_gb(&tmp).expect("expected disk free space");
+        assert!(gb > 0.0, "expected positive free space, got {gb}");
+        let nested = tmp.join("windsys_nonexistent_dir_check").join("leaf");
+        let gb_nested = get_disk_free_space_gb(&nested).expect("expected parent disk free space");
+        assert!(gb_nested > 0.0);
+    }
+
+    #[test]
+    fn parses_volume_keys() {
+        assert_eq!(volume_key(Path::new(r"C:\Work")), "C:");
+        assert_eq!(volume_key(Path::new(r"c:\output")), "C:");
+        assert_eq!(volume_key(Path::new(r"D:\Out")), "D:");
+        assert_eq!(volume_key(Path::new(r"\\?\C:\foo")), "C:");
+        assert_eq!(volume_key(Path::new(r"\\Server\Share\dir")), r"\\server\share");
+        assert_eq!(volume_key(Path::new("relative/path")), "");
+    }
+
+    #[test]
+    fn evaluates_disk_space_thresholds() {
+        let plan_iso_esd = OutputStagePlan {
+            do_wim: false,
+            do_esd: true,
+            do_iso: true,
+            use_wim_in_iso: false,
+            need_esd: true,
+            do_optimize_wim: false,
+        };
+        let same_fail = evaluate_disk_space(Some(10.0), Some(10.0), true, &plan_iso_esd);
+        assert!(same_fail.error.is_some());
+
+        let same_warn = evaluate_disk_space(Some(20.0), Some(20.0), true, &plan_iso_esd);
+        assert!(same_warn.error.is_none());
+        assert_eq!(same_warn.warnings.len(), 1);
+
+        let same_ok = evaluate_disk_space(Some(40.0), Some(40.0), true, &plan_iso_esd);
+        assert!(same_ok.error.is_none());
+        assert!(same_ok.warnings.is_empty());
+
+        let diff_work_fail = evaluate_disk_space(Some(11.9), Some(50.0), false, &plan_iso_esd);
+        assert!(diff_work_fail.error.is_some());
+
+        let diff_out_fail = evaluate_disk_space(Some(40.0), Some(8.0), false, &plan_iso_esd);
+        assert!(diff_out_fail.error.is_some());
+
+        let diff_out_warn = evaluate_disk_space(Some(40.0), Some(12.0), false, &plan_iso_esd);
+        assert!(diff_out_warn.error.is_none());
+        assert_eq!(diff_out_warn.warnings.len(), 1);
+
+        let diff_ok = evaluate_disk_space(Some(40.0), Some(20.0), false, &plan_iso_esd);
+        assert!(diff_ok.error.is_none());
+        assert!(diff_ok.warnings.is_empty());
+    }
+
+    #[test]
+    fn moves_or_copies_file_cleanly() {
+        let dir = std::env::temp_dir().join(format!("ws_mv_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("src.bin");
+        let dst = dir.join("nested").join("dst.bin");
+        fs::create_dir_all(dst.parent().unwrap()).unwrap();
+        fs::write(&src, b"new-content").unwrap();
+        fs::write(&dst, b"stale-content").unwrap();
+        move_or_copy_file(&src, &dst).unwrap();
+        assert!(!src.exists());
+        assert_eq!(fs::read(&dst).unwrap(), b"new-content");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn computes_wimlib_esd_retry_threads() {
+        assert_eq!(next_wimlib_esd_retry_threads(4, 2), None);
+        assert_eq!(next_wimlib_esd_retry_threads(2, 2), None);
+        assert_eq!(next_wimlib_esd_retry_threads(4, 46), Some(2));
+        assert_eq!(next_wimlib_esd_retry_threads(3, -1073741819), Some(2));
+        assert_eq!(next_wimlib_esd_retry_threads(2, 46), Some(1));
+        assert_eq!(next_wimlib_esd_retry_threads(1, 46), None);
+        assert_eq!(next_wimlib_esd_retry_threads(4, 0), None);
     }
 }

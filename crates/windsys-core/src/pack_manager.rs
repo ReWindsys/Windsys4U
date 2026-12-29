@@ -6,9 +6,10 @@ use crate::importer::{
     flatten_single_wrapper_dir, inspect_software_import_source, sanitize_cmd_token,
 };
 use crate::pack_builder::{
-    build_http_client, extract_archive_7z, http_download_file, http_get_text,
-    is_downloaded_file_not_html, new_wtdr_pack, resolve_core_pack_output_name,
-    resolve_github_release_asset, resolve_scraped_download_url,
+    build_http_client, extract_archive_7z, http_download_file, http_get_text, is_cancelled,
+    is_downloaded_file_not_html, new_wtdr_pack, race_cancel, resolve_core_pack_output_name,
+    resolve_github_release_asset, resolve_scraped_download_url, wait_until_cancelled,
+    CANCELLED_ERR_MSG,
 };
 use crate::profiles::read_yaml_as_json;
 use crate::toolbox_builder::{
@@ -390,13 +391,18 @@ pub async fn get_remote_head_info(
     client: &Client,
     url: &str,
     timeout_sec: u64,
+    cancel: Option<&AtomicBool>,
 ) -> Result<RemoteHeadInfo, String> {
-    let resp = client
-        .head(url)
-        .timeout(Duration::from_secs(timeout_sec.max(5)))
-        .send()
-        .await
-        .map_err(|e| format!("HEAD request failed for '{url}': {e}"))?;
+    let url_owned = url.to_string();
+    let resp = race_cancel(cancel, async {
+        client
+            .head(&url_owned)
+            .timeout(Duration::from_secs(timeout_sec.max(5)))
+            .send()
+            .await
+            .map_err(|e| format!("HEAD request failed for '{url_owned}': {e}"))
+    })
+    .await?;
     if !resp.status().is_success() {
         return Err(format!("HEAD request returned HTTP {} for '{url}'", resp.status()));
     }
@@ -578,6 +584,7 @@ pub async fn check_updates_async<F>(
     repo_root: &Path,
     scope: &str,
     only: &[String],
+    enabled_packs: Option<&[String]>,
     proxy: Option<&str>,
     emit_stream: bool,
     cancel: Arc<AtomicBool>,
@@ -586,12 +593,21 @@ pub async fn check_updates_async<F>(
 where
     F: FnMut(&str, &str),
 {
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
     let safe_scope = match scope {
         "Packs" | "packs" => "Packs",
         "Toolbox" | "toolbox" => "Toolbox",
         _ => "All",
     };
     let only_set = make_only_set(only);
+    let enabled_pack_set: Option<HashSet<String>> = enabled_packs.map(|list| {
+        list.iter()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .collect()
+    });
     let client = build_http_client(proxy, 20)?;
 
     if emit_stream {
@@ -607,6 +623,7 @@ where
         let catalog = read_yaml_as_json(&repo_root.join(r"catalog\packs-catalog.yaml"))?;
         let packs_dir = repo_root.join(r"assets\packs");
         let versions_state = read_versions_state_file(&packs_dir.join(".versions.json"));
+        let only_empty = only_set.is_empty();
         let list: Vec<Value> = catalog
             .get("packs")
             .and_then(Value::as_array)
@@ -623,9 +640,10 @@ where
             let client = client.clone();
             let packs_dir = packs_dir.clone();
             let versions_state = versions_state.clone();
+            let enabled_pack_set = enabled_pack_set.clone();
             let cancel = Arc::clone(&cancel);
             async move {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Acquire) {
                     return None;
                 }
                 let id = meta.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -642,11 +660,48 @@ where
                 let local_name = hit.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
                 let local_ver = get_local_pack_version_token(&meta, &local_name, ver_entry);
 
-                if matches!(src_type, "esd_legacy" | "esd_legacy_modernized" | "toolbox_builder") {
-                    let reason = match src_type {
-                        "toolbox_builder" => {
-                            "由工具箱子项动态打包生成，请在「WindsysTool 工具箱」页签检查"
+                if src_type == "toolbox_builder" {
+                    return Some(SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "pack".into(),
+                        category: "skipped".into(),
+                        updatable: false,
+                        has_update: false,
+                        status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                        reason: "由工具箱子项动态打包生成，请在「WindsysTool 工具箱」页签检查".into(),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: local_name,
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    });
+                }
+
+                if only_empty {
+                    if let Some(ref ep_set) = enabled_pack_set {
+                        if !ep_set.contains(&id.to_ascii_lowercase()) {
+                            return Some(SoftwareUpdateItem {
+                                id,
+                                name,
+                                kind: "pack".into(),
+                                category: "skipped".into(),
+                                updatable: false,
+                                has_update: false,
+                                status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                                reason: "当前方案未勾选启用，跳过在线检查".into(),
+                                local_version: local_ver,
+                                remote_version: String::new(),
+                                local_file: local_name,
+                                error: String::new(),
+                                manual_download_url: manual_url,
+                            });
                         }
+                    }
+                }
+
+                if matches!(src_type, "esd_legacy" | "esd_legacy_modernized") {
+                    let reason = match src_type {
                         "esd_legacy_modernized" => "本地定制组件，无在线版本源（支持手动替换）",
                         _ => "本地静态组件，无官方在线检查源（支持手动替换）",
                     };
@@ -671,7 +726,7 @@ where
                     "github_release" => {
                         let repo = meta.get("repo").and_then(Value::as_str).unwrap_or("");
                         let regex = meta.get("assetRegex").and_then(Value::as_str).unwrap_or("");
-                        resolve_github_release_asset(&client, repo, regex)
+                        resolve_github_release_asset(&client, repo, regex, Some(cancel.as_ref()))
                             .await
                             .map(|asset| {
                                 let has_upd = hit.is_none()
@@ -695,66 +750,74 @@ where
                         let page_url = meta.get("pageUrl").and_then(Value::as_str).unwrap_or("");
                         let link_re = meta.get("linkRegex").and_then(Value::as_str).unwrap_or("");
                         let base_url = meta.get("baseUrl").and_then(Value::as_str).unwrap_or("");
-                        resolve_scraped_download_url(&client, page_url, link_re, base_url)
-                            .await
-                            .map(|dl_url| {
-                                let leaf = dl_url
-                                    .split('?')
-                                    .next()
-                                    .unwrap_or(&dl_url)
-                                    .rsplit('/')
-                                    .next()
-                                    .unwrap_or("")
-                                    .to_string();
-                                let prev_url = ver_entry
-                                    .and_then(|e| e.get("url").and_then(Value::as_str))
-                                    .unwrap_or("");
-                                let prev_tag = ver_entry
-                                    .and_then(|e| e.get("tag").and_then(Value::as_str))
-                                    .unwrap_or("");
-                                let has_upd = if hit.is_none() {
-                                    true
-                                } else if !prev_url.is_empty() {
-                                    !prev_url.eq_ignore_ascii_case(&dl_url)
-                                } else if !prev_tag.is_empty() {
-                                    !prev_tag.eq_ignore_ascii_case(&leaf)
-                                } else {
-                                    true
-                                };
-                                let reason = if hit.is_none() {
-                                    "本地缺少该安装包"
-                                } else if has_upd {
-                                    "检测到新文件版本"
-                                } else {
-                                    ""
-                                };
-                                (has_upd, leaf, reason.to_string(), local_ver.clone())
-                            })
+                        resolve_scraped_download_url(
+                            &client,
+                            page_url,
+                            link_re,
+                            base_url,
+                            Some(cancel.as_ref()),
+                        )
+                        .await
+                        .map(|dl_url| {
+                            let leaf = dl_url
+                                .split('?')
+                                .next()
+                                .unwrap_or(&dl_url)
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or("")
+                                .to_string();
+                            let prev_url = ver_entry
+                                .and_then(|e| e.get("url").and_then(Value::as_str))
+                                .unwrap_or("");
+                            let prev_tag = ver_entry
+                                .and_then(|e| e.get("tag").and_then(Value::as_str))
+                                .unwrap_or("");
+                            let has_upd = if hit.is_none() {
+                                true
+                            } else if !prev_url.is_empty() {
+                                !prev_url.eq_ignore_ascii_case(&dl_url)
+                            } else if !prev_tag.is_empty() {
+                                !prev_tag.eq_ignore_ascii_case(&leaf)
+                            } else {
+                                true
+                            };
+                            let reason = if hit.is_none() {
+                                "本地缺少该安装包"
+                            } else if has_upd {
+                                "检测到新文件版本"
+                            } else {
+                                ""
+                            };
+                            (has_upd, leaf, reason.to_string(), local_ver.clone())
+                        })
                     }
                     "direct_url" => {
                         let url = meta.get("downloadUrl").and_then(Value::as_str).unwrap_or("");
-                        get_remote_head_info(&client, url, 12).await.map(|head| {
-                            let remote_label = if let Some(dt) = head.last_modified_utc {
-                                dt.format("%Y-%m-%d").to_string()
-                            } else if !head.etag.is_empty() {
-                                head.etag.trim_matches('"').to_string()
-                            } else {
-                                "online".into()
-                            };
-                            let (has_upd, reason) = if let Some((_, mtime)) = &hit {
-                                compare_direct_url_update(url, &head, ver_entry, Some(*mtime))
-                            } else {
-                                (true, "本地缺少该安装包")
-                            };
-                            let lv = if !local_ver.is_empty() {
-                                local_ver.clone()
-                            } else if let Some((_, mtime)) = &hit {
-                                format_system_time_ymd(*mtime)
-                            } else {
-                                String::new()
-                            };
-                            (has_upd, remote_label, reason.to_string(), lv)
-                        })
+                        get_remote_head_info(&client, url, 12, Some(cancel.as_ref()))
+                            .await
+                            .map(|head| {
+                                let remote_label = if let Some(dt) = head.last_modified_utc {
+                                    dt.format("%Y-%m-%d").to_string()
+                                } else if !head.etag.is_empty() {
+                                    head.etag.trim_matches('"').to_string()
+                                } else {
+                                    "online".into()
+                                };
+                                let (has_upd, reason) = if let Some((_, mtime)) = &hit {
+                                    compare_direct_url_update(url, &head, ver_entry, Some(*mtime))
+                                } else {
+                                    (true, "本地缺少该安装包")
+                                };
+                                let lv = if !local_ver.is_empty() {
+                                    local_ver.clone()
+                                } else if let Some((_, mtime)) = &hit {
+                                    format_system_time_ymd(*mtime)
+                                } else {
+                                    String::new()
+                                };
+                                (has_upd, remote_label, reason.to_string(), lv)
+                            })
                     }
                     _ => {
                         return Some(SoftwareUpdateItem {
@@ -774,6 +837,10 @@ where
                         });
                     }
                 };
+
+                if cancel.load(Ordering::Acquire) {
+                    return None;
+                }
 
                 Some(match res {
                     Ok((has_upd, remote_ver, reason, lv)) => SoftwareUpdateItem {
@@ -819,7 +886,13 @@ where
         .buffer_unordered(8);
 
         tokio::pin!(pack_stream);
-        while let Some(item_opt) = pack_stream.next().await {
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = wait_until_cancelled(&cancel) => return Err(CANCELLED_ERR_MSG.into()),
+                item = pack_stream.next() => item,
+            };
+            let Some(item_opt) = next else { break; };
             if let Some(it) = item_opt {
                 if emit_stream {
                     on_log("stdout", &format_check_item_log(&it));
@@ -832,7 +905,11 @@ where
         }
     }
 
-    if (safe_scope == "All" || safe_scope == "Toolbox") && !cancel.load(Ordering::Relaxed) {
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
+
+    if safe_scope == "All" || safe_scope == "Toolbox" {
         if emit_stream {
             on_log("stdout", "=== 正在检查 WindsysTool 工具箱更新（并发） ===");
         }
@@ -858,7 +935,7 @@ where
             let versions_state = versions_state.clone();
             let cancel = Arc::clone(&cancel);
             async move {
-                if cancel.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Acquire) {
                     return None;
                 }
                 let id = tool.get("id").and_then(Value::as_str).unwrap_or("").to_string();
@@ -971,97 +1048,120 @@ where
                             .get("fallbackDirectUrl")
                             .and_then(Value::as_str)
                             .unwrap_or("");
-                        let primary = resolve_github_release_asset(&client, repo, regex)
-                            .await
-                            .map(|asset| {
-                                let (has_upd, reason) = if !has_cache {
-                                    (true, "本地尚未缓存最新版")
-                                } else if let Some(tag) = ver_entry
-                                    .and_then(|e| e.get("tag").and_then(Value::as_str))
-                                    .filter(|s| !s.trim().is_empty())
-                                {
-                                    let diff = test_version_differs(&id, tag, &asset.tag_name);
-                                    (diff, if diff { "检测到新版本" } else { "" })
-                                } else {
-                                    (true, "本地缓存缺少版本记录（建议更新以同步版本状态）")
-                                };
-                                (has_upd, asset.tag_name, reason.to_string())
-                            });
+                        let primary = resolve_github_release_asset(
+                            &client,
+                            repo,
+                            regex,
+                            Some(cancel.as_ref()),
+                        )
+                        .await
+                        .map(|asset| {
+                            let (has_upd, reason) = if !has_cache {
+                                (true, "本地尚未缓存最新版")
+                            } else if let Some(tag) = ver_entry
+                                .and_then(|e| e.get("tag").and_then(Value::as_str))
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                let diff = test_version_differs(&id, tag, &asset.tag_name);
+                                (diff, if diff { "检测到新版本" } else { "" })
+                            } else {
+                                (true, "本地缓存缺少版本记录（建议更新以同步版本状态）")
+                            };
+                            (has_upd, asset.tag_name, reason.to_string())
+                        });
                         match primary {
                             Ok(v) => Ok(v),
-                            Err(err) if !fb_url.trim().is_empty() => {
-                                get_remote_head_info(&client, fb_url, 12)
-                                    .await
-                                    .map(|head| {
-                                        let label = head
-                                            .last_modified_utc
-                                            .map(|dt| dt.format("%Y-%m-%d").to_string())
-                                            .unwrap_or_else(|| "fallback".into());
-                                        (
-                                            !has_cache || ver_entry.is_none(),
-                                            label,
-                                            if !has_cache {
-                                                "本地尚未缓存最新版（备用直链可用）".into()
-                                            } else {
-                                                "主源不可用，已探测备用直链".into()
-                                            },
-                                        )
-                                    })
-                                    .map_err(|_| err)
+                            Err(err) => {
+                                if cancel.load(Ordering::Acquire) {
+                                    return None;
+                                }
+                                if !fb_url.trim().is_empty() {
+                                    get_remote_head_info(&client, fb_url, 12, Some(cancel.as_ref()))
+                                        .await
+                                        .map(|head| {
+                                            let label = head
+                                                .last_modified_utc
+                                                .map(|dt| dt.format("%Y-%m-%d").to_string())
+                                                .unwrap_or_else(|| "fallback".into());
+                                            (
+                                                !has_cache || ver_entry.is_none(),
+                                                label,
+                                                if !has_cache {
+                                                    "本地尚未缓存最新版（备用直链可用）".into()
+                                                } else {
+                                                    "主源不可用，已探测备用直链".into()
+                                                },
+                                            )
+                                        })
+                                        .map_err(|_| err)
+                                } else {
+                                    Err(err)
+                                }
                             }
-                            Err(err) => Err(err),
                         }
                     }
                     "page_scrape" => {
                         let page_url = tool.get("pageUrl").and_then(Value::as_str).unwrap_or("");
                         let link_re = tool.get("linkRegex").and_then(Value::as_str).unwrap_or("");
                         let base_url = tool.get("baseUrl").and_then(Value::as_str).unwrap_or("");
-                        resolve_scraped_download_url(&client, page_url, link_re, base_url)
-                            .await
-                            .map(|dl_url| {
-                                let leaf = dl_url
-                                    .split('?')
-                                    .next()
-                                    .unwrap_or(&dl_url)
-                                    .rsplit('/')
-                                    .next()
-                                    .unwrap_or("")
-                                    .to_string();
-                                let (has_upd, reason) = if !has_cache {
-                                    (true, "本地尚未缓存最新版")
-                                } else if let Some(prev_file) = ver_entry
-                                    .and_then(|e| e.get("fileName").and_then(Value::as_str))
-                                    .filter(|s| !s.trim().is_empty())
-                                {
-                                    let diff = !prev_file.eq_ignore_ascii_case(&leaf);
-                                    (diff, if diff { "检测到新文件版本" } else { "" })
-                                } else {
-                                    (true, "本地缓存缺少版本记录（建议更新以同步版本状态）")
-                                };
-                                (has_upd, leaf, reason.to_string())
-                            })
+                        resolve_scraped_download_url(
+                            &client,
+                            page_url,
+                            link_re,
+                            base_url,
+                            Some(cancel.as_ref()),
+                        )
+                        .await
+                        .map(|dl_url| {
+                            let leaf = dl_url
+                                .split('?')
+                                .next()
+                                .unwrap_or(&dl_url)
+                                .rsplit('/')
+                                .next()
+                                .unwrap_or("")
+                                .to_string();
+                            let (has_upd, reason) = if !has_cache {
+                                (true, "本地尚未缓存最新版")
+                            } else if let Some(prev_file) = ver_entry
+                                .and_then(|e| e.get("fileName").and_then(Value::as_str))
+                                .filter(|s| !s.trim().is_empty())
+                            {
+                                let diff = !prev_file.eq_ignore_ascii_case(&leaf);
+                                (diff, if diff { "检测到新文件版本" } else { "" })
+                            } else {
+                                (true, "本地缓存缺少版本记录（建议更新以同步版本状态）")
+                            };
+                            (has_upd, leaf, reason.to_string())
+                        })
                     }
                     "direct_url" => {
                         let url = tool.get("downloadUrl").and_then(Value::as_str).unwrap_or("");
-                        get_remote_head_info(&client, url, 12).await.map(|head| {
-                            let label = head
-                                .last_modified_utc
-                                .map(|dt| dt.format("%Y-%m-%d").to_string())
-                                .or_else(|| {
-                                    (!head.etag.is_empty()).then(|| head.etag.trim_matches('"').to_string())
-                                })
-                                .unwrap_or_else(|| "online".into());
-                            let (has_upd, reason) = if !has_cache {
-                                (true, "本地尚未缓存最新版")
-                            } else {
-                                let mtime = fs::metadata(&cache_dir).and_then(|m| m.modified()).ok();
-                                compare_direct_url_update(url, &head, ver_entry, mtime)
-                            };
-                            (has_upd, label, reason.to_string())
-                        })
+                        get_remote_head_info(&client, url, 12, Some(cancel.as_ref()))
+                            .await
+                            .map(|head| {
+                                let label = head
+                                    .last_modified_utc
+                                    .map(|dt| dt.format("%Y-%m-%d").to_string())
+                                    .or_else(|| {
+                                        (!head.etag.is_empty()).then(|| head.etag.trim_matches('"').to_string())
+                                    })
+                                    .unwrap_or_else(|| "online".into());
+                                let (has_upd, reason) = if !has_cache {
+                                    (true, "本地尚未缓存最新版")
+                                } else {
+                                    let mtime = fs::metadata(&cache_dir).and_then(|m| m.modified()).ok();
+                                    compare_direct_url_update(url, &head, ver_entry, mtime)
+                                };
+                                (has_upd, label, reason.to_string())
+                            })
                     }
                     _ => return None,
                 };
+
+                if cancel.load(Ordering::Acquire) {
+                    return None;
+                }
 
                 Some(match res {
                     Ok((has_upd, remote_ver, reason)) => SoftwareUpdateItem {
@@ -1100,7 +1200,13 @@ where
         .buffer_unordered(8);
 
         tokio::pin!(tb_stream);
-        while let Some(item_opt) = tb_stream.next().await {
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = wait_until_cancelled(&cancel) => return Err(CANCELLED_ERR_MSG.into()),
+                item = tb_stream.next() => item,
+            };
+            let Some(item_opt) = next else { break; };
             if let Some(it) = item_opt {
                 if emit_stream {
                     on_log("stdout", &format_check_item_log(&it));
@@ -1111,6 +1217,10 @@ where
                 items.push(it);
             }
         }
+    }
+
+    if cancel.load(Ordering::Acquire) {
+        return Err(CANCELLED_ERR_MSG.into());
     }
 
     let avail_cnt = items.iter().filter(|x| x.category == "update_available").count();
@@ -1180,6 +1290,7 @@ where
                 &client,
                 opts.proxy.as_deref(),
                 opts.force,
+                Some(cancel.as_ref()),
                 &mut on_log,
             )
             .await?;
@@ -1193,6 +1304,7 @@ where
                 &client,
                 opts.proxy.as_deref(),
                 opts.force,
+                Some(cancel.as_ref()),
                 &mut on_log,
             )
             .await?;
@@ -1218,8 +1330,8 @@ where
             .unwrap_or_default();
 
         for meta in packs {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("已取消更新任务。".into());
+            if cancel.load(Ordering::Acquire) {
+                return Err(CANCELLED_ERR_MSG.into());
             }
             let id = meta.get("id").and_then(Value::as_str).unwrap_or("");
             let src_type = meta.get("sourceType").and_then(Value::as_str).unwrap_or("");
@@ -1242,6 +1354,7 @@ where
                             &client,
                             meta.get("repo").and_then(Value::as_str).unwrap_or(""),
                             meta.get("assetRegex").and_then(Value::as_str).unwrap_or(""),
+                            Some(cancel.as_ref()),
                         )
                         .await?;
                         (asset.url, asset.name, asset.tag_name)
@@ -1252,6 +1365,7 @@ where
                             meta.get("pageUrl").and_then(Value::as_str).unwrap_or(""),
                             meta.get("linkRegex").and_then(Value::as_str).unwrap_or(""),
                             meta.get("baseUrl").and_then(Value::as_str).unwrap_or(""),
+                            Some(cancel.as_ref()),
                         )
                         .await?;
                         let leaf = u
@@ -1276,9 +1390,20 @@ where
                 on_log("stdout", &format!("[UPDATE_START] pack:{id}|{name}"));
                 on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ({tag_label})..."));
 
-                if let Err(primary_err) =
-                    http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 180, 2).await
+                if let Err(primary_err) = http_download_file(
+                    &client,
+                    &dl_url,
+                    &dl_path,
+                    opts.proxy.as_deref(),
+                    180,
+                    2,
+                    Some(cancel.as_ref()),
+                )
+                .await
                 {
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(CANCELLED_ERR_MSG.into());
+                    }
                     if let Some(fb) = meta
                         .get("fallbackDownloadUrl")
                         .and_then(Value::as_str)
@@ -1296,10 +1421,23 @@ where
                         dl_url = fb.to_string();
                         file_name = fb_leaf;
                         dl_path = downloads_dir.join(&file_name);
-                        http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 180, 2).await?;
+                        http_download_file(
+                            &client,
+                            &dl_url,
+                            &dl_path,
+                            opts.proxy.as_deref(),
+                            180,
+                            2,
+                            Some(cancel.as_ref()),
+                        )
+                        .await?;
                     } else {
                         return Err(primary_err);
                     }
+                }
+
+                if cancel.load(Ordering::Acquire) {
+                    return Err(CANCELLED_ERR_MSG.into());
                 }
 
                 let meta_payload = stage_dir.join("@@Pack@@");
@@ -1399,6 +1537,9 @@ where
                     }
                 }
 
+                if cancel.load(Ordering::Acquire) {
+                    return Err(CANCELLED_ERR_MSG.into());
+                }
                 let staged_out = packs_dir.join(format!(".{out_name}.{}.tmp", std::process::id()));
                 new_wtdr_pack(
                     &stage_dir,
@@ -1431,7 +1572,7 @@ where
                     entry["innerInstaller"] = json!(true);
                 }
                 if src_type == "direct_url" {
-                    if let Ok(hd) = get_remote_head_info(&client, &dl_url, 10).await {
+                    if let Ok(hd) = get_remote_head_info(&client, &dl_url, 10, Some(cancel.as_ref())).await {
                         entry["etag"] = json!(hd.etag);
                         entry["lastModified"] = json!(hd.last_modified);
                         entry["contentLength"] = json!(hd.content_length);
@@ -1446,6 +1587,10 @@ where
 
             let _ = fs::remove_dir_all(&stage_dir);
             if let Err(e) = step_res {
+                if cancel.load(Ordering::Acquire) {
+                    on_log("stdout", &format!("  >> [{id}] 已终止。"));
+                    return Err(CANCELLED_ERR_MSG.into());
+                }
                 fail_count += 1;
                 let one_line = e.replace(['\r', '\n'], " ");
                 on_log("stderr", &format!("  FAILED [{id}]: {one_line}"));
@@ -1471,8 +1616,8 @@ where
                 .cloned()
                 .unwrap_or_default();
             for tool in tools_list {
-                if cancel.load(Ordering::Relaxed) {
-                    return Err("已取消更新任务。".into());
+                if cancel.load(Ordering::Acquire) {
+                    return Err(CANCELLED_ERR_MSG.into());
                 }
                 if !tool.get("enabled").and_then(Value::as_bool).unwrap_or(false) {
                     continue;
@@ -1512,6 +1657,7 @@ where
                             &client,
                             tool.get("repo").and_then(Value::as_str).unwrap_or(""),
                             tool.get("assetRegex").and_then(Value::as_str).unwrap_or(""),
+                            Some(cancel.as_ref()),
                         )
                         .await
                         .map(|asset| (asset.url, asset.name, asset.tag_name)),
@@ -1520,6 +1666,7 @@ where
                             tool.get("pageUrl").and_then(Value::as_str).unwrap_or(""),
                             tool.get("linkRegex").and_then(Value::as_str).unwrap_or(""),
                             tool.get("baseUrl").and_then(Value::as_str).unwrap_or(""),
+                            Some(cancel.as_ref()),
                         )
                         .await
                         .map(|u| {
@@ -1550,6 +1697,9 @@ where
                     let (mut dl_url, mut file_name, mut tb_tag) = match resolved {
                         Ok(v) => v,
                         Err(primary_err) => {
+                            if cancel.load(Ordering::Acquire) {
+                                return Err(CANCELLED_ERR_MSG.into());
+                            }
                             if let Some(fb) = fb_direct {
                                 let fb_leaf = fb
                                     .split('?')
@@ -1573,9 +1723,20 @@ where
                     let mut dl_path = downloads_dir.join(format!("tb_{id}_{file_name}"));
                     on_log("stdout", &format!("[UPDATE_START] toolbox:{id}|{name}"));
                     on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ..."));
-                    if let Err(dl_err) =
-                        http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 120, 2).await
+                    if let Err(dl_err) = http_download_file(
+                        &client,
+                        &dl_url,
+                        &dl_path,
+                        opts.proxy.as_deref(),
+                        120,
+                        2,
+                        Some(cancel.as_ref()),
+                    )
+                    .await
                     {
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(CANCELLED_ERR_MSG.into());
+                        }
                         if let Some(fb) = fb_direct.filter(|u| !u.eq_ignore_ascii_case(&dl_url)) {
                             let fb_leaf = fb
                                 .split('?')
@@ -1590,10 +1751,23 @@ where
                             file_name = fb_leaf.clone();
                             tb_tag = fb_leaf;
                             dl_path = downloads_dir.join(format!("tb_{id}_{file_name}"));
-                            http_download_file(&client, &dl_url, &dl_path, opts.proxy.as_deref(), 120, 2).await?;
+                            http_download_file(
+                                &client,
+                                &dl_url,
+                                &dl_path,
+                                opts.proxy.as_deref(),
+                                120,
+                                2,
+                                Some(cancel.as_ref()),
+                            )
+                            .await?;
                         } else {
                             return Err(dl_err);
                         }
+                    }
+
+                    if cancel.load(Ordering::Acquire) {
+                        return Err(CANCELLED_ERR_MSG.into());
                     }
 
                     let dl_lower = dl_path.to_string_lossy().to_ascii_lowercase();
@@ -1643,7 +1817,7 @@ where
                         "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
                     });
                     if src_type == "direct_url" {
-                        if let Ok(hd) = get_remote_head_info(&client, &dl_url, 10).await {
+                        if let Ok(hd) = get_remote_head_info(&client, &dl_url, 10, Some(cancel.as_ref())).await {
                             entry["etag"] = json!(hd.etag);
                             entry["lastModified"] = json!(hd.last_modified);
                             entry["contentLength"] = json!(hd.content_length);
@@ -1660,6 +1834,10 @@ where
                 match step_res {
                     Ok(()) => updated += 1,
                     Err(e) => {
+                        if cancel.load(Ordering::Acquire) {
+                            on_log("stdout", &format!("  >> [{id}] 已终止。"));
+                            return Err(CANCELLED_ERR_MSG.into());
+                        }
                         fallback += 1;
                         fail_count += 1;
                         let one_line = e.replace(['\r', '\n'], " ");
@@ -1668,6 +1846,10 @@ where
                     }
                 }
             }
+        }
+
+        if cancel.load(Ordering::Acquire) {
+            return Err(CANCELLED_ERR_MSG.into());
         }
 
         on_log("stdout", &format!("\n  >> Rebuilding WindsysTool_Custom_X64_Pack.7z (updated={updated}, fallback/skipped={fallback})..."));
@@ -1721,11 +1903,15 @@ async fn install_portable_7zip_async<F>(
     client: &Client,
     proxy: Option<&str>,
     force: bool,
+    cancel: Option<&AtomicBool>,
     on_log: &mut F,
 ) -> Result<(), String>
 where
     F: FnMut(&str, &str),
 {
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
     on_log("stdout", "\n=== [Tools] Installing portable 7-Zip (x64) ===");
     let existing = crate::tools::find_workflow_tools(repo_root).seven_zip_path;
     if let Some(ref exe) = existing {
@@ -1736,13 +1922,16 @@ where
         }
     }
 
-    let asset = resolve_github_release_asset(client, "ip7z/7zip", r"^7z\d+-x64\.msi$").await?;
+    let asset = resolve_github_release_asset(client, "ip7z/7zip", r"^7z\d+-x64\.msi$", cancel).await?;
     let msi_path = downloads_dir.join(&asset.name);
     on_log(
         "stdout",
         &format!("  >> Downloading {} ({}) ...", asset.name, asset.tag_name),
     );
-    http_download_file(client, &asset.url, &msi_path, proxy, 180, 2).await?;
+    http_download_file(client, &asset.url, &msi_path, proxy, 180, 2, cancel).await?;
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
 
     let stage_dir = repo_root
         .join("work")
@@ -1817,11 +2006,15 @@ async fn update_wimlib_tool<F>(
     client: &Client,
     proxy: Option<&str>,
     force: bool,
+    cancel: Option<&AtomicBool>,
     on_log: &mut F,
 ) -> Result<(), String>
 where
     F: FnMut(&str, &str),
 {
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
     on_log("stdout", "\n=== [Tools] Updating portable wimlib-imagex ===");
     let wimlib_dir = repo_root.join(r"tools\wimlib");
     let wimlib_exe = wimlib_dir.join("wimlib-imagex.exe");
@@ -1830,7 +2023,7 @@ where
         on_log("stdout", &format!("  OK Already installed: {ver}"));
         return Ok(());
     }
-    let html = http_get_text(client, "https://wimlib.net/", None).await?;
+    let html = http_get_text(client, "https://wimlib.net/", None, cancel).await?;
     static RE: OnceLock<Regex> = OnceLock::new();
     let caps = RE
         .get_or_init(|| Regex::new(r#"href="(downloads/wimlib-[0-9.]+-windows-x86_64-bin\.zip)""#).unwrap())
@@ -1840,7 +2033,10 @@ where
     let file_name = caps[1].rsplit('/').next().unwrap_or("wimlib.zip");
     let zip_path = downloads_dir.join(file_name);
     on_log("stdout", &format!("  >> Downloading {dl_url} ..."));
-    http_download_file(client, &dl_url, &zip_path, proxy, 180, 2).await?;
+    http_download_file(client, &dl_url, &zip_path, proxy, 180, 2, cancel).await?;
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
 
     let stage_dir = repo_root
         .join("work")
@@ -2662,5 +2858,51 @@ mod tests {
             assert!(msi_cmd.contains("ChromeInstall.log"));
         }
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn check_updates_skips_disabled_core_packs_without_network() {
+        let root = std::env::temp_dir().join(format!("ws_chk_skip_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cat = root.join("catalog");
+        fs::create_dir_all(&cat).unwrap();
+        fs::create_dir_all(root.join(r"assets\packs")).unwrap();
+        fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..\catalog\packs-catalog.yaml"),
+            cat.join("packs-catalog.yaml"),
+        )
+        .unwrap();
+        let res = check_updates_async(
+            &root,
+            "Packs",
+            &[],
+            Some(&[]),
+            None,
+            false,
+            Arc::new(AtomicBool::new(false)),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let items = res["items"].as_array().unwrap();
+        assert!(!items.is_empty());
+        for it in items {
+            assert_eq!(it["category"], "skipped", "expected skipped for {:?}", it["id"]);
+            assert_eq!(it["hasUpdate"], false);
+            if it["id"] == "windsystool" {
+                assert!(it["reason"].as_str().unwrap_or("").contains("WindsysTool"));
+            } else {
+                assert_eq!(it["reason"], "当前方案未勾选启用，跳过在线检查");
+            }
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn check_updates_aborts_immediately_when_cancelled() {
+        let root = std::env::temp_dir().join(format!("ws_chk_cancel_{}", std::process::id()));
+        let cancel = Arc::new(AtomicBool::new(true));
+        let res = check_updates_async(&root, "All", &[], None, None, false, cancel, |_, _| {}).await;
+        assert_eq!(res.unwrap_err(), CANCELLED_ERR_MSG);
     }
 }

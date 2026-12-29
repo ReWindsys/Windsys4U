@@ -6,7 +6,7 @@
 
 | 文件 | 适用场景 | 核心差异 |
 | :--- | :--- | :--- |
-| `pro-standard.yaml` | 日常主力 / 游戏 / 开发（默认 `code: Standard`） | 保留应用商店、照片、画图、记事本、Xbox Game Bar（推荐双 CCD X3D 保留）等 31 项 UWP；默认关闭类 LTSC 功能更新锁定、欧盟区域、WSHub 与 OutDate |
+| `pro-standard.yaml` | 日常主力 / 游戏 / 开发（默认 `code: Standard`） | 保留应用商店、照片、画图、记事本、Xbox Game Bar（推荐双 CCD X3D 保留）等 31 项 UWP；默认开启 WSHub；默认关闭类 LTSC 功能更新锁定、欧盟区域与 OutDate |
 | `pro-ltsc-like.yaml` | 追求长期稳定精简的办公/生产力环境（默认 `code: LTSC`） | 仅保留安全中心、Winget、终端、截图与 11 项扩展/依赖共 15 项核心 UWP；默认开启类 LTSC 版本锁定（自动探测源镜像 `DisplayVersion`） |
 
 ## 自定义分支机制（Copy-on-Write）

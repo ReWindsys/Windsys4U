@@ -322,6 +322,7 @@ export interface TaskDoneEvent {
   taskId: string;
   code: number;
   ok: boolean;
+  cancelled?: boolean;
 }
 
 export interface ScannedEdition {

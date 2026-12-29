@@ -39,6 +39,7 @@ export const studioApi = {
   checkSoftwareUpdates: (args: {
     scope: 'Packs' | 'Toolbox' | 'All';
     only?: string[];
+    enabledPacks?: string[];
     proxy?: string;
   }) =>
     invoke<{ ok: boolean; scope: string; checkedAt: string; items: SoftwareUpdateItem[] }>(
@@ -179,6 +180,7 @@ export const studioApi = {
     proxy?: string;
     only?: string[];
     scope?: 'Packs' | 'Toolbox' | 'All';
+    enabledPacks?: string[];
   }) => invoke<void>('run_workflow_task', args),
   cancelWorkflowTask: (taskId: string) =>
     invoke<boolean>('cancel_workflow_task', { taskId }),

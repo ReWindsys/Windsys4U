@@ -122,6 +122,40 @@ pub struct StageDef {
     pub weight_pct: f64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OutputStagePlan {
+    pub do_wim: bool,
+    pub do_esd: bool,
+    pub do_iso: bool,
+    pub use_wim_in_iso: bool,
+    pub need_esd: bool,
+    pub do_optimize_wim: bool,
+}
+
+pub fn compute_output_stage_plan(
+    profile: &Value,
+    has_iso_structure: bool,
+    has_wimlib: bool,
+) -> OutputStagePlan {
+    let out_cfg = profile.get("output").unwrap_or(&Value::Null);
+    let do_wim = get_bool(out_cfg, &["wim"], false);
+    let do_esd = get_bool(out_cfg, &["esd"], false);
+    let do_iso = get_bool(out_cfg, &["iso"], false) && has_iso_structure;
+    let compress_mode = get_str(out_cfg, &["compress"]);
+    let use_wim_in_iso = do_iso && !do_esd && compress_mode == "none";
+    let need_esd = do_esd || (do_iso && !use_wim_in_iso);
+    let do_optimize_wim =
+        get_bool(out_cfg, &["optimizeWim"], false) && has_wimlib && (do_wim || use_wim_in_iso);
+    OutputStagePlan {
+        do_wim,
+        do_esd,
+        do_iso,
+        use_wim_in_iso,
+        need_esd,
+        do_optimize_wim,
+    }
+}
+
 pub struct BuildProgressTracker {
     pub run_id: String,
     pub pid: u32,
@@ -149,13 +183,7 @@ impl BuildProgressTracker {
         has_wimlib: bool,
         run_id: Option<String>,
     ) -> Self {
-        let out_cfg = profile.get("output").unwrap_or(&Value::Null);
-        let do_opt = get_bool(out_cfg, &["optimizeWim"], false) && has_wimlib;
-        let do_iso = get_bool(out_cfg, &["iso"], false) && has_iso_structure;
-        let do_esd = get_bool(out_cfg, &["esd"], false);
-        let compress_mode = get_str(out_cfg, &["compress"]);
-        let use_wim_in_iso = get_bool(out_cfg, &["iso"], false) && !do_esd && compress_mode == "none";
-        let need_esd = do_esd || (get_bool(out_cfg, &["iso"], false) && !use_wim_in_iso);
+        let plan = compute_output_stage_plan(profile, has_iso_structure, has_wimlib);
 
         let mut raw: Vec<(&str, &str, f64)> = vec![
             (
@@ -168,13 +196,13 @@ impl BuildProgressTracker {
             ("inject", "注入组件、软件包与离线注册表", 6.0),
             ("commit", "提交镜像与构建多卷", 18.0),
         ];
-        if do_opt {
+        if plan.do_optimize_wim {
             raw.push(("optimize", "优化 WIM (LZX)", 10.0));
         }
-        if need_esd {
+        if plan.need_esd {
             raw.push(("esd", "压缩导出 ESD", 28.0));
         }
-        if do_iso {
+        if plan.do_iso {
             raw.push(("iso", "修补 boot.wim 与封装 ISO", 6.0));
         }
 
@@ -680,6 +708,72 @@ mod tests {
             serde_json::from_str(&fs::read_to_string(&tmp).unwrap()).unwrap();
         assert_eq!(end.state, "completed");
         assert_eq!(end.overall_percent, 100.0);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn computes_output_stage_plan_and_skips_redundant_optimize() {
+        let tmp = std::env::temp_dir().join(format!("ws_prog_plan_{}.json", std::process::id()));
+
+        let iso_esd = json!({
+            "output": { "iso": true, "esd": true, "wim": false, "optimizeWim": true, "compress": "max" }
+        });
+        let p1 = compute_output_stage_plan(&iso_esd, true, true);
+        assert!(!p1.do_optimize_wim);
+        assert!(p1.need_esd);
+        assert!(p1.do_iso);
+        let trk1 = BuildProgressTracker::new(
+            "pro-standard",
+            r"D:\WindsysForYou\output",
+            tmp.clone(),
+            true,
+            &iso_esd,
+            true,
+            None,
+        );
+        let keys1: Vec<&str> = trk1.stages.iter().map(|s| s.key.as_str()).collect();
+        assert!(!keys1.contains(&"optimize"));
+        assert!(keys1.contains(&"esd"));
+        assert!(keys1.contains(&"iso"));
+        let sum1: f64 = trk1.stages.iter().map(|s| s.weight_pct).sum();
+        assert!((sum1 - 100.0).abs() < 0.05);
+
+        let wim_in_iso = json!({
+            "output": { "iso": true, "esd": false, "wim": false, "optimizeWim": true, "compress": "none" }
+        });
+        let p2 = compute_output_stage_plan(&wim_in_iso, true, true);
+        assert!(p2.use_wim_in_iso);
+        assert!(p2.do_optimize_wim);
+        assert!(!p2.need_esd);
+        let trk2 = BuildProgressTracker::new(
+            "pro-standard",
+            r"D:\WindsysForYou\output",
+            tmp.clone(),
+            true,
+            &wim_in_iso,
+            true,
+            None,
+        );
+        let keys2: Vec<&str> = trk2.stages.iter().map(|s| s.key.as_str()).collect();
+        assert!(keys2.contains(&"optimize"));
+        assert!(keys2.contains(&"iso"));
+        assert!(!keys2.contains(&"esd"));
+
+        let all_out = json!({
+            "output": { "iso": true, "esd": true, "wim": true, "optimizeWim": true, "compress": "max" }
+        });
+        let p3 = compute_output_stage_plan(&all_out, true, true);
+        assert!(p3.do_optimize_wim && p3.need_esd && p3.do_iso);
+
+        let wim_only = json!({
+            "output": { "iso": false, "esd": false, "wim": true, "optimizeWim": true, "compress": "max" }
+        });
+        let p4 = compute_output_stage_plan(&wim_only, false, true);
+        assert!(p4.do_optimize_wim && !p4.need_esd && !p4.do_iso);
+
+        let no_wimlib = compute_output_stage_plan(&all_out, true, false);
+        assert!(!no_wimlib.do_optimize_wim);
+
         let _ = fs::remove_file(&tmp);
     }
 

@@ -450,9 +450,14 @@ export function SettingsView() {
 
           {/* About */}
           <section className="flex items-center justify-between gap-4 rounded-[8px] border border-border bg-surface px-4 py-3 text-[12px] text-fg-secondary">
-            <div>
+            <div className="flex flex-wrap items-center gap-2">
               <strong className="text-fg">Windsys Studio · Windsys For You</strong>
-              <span className="mx-2 text-border-strong">·</span>
+              {s.appVersion && (
+                <Badge variant="neutral" className="font-mono tabular-nums">
+                  v{s.appVersion}
+                </Badge>
+              )}
+              <span className="text-border-strong">·</span>
               <span>Made with ❤️ as a tribute to Windsys Project & Whatk</span>
             </div>
             {s.catalog?.repoRoot && (

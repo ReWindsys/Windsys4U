@@ -57,7 +57,7 @@ appx:
 
 deployUi:
   wtdrTakeover: true
-  wshub: false
+  wshub: true
   outDateWarning: false
   outDate:
     mode: days_after_build

@@ -244,7 +244,7 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
   },
   deployUi: {
     wtdrTakeover: true,
-    wshub: false,
+    wshub: true,
     outDateWarning: false,
     outDate: { ...DEFAULT_OUTDATE_CONFIG },
     oobeBlackTheme: true,

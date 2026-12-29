@@ -308,5 +308,21 @@ mod tests {
             // is_wshub_ready should agree with current runtime/wshub layout
             assert!(is_wshub_ready(repo_root));
         }
+        let takeover = repo_root.join(r"runtime\wtdr\WindsysTakeover.exe");
+        if takeover.is_file() {
+            for bad_dll in [
+                "VCRUNTIME140.dll",
+                "VCRUNTIME140_1.dll",
+                "MSVCP140.dll",
+                "WebView2Loader.dll",
+                "libgcc_s_seh-1.dll",
+                "libwinpthread-1.dll",
+            ] {
+                assert!(
+                    !pe_imports_dll(&takeover, bad_dll),
+                    "WindsysTakeover.exe must not dynamically import {bad_dll}"
+                );
+            }
+        }
     }
 }

@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { getVersion } from '@tauri-apps/api/app';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauriRuntime, studioApi } from '../api/bridge';
 import { mergeProfileWithDefaults } from '../lib/validation';
@@ -69,6 +70,7 @@ export interface PendingUnsavedAction {
 
 export interface StudioContextValue {
   isTauri: boolean;
+  appVersion: string;
   loading: boolean;
   workspaceValid: boolean;
   catalog: CatalogBundle | null;
@@ -129,10 +131,18 @@ export interface StudioContextValue {
     action: 'check_updates' | 'rebuild_toolbox' | 'update_tools' | 'update_all' | 'update_packs' | 'update_toolbox',
     proxy?: string,
     only?: string[],
-    scope?: 'Packs' | 'Toolbox' | 'All'
+    scope?: 'Packs' | 'Toolbox' | 'All',
+    enabledPacks?: string[]
   ) => Promise<void>;
   cancelTask: (taskId: string) => Promise<void>;
+  cancelCheckUpdates: () => Promise<void>;
   clearTaskLogs: (taskId: string) => void;
+
+  toolboxEnabledMap: Record<string, boolean>;
+  toolboxSelectionDirty: boolean;
+  savingToolboxSelection: boolean;
+  setToolboxItemEnabled: (id: string, enabled: boolean) => void;
+  saveToolboxSelection: (opts?: { silent?: boolean }) => Promise<boolean>;
 
   updateStatusMap: Record<string, SoftwareUpdateItem>;
   checkingUpdates: 'none' | 'packs' | 'toolbox' | 'all';
@@ -202,6 +212,7 @@ function applyThemeToDom(mode: ThemeMode): void {
 
 export function StudioProvider({ children }: { children: React.ReactNode }) {
   const isTauri = React.useMemo(() => isTauriRuntime(), []);
+  const [appVersion, setAppVersion] = React.useState('');
   const [loading, setLoading] = React.useState(true);
   const [workspaceValid, setWorkspaceValid] = React.useState(false);
   const [catalog, setCatalog] = React.useState<CatalogBundle | null>(null);
@@ -248,6 +259,15 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [checkingUpdates, setCheckingUpdates] = React.useState<'none' | 'packs' | 'toolbox' | 'all'>('none');
   const [updateCenter, setUpdateCenter] = React.useState<UpdateCenterSession>(INITIAL_UPDATE_CENTER);
   const [replaceTarget, setReplaceTarget] = React.useState<ReplaceTarget | null>(null);
+  const [toolboxEnabledMap, setToolboxEnabledMap] = React.useState<Record<string, boolean>>({});
+  const [toolboxSelectionDirty, setToolboxSelectionDirty] = React.useState(false);
+  const [savingToolboxSelection, setSavingToolboxSelection] = React.useState(false);
+  const catalogRef = React.useRef<CatalogBundle | null>(catalog);
+  catalogRef.current = catalog;
+  const toolboxEnabledMapRef = React.useRef<Record<string, boolean>>(toolboxEnabledMap);
+  toolboxEnabledMapRef.current = toolboxEnabledMap;
+  const toolboxSelectionDirtyRef = React.useRef(toolboxSelectionDirty);
+  toolboxSelectionDirtyRef.current = toolboxSelectionDirty;
   const checkItemsAccRef = React.useRef<Record<string, SoftwareUpdateItem[]>>({});
   const checkScopeRef = React.useRef<Record<string, 'packs' | 'toolbox' | 'all'>>({});
   const activeCheckTaskIdRef = React.useRef<string | null>(null);
@@ -335,11 +355,69 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [isTauri, updatePrefs]
   );
 
+  const syncToolboxMapFromCatalog = React.useCallback((cat: CatalogBundle, preserveDirty: boolean) => {
+    const nextMap: Record<string, boolean> = {};
+    for (const t of cat.toolbox.tools) {
+      nextMap[t.id] = Boolean(t.enabled);
+    }
+    if (preserveDirty && toolboxSelectionDirtyRef.current) {
+      const prev = toolboxEnabledMapRef.current;
+      for (const t of cat.toolbox.tools) {
+        if (t.id in prev) {
+          nextMap[t.id] = Boolean(prev[t.id]);
+        }
+      }
+    } else {
+      toolboxSelectionDirtyRef.current = false;
+      setToolboxSelectionDirty(false);
+    }
+    toolboxEnabledMapRef.current = nextMap;
+    setToolboxEnabledMap(nextMap);
+  }, []);
+
+  const setToolboxItemEnabled = React.useCallback((id: string, enabled: boolean) => {
+    const next = { ...toolboxEnabledMapRef.current, [id]: enabled };
+    toolboxEnabledMapRef.current = next;
+    toolboxSelectionDirtyRef.current = true;
+    setToolboxEnabledMap(next);
+    setToolboxSelectionDirty(true);
+  }, []);
+
   const reloadCatalog = React.useCallback(async () => {
     if (!isTauri) return;
     const cat = await studioApi.getCatalogBundle();
+    catalogRef.current = cat;
     setCatalog(cat);
-  }, [isTauri]);
+    syncToolboxMapFromCatalog(cat, true);
+  }, [isTauri, syncToolboxMapFromCatalog]);
+
+  const saveToolboxSelection = React.useCallback(
+    async (opts?: { silent?: boolean }): Promise<boolean> => {
+      const cat = catalogRef.current;
+      if (!cat) return false;
+      setSavingToolboxSelection(true);
+      try {
+        const curMap = toolboxEnabledMapRef.current;
+        const enabledIds = cat.toolbox.tools
+          .filter((t) => Boolean(curMap[t.id]))
+          .map((t) => t.id);
+        await studioApi.saveToolboxSelection(enabledIds);
+        toolboxSelectionDirtyRef.current = false;
+        setToolboxSelectionDirty(false);
+        await reloadCatalog();
+        if (!opts?.silent) {
+          notify(`已保存工具箱勾选（启用 ${enabledIds.length} 项）`, 'success');
+        }
+        return true;
+      } catch (err) {
+        notify(`保存工具箱勾选失败：${String(err)}`, 'danger');
+        return false;
+      } finally {
+        setSavingToolboxSelection(false);
+      }
+    },
+    [notify, reloadCatalog]
+  );
 
   const loadProfileByName = React.useCallback(
     async (name: string, persistPref = true) => {
@@ -372,6 +450,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     try {
+      getVersion()
+        .then((v) => setAppVersion(v))
+        .catch(() => {});
       const savedPrefs = await studioApi.loadStudioPrefs();
       const merged = { ...DEFAULT_PREFS, ...savedPrefs };
       setPrefs(merged);
@@ -389,7 +470,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const cat = await studioApi.getCatalogBundle();
+      catalogRef.current = cat;
       setCatalog(cat);
+      syncToolboxMapFromCatalog(cat, false);
       studioApi
         .readBuildProgress()
         .then((snap) => {
@@ -410,7 +493,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [isTauri, loadProfileByName, notify, refreshProfilesList]);
+  }, [isTauri, loadProfileByName, notify, refreshProfilesList, syncToolboxMapFromCatalog]);
 
   React.useEffect(() => {
     bootstrap();
@@ -549,7 +632,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         const snapshotTask = tasksRef.current.find((t) => t.id === ev.taskId);
         let finishedLabel = snapshotTask?.label || '后台任务';
         const isCheckTask = snapshotTask?.kind === 'check_updates' || ev.taskId.startsWith('check_updates-');
-        const wasCancelled = snapshotTask?.status === 'cancelled';
+        const isCancelled = snapshotTask?.status === 'cancelled' || Boolean(ev.cancelled);
 
         if (isCheckTask) {
           const collected = checkItemsAccRef.current[ev.taskId] || [];
@@ -565,17 +648,21 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
               t.id === ev.taskId
                 ? {
                     ...t,
-                    status: t.status === 'cancelled' ? 'cancelled' : ev.ok ? 'completed' : 'failed',
+                    status: isCancelled ? 'cancelled' : ev.ok ? 'completed' : 'failed',
                     endedAt: Date.now(),
                     exitCode: ev.code,
-                    lastLine: ev.ok
+                    lastLine: isCancelled
+                      ? '已中止检查更新'
+                      : ev.ok
                       ? `检查完成：共 ${collected.length} 项`
                       : `检查结束（退出码 ${ev.code}）`,
                     lines: [
                       ...t.lines,
                       {
-                        stream: ev.ok ? 'system' : 'stderr',
-                        line: ev.ok
+                        stream: isCancelled ? 'system' : ev.ok ? 'system' : 'stderr',
+                        line: isCancelled
+                          ? '■ 已中止检查更新'
+                          : ev.ok
                           ? `✓ 检查更新完成（共归类 ${collected.length} 项）`
                           : `✗ 检查更新失败（退出码 ${ev.code}）`,
                         ts: Date.now(),
@@ -585,7 +672,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
                 : t
             )
           );
-          if (!wasCancelled && collected.length > 0) {
+          if (isCancelled) {
+            notify('已中止检查更新', 'warning');
+          } else if (collected.length > 0) {
             setUpdateCenter((prev) => ({
               ...prev,
               open: true,
@@ -606,7 +695,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
                 : `检查完成：当前无可用更新${cannot > 0 ? `（${cannot} 项无法自动更新）` : ''}`,
               avail > 0 ? 'warning' : 'success'
             );
-          } else if (!wasCancelled && !ev.ok) {
+          } else if (!ev.ok) {
             notify(`检查更新失败（退出码 ${ev.code}），请查看任务日志`, 'danger');
           }
           return;
@@ -621,6 +710,43 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         ];
         delete updateOkAccRef.current[ev.taskId];
         delete updateFailAccRef.current[ev.taskId];
+
+        const isCenterTask = updateCenterTaskIdRef.current === ev.taskId;
+        if (isCancelled) {
+          if (isCenterTask) {
+            pendingUpdateQueueRef.current = [];
+            updateCenterSessionFailsRef.current = [];
+            setUpdateCenter((prev) =>
+              prev.updatingTaskId === ev.taskId
+                ? { ...prev, updatingTaskId: null, currentKey: null }
+                : prev
+            );
+          }
+          setTasks((prev) =>
+            prev.map((t) => {
+              if (t.id !== ev.taskId) return t;
+              finishedLabel = t.label;
+              return {
+                ...t,
+                status: 'cancelled',
+                endedAt: Date.now(),
+                exitCode: ev.code,
+                lastLine: '任务已中止',
+                lines: [
+                  ...t.lines,
+                  {
+                    stream: 'system',
+                    line: '■ 任务已中止',
+                    ts: Date.now(),
+                  },
+                ],
+              };
+            })
+          );
+          await reloadCatalog().catch(() => {});
+          notify(`${finishedLabel} 已中止`, 'warning');
+          return;
+        }
 
         const seenOk = new Set(parsedOkKeys.map((x) => `${x.kind}:${x.id}`));
         const seenFail = new Set(parsedFailKeys.map((x) => `${x.kind}:${x.id}`));
@@ -652,7 +778,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        const isCenterTask = updateCenterTaskIdRef.current === ev.taskId;
         if (isCenterTask && parsedFailKeys.length > 0) {
           for (const fk of parsedFailKeys) {
             const key = `${fk.kind}:${fk.id}`;
@@ -662,12 +787,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           }
         }
         const nextQueuedBatch =
-          isCenterTask && !wasCancelled && pendingUpdateQueueRef.current.length > 0
+          isCenterTask && pendingUpdateQueueRef.current.length > 0
             ? pendingUpdateQueueRef.current.shift() || null
             : null;
-        if (wasCancelled && isCenterTask) {
-          pendingUpdateQueueRef.current = [];
-        }
 
         if (!nextQueuedBatch) {
           setUpdateCenter((prev) =>
@@ -1075,7 +1197,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         await studioApi.setWorkspace(dir);
         setWorkspaceValid(true);
         const cat = await studioApi.getCatalogBundle();
+        catalogRef.current = cat;
         setCatalog(cat);
+        syncToolboxMapFromCatalog(cat, false);
         const list = await refreshProfilesList();
         const preferred = prefsRef.current.lastProfile
           ? list.find((x) => x.name === prefsRef.current.lastProfile)?.name
@@ -1088,7 +1212,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         notify(`切换工作目录失败：${String(err)}`, 'danger');
       }
     },
-    [loadProfileByName, notify, refreshProfilesList]
+    [loadProfileByName, notify, refreshProfilesList, syncToolboxMapFromCatalog]
   );
 
   const scanSourceImage = React.useCallback(
@@ -1195,7 +1319,8 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       action: 'check_updates' | 'rebuild_toolbox' | 'update_tools' | 'update_all' | 'update_packs' | 'update_toolbox',
       proxy?: string,
       only?: string[],
-      scope?: 'Packs' | 'Toolbox' | 'All'
+      scope?: 'Packs' | 'Toolbox' | 'All',
+      enabledPacks?: string[]
     ) => {
       const taskId = `${action}-${Date.now()}`;
       const label =
@@ -1249,6 +1374,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           proxy: proxy?.trim() || undefined,
           only: only?.length ? only : undefined,
           scope,
+          enabledPacks,
         });
         notify(`已启动：${label}`, 'neutral');
       } catch (err) {
@@ -1282,12 +1408,32 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const checkUpdates = React.useCallback(
     async (scope: 'packs' | 'toolbox' | 'all', only?: string[]) => {
       if (!isTauri) return;
+      if ((scope === 'toolbox' || scope === 'all') && toolboxSelectionDirtyRef.current) {
+        const saved = await saveToolboxSelection({ silent: true });
+        if (!saved) return;
+      }
+      let enabledPacks: string[] | undefined;
+      if (
+        (scope === 'packs' || scope === 'all') &&
+        (!only || only.length === 0) &&
+        profileDataRef.current &&
+        catalogRef.current
+      ) {
+        const pPacks = profileDataRef.current.packs;
+        enabledPacks = catalogRef.current.packs.packs
+          .filter((pk) => {
+            const cfg = pPacks[pk.id] as { enabled?: boolean } | undefined;
+            if (cfg && typeof cfg.enabled === 'boolean') return cfg.enabled;
+            return Boolean(pk.defaultEnabled);
+          })
+          .map((pk) => pk.id);
+      }
       setCheckingUpdates(scope);
       const apiScope = scope === 'packs' ? 'Packs' : scope === 'toolbox' ? 'Toolbox' : 'All';
       const proxy = proxyOverride.trim() || prefsRef.current.defaultProxy.trim() || undefined;
-      await runWorkflowTask('check_updates', proxy, only, apiScope);
+      await runWorkflowTask('check_updates', proxy, only, apiScope, enabledPacks);
     },
-    [isTauri, proxyOverride, runWorkflowTask]
+    [isTauri, proxyOverride, runWorkflowTask, saveToolboxSelection]
   );
 
   const setUpdateCenterOpen = React.useCallback((open: boolean) => {
@@ -1377,12 +1523,16 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     async (batches: Array<{ kind: 'pack' | 'toolbox'; ids: string[] }>) => {
       const valid = batches.filter((b) => b.ids.length > 0);
       if (!valid.length) return;
+      if (valid.some((b) => b.kind === 'toolbox') && toolboxSelectionDirtyRef.current) {
+        const saved = await saveToolboxSelection({ silent: true });
+        if (!saved) return;
+      }
       const allKeys = valid.flatMap((b) => b.ids.map((id) => `${b.kind}:${id}`));
       pendingUpdateQueueRef.current = valid.slice(1);
       updateCenterSessionFailsRef.current = [];
       await startUpdateCenterBatch(valid[0], true, allKeys);
     },
-    [startUpdateCenterBatch]
+    [saveToolboxSelection, startUpdateCenterBatch]
   );
 
   const runUpdateInCenter = React.useCallback(
@@ -1442,23 +1592,42 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       }
       try {
         const ok = await studioApi.cancelWorkflowTask(taskId);
-        if (ok) {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === taskId
-                ? {
-                    ...t,
-                    status: 'cancelled',
-                    lastLine: '已请求终止…',
-                    lines: [
-                      ...t.lines,
-                      { stream: 'system', line: '> 已发送终止信号 (IPC / 取消令牌)', ts: Date.now() },
-                    ],
-                  }
-                : t
-            )
-          );
-          notify('已中止任务', 'warning');
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === taskId
+              ? {
+                  ...t,
+                  status: 'cancelled',
+                  lastLine: ok ? '正在中止…' : '任务已中止',
+                  endedAt: ok ? t.endedAt : t.endedAt ?? Date.now(),
+                  lines: [
+                    ...t.lines,
+                    {
+                      stream: 'system',
+                      line: ok ? '> 已发送终止信号 (IPC / 取消令牌)' : '> 任务已终止',
+                      ts: Date.now(),
+                    },
+                  ],
+                }
+              : t
+          )
+        );
+        if (!ok) {
+          if (updateCenterTaskIdRef.current === taskId) {
+            updateCenterSessionFailsRef.current = [];
+            setUpdateCenter((prev) =>
+              prev.updatingTaskId === taskId
+                ? { ...prev, updatingTaskId: null, currentKey: null }
+                : prev
+            );
+          }
+          if (activeCheckTaskIdRef.current === taskId) {
+            activeCheckTaskIdRef.current = null;
+            setCheckingUpdates('none');
+          }
+          notify('任务已中止', 'warning');
+        } else {
+          notify('正在中止任务…', 'warning');
         }
       } catch (err) {
         notify(`终止任务失败：${String(err)}`, 'danger');
@@ -1466,6 +1635,13 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     },
     [notify]
   );
+
+  const cancelCheckUpdates = React.useCallback(async () => {
+    const tid = activeCheckTaskIdRef.current;
+    if (tid) {
+      await cancelTask(tid);
+    }
+  }, [cancelTask]);
 
   const clearTaskLogs = React.useCallback((taskId: string) => {
     setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, lines: [] } : t)));
@@ -1653,6 +1829,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const value = React.useMemo<StudioContextValue>(
     () => ({
       isTauri,
+      appVersion,
       loading,
       workspaceValid,
       catalog,
@@ -1700,7 +1877,13 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setSelectedTaskId,
       runWorkflowTask,
       cancelTask,
+      cancelCheckUpdates,
       clearTaskLogs,
+      toolboxEnabledMap,
+      toolboxSelectionDirty,
+      savingToolboxSelection,
+      setToolboxItemEnabled,
+      saveToolboxSelection,
       updateStatusMap,
       checkingUpdates,
       checkUpdates,
@@ -1748,6 +1931,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     }),
     [
       isTauri,
+      appVersion,
       loading,
       workspaceValid,
       catalog,
@@ -1785,7 +1969,13 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       selectedTaskId,
       runWorkflowTask,
       cancelTask,
+      cancelCheckUpdates,
       clearTaskLogs,
+      toolboxEnabledMap,
+      toolboxSelectionDirty,
+      savingToolboxSelection,
+      setToolboxItemEnabled,
+      saveToolboxSelection,
       updateStatusMap,
       checkingUpdates,
       checkUpdates,

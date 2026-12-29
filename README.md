@@ -115,7 +115,8 @@
 | **预装 UWP 保留** | 31 项（保留商店、照片、画图、记事本、Xbox Game Bar 等） | 15 项（仅保留安全中心、Winget、终端、截图与编解码依赖；需要商店可运行 `wsreset -i`） |
 | **功能更新锁定** | 关闭（跟随正常大版本更新） | **开启**（锁定当前 `DisplayVersion`，仅接收质量与安全更新） |
 | **双卷账户选择** | `Admin`（直进桌面）+ `NewAccount`（继承自建账户） | `Admin`（直进桌面）+ `NewAccount`（继承自建账户） |
-| **欧盟区域 / WSHub / OutDate** | 默认关闭（按需勾选） | 默认关闭（按需勾选） |
+| **WSHub 部署面板** | **默认开启** | **默认开启** |
+| **欧盟区域 / OutDate** | 默认关闭 | 默认关闭 |
 | **安全与性能默认** | Defender 开启 · 防火墙关配置档（保 `mpssvc`）· 原生 `sudo inline` · `threads: auto` | Defender 开启 · 防火墙关配置档（保 `mpssvc`）· 原生 `sudo inline` · `threads: auto` |
 
 ---
@@ -127,7 +128,7 @@
 1. 前往 [UUP dump](https://uupdump.net/) 下载原版 **Windows 11 x64** 镜像（ISO / WIM / ESD 均可）。
 2. 从 GitHub Releases 下载并解压 `Windsys-For-You-<tag>-win-x64.zip`：
    - 根目录直接双击 **`Windsys Studio.exe`**（Release 版采用 MSVC 静态 CRT 与静态 WebView2Loader，无需额外 `WebView2Loader.dll` 或 `VCRUNTIME140.dll`，同目录附带 `windsys-cli.exe`；无需安装 Node.js / Rust）
-   - `WSHub.exe` 已内置于 **`runtime/wshub/`**（默认关闭，可在第 2 步按需开启）
+   - `WSHub.exe` 已内置于 **`runtime/wshub/`**，默认开启，可在第 2 步按需关闭
    - *（可选）* 如需旧版 `DirectX 9.0c`、`Win32Calc` 或无法自动从互联网获取的离线/Legacy 工具箱组件（AIDA64 / DiskGenius / CCleaner / CPU-Z / GPU-Z 等），可一并下载 Release 附件 **`WindsysTools+.zip`**（无版本号，可跨版本复用），其目录层级与核心包完全一致，打开后直接解压至核心包根目录即可自动补全 `assets/`。
 3. 在 **Windsys Studio** 中按 **`1 → 6`** 流水线完成定制：
    `源镜像与方案起点` → `镜像与部署` → `系统特性与调优` → `预装 UWP 应用` → `软件与工具箱（先点检查更新拉取运行库/工具）` → `核验并静默 UAC 构建`。

@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/windsys-core",
     "crates/windsys-cli",
+    "crates/windsys-deploy",
 ]
 exclude = [
     "apps/windsys-studio/src-tauri",

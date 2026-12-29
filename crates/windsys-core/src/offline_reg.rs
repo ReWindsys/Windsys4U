@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+pub const WTDR_TAKEOVER_CMDLINE: &str = r"..\..\Windsys_Setup\WTDR\WindsysTakeover.exe";
+
 #[derive(Debug, Clone, Default)]
 pub struct OfflineWindowsVersion {
     pub display_version: String,
@@ -286,7 +288,7 @@ pub fn apply_offline_registry_tweaks(
                 &format!(r"{rk}\Setup"),
                 "CmdLine",
                 "REG_SZ",
-                r"..\..\Windsys_Setup\WTDR\WTDR.exe -Deploy",
+                WTDR_TAKEOVER_CMDLINE,
             )?;
         }
         if get_bool(profile, &["bypass", "preventBitLockerAutoEncrypt"], false) {
@@ -535,5 +537,16 @@ mod tests {
         assert_eq!(get_eea_geo_info("fr"), (84, "FR"));
         assert_eq!(get_eea_geo_info("XX"), (68, "IE"));
         remove_offline_reg_value(r"HKCU\Software\__WindsysNonExistent__", "NoSuchValue");
+    }
+
+    #[test]
+    fn validates_wtdr_takeover_cmdline() {
+        assert_eq!(
+            WTDR_TAKEOVER_CMDLINE,
+            r"..\..\Windsys_Setup\WTDR\WindsysTakeover.exe"
+        );
+        let lower = WTDR_TAKEOVER_CMDLINE.to_ascii_lowercase();
+        assert!(!lower.contains(".vbs"));
+        assert!(!lower.contains("cmd.exe"));
     }
 }

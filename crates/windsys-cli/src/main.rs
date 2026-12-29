@@ -391,6 +391,7 @@ async fn run_cli(cli: Cli) -> Result<(), String> {
                 &root,
                 &scope,
                 &only,
+                None,
                 (!proxy.trim().is_empty()).then_some(proxy.as_str()),
                 stream,
                 cancel,

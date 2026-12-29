@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Save,
   SearchCheck,
+  Square,
   Trash2,
   UploadCloud,
 } from 'lucide-react';
@@ -178,18 +179,10 @@ export function SoftwareStep() {
     (phase: 'deploy' | 'desktop', nextPhaseKeys: string[]) => void
   >(() => {});
   const [tbSearch, setTbSearch] = React.useState('');
-  const [savingTb, setSavingTb] = React.useState(false);
-  const [localTbEnabled, setLocalTbEnabled] = React.useState<Record<string, boolean>>({});
   const searchRef = React.useRef<HTMLInputElement>(null);
 
   const selectedPackId = selectedPackKey?.startsWith('core:') ? selectedPackKey.slice(5) : null;
   const selectedCustomId = selectedPackKey?.startsWith('custom:') ? selectedPackKey.slice(7) : null;
-
-  React.useEffect(() => {
-    const map: Record<string, boolean> = {};
-    for (const t of tools) map[t.id] = Boolean(t.enabled);
-    setLocalTbEnabled(map);
-  }, [tools]);
 
   React.useEffect(() => {
     if (!selectedPackKey && packs.length > 0) setSelectedPackKey(`core:${packs[0].id}`);
@@ -200,8 +193,8 @@ export function SoftwareStep() {
   }, [selectedToolId, tools]);
 
   const enabledToolCount = React.useMemo(
-    () => tools.filter((t) => Boolean(localTbEnabled[t.id])).length,
-    [tools, localTbEnabled]
+    () => tools.filter((t) => Boolean(s.toolboxEnabledMap[t.id])).length,
+    [tools, s.toolboxEnabledMap]
   );
   const toolboxMasterEnabled = Boolean((p?.packs.windsystool as { enabled?: boolean } | undefined)?.enabled);
   const setToolboxMasterEnabled = (checked: boolean) =>
@@ -262,7 +255,7 @@ export function SoftwareStep() {
           setSelectedToolId(filteredTools[Math.max(0, idx <= 0 ? 0 : idx - 1)].id);
         } else if (e.key === ' ' && selectedToolId) {
           e.preventDefault();
-          setLocalTbEnabled((prev) => ({ ...prev, [selectedToolId]: !prev[selectedToolId] }));
+          s.setToolboxItemEnabled(selectedToolId, !s.toolboxEnabledMap[selectedToolId]);
         }
       }
     };
@@ -596,11 +589,29 @@ export function SoftwareStep() {
   const getToolStatus = (toolId: string): SoftwareUpdateItem | undefined =>
     s.updateStatusMap[`toolbox:${toolId}`];
 
+  const isPackOnlineUpdatable = (pk: PackItem) =>
+    pk.sourceType === 'github_release' ||
+    pk.sourceType === 'direct_url' ||
+    pk.sourceType === 'page_scrape';
+
+  const isToolOnlineUpdatable = (t: ToolboxItem) =>
+    !t.scrapeOnly &&
+    (t.sourceType === 'github_release' ||
+      t.sourceType === 'direct_url' ||
+      t.sourceType === 'page_scrape');
+
+  const isPackEnabled = (pk: PackItem) => {
+    const cfg = p.packs[pk.id] as { enabled?: boolean } | undefined;
+    return cfg?.enabled !== undefined ? Boolean(cfg.enabled) : Boolean(pk.defaultEnabled);
+  };
+  const enabledOnlinePackIds = packs
+    .filter((pk) => isPackEnabled(pk) && isPackOnlineUpdatable(pk))
+    .map((pk) => pk.id);
   const packsWithUpdate = packs
-    .filter((pk) => getPackStatus(pk.id)?.hasUpdate)
+    .filter((pk) => isPackEnabled(pk) && getPackStatus(pk.id)?.hasUpdate)
     .map((pk) => pk.id);
   const toolsWithUpdate = tools
-    .filter((t) => getToolStatus(t.id)?.hasUpdate)
+    .filter((t) => Boolean(s.toolboxEnabledMap[t.id]) && getToolStatus(t.id)?.hasUpdate)
     .map((t) => t.id);
 
   const revealLocalPack = async (fileName: string) => {
@@ -675,30 +686,16 @@ export function SoftwareStep() {
     }
   };
 
-  const saveToolboxSelection = async () => {
-    setSavingTb(true);
-    try {
-      const enabledIds = tools.filter((t) => localTbEnabled[t.id]).map((t) => t.id);
-      await studioApi.saveToolboxSelection(enabledIds);
-      await s.reloadCatalog();
-      s.notify(`已保存工具箱勾选（启用 ${enabledIds.length} 项）`, 'success');
-      return true;
-    } catch (err) {
-      s.notify(`保存失败：${String(err)}`, 'danger');
-      return false;
-    } finally {
-      setSavingTb(false);
-    }
-  };
+  const saveToolboxSelection = () => s.saveToolboxSelection();
 
   const rebuildToolbox = async () => {
-    const ok = await saveToolboxSelection();
+    const ok = await s.saveToolboxSelection();
     if (!ok) return;
     await s.runWorkflowTask('rebuild_toolbox', s.proxyOverride || s.prefs.defaultProxy);
   };
 
   const updateToolboxOnline = async (only?: string[]) => {
-    const ok = await saveToolboxSelection();
+    const ok = await s.saveToolboxSelection();
     if (!ok) return;
     await s.runWorkflowTask('update_toolbox', s.proxyOverride || s.prefs.defaultProxy, only);
   };
@@ -710,17 +707,6 @@ export function SoftwareStep() {
   const selectedTool = tools.find((x) => x.id === selectedToolId) || null;
   const isPacksTab = s.softwareTab === 'packs';
   const proxy = s.proxyOverride || s.prefs.defaultProxy;
-
-  const isPackOnlineUpdatable = (pk: PackItem) =>
-    pk.sourceType === 'github_release' ||
-    pk.sourceType === 'direct_url' ||
-    pk.sourceType === 'page_scrape';
-
-  const isToolOnlineUpdatable = (t: ToolboxItem) =>
-    !t.scrapeOnly &&
-    (t.sourceType === 'github_release' ||
-      t.sourceType === 'direct_url' ||
-      t.sourceType === 'page_scrape');
 
   const renderPackBadge = (pk: PackItem, hit?: { name: string; sizeMb: number }) => {
     const st = getPackStatus(pk.id);
@@ -772,25 +758,34 @@ export function SoftwareStep() {
                   更新中心
                 </Button>
               )}
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={s.checkingUpdates === 'packs' || s.checkingUpdates === 'all'}
-                disabled={s.checkingUpdates !== 'none'}
-                onClick={() => s.checkUpdates('packs')}
-              >
-                <SearchCheck className="h-3.5 w-3.5" />
-                检查更新
-              </Button>
+              {s.checkingUpdates === 'packs' || s.checkingUpdates === 'all' ? (
+                <Button size="sm" variant="danger" onClick={() => s.cancelCheckUpdates()}>
+                  <Square className="h-3 w-3 fill-current" />
+                  中止检查
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={s.checkingUpdates !== 'none'}
+                  onClick={() => s.checkUpdates('packs')}
+                >
+                  <SearchCheck className="h-3.5 w-3.5" />
+                  检查更新
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant={packsWithUpdate.length > 0 ? 'primary' : 'outline'}
-                disabled={Boolean(s.activeTaskId)}
+                disabled={
+                  Boolean(s.activeTaskId) ||
+                  (packsWithUpdate.length === 0 && enabledOnlinePackIds.length === 0)
+                }
                 onClick={() =>
                   s.runWorkflowTask(
                     'update_packs',
                     proxy,
-                    packsWithUpdate.length > 0 ? packsWithUpdate : undefined
+                    packsWithUpdate.length > 0 ? packsWithUpdate : enabledOnlinePackIds
                   )
                 }
               >
@@ -805,20 +800,26 @@ export function SoftwareStep() {
                   更新中心
                 </Button>
               )}
+              {s.checkingUpdates === 'toolbox' || s.checkingUpdates === 'all' ? (
+                <Button size="sm" variant="danger" onClick={() => s.cancelCheckUpdates()}>
+                  <Square className="h-3 w-3 fill-current" />
+                  中止检查
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={s.checkingUpdates !== 'none'}
+                  onClick={() => s.checkUpdates('toolbox')}
+                >
+                  <SearchCheck className="h-3.5 w-3.5" />
+                  检查更新
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="secondary"
-                loading={s.checkingUpdates === 'toolbox' || s.checkingUpdates === 'all'}
-                disabled={s.checkingUpdates !== 'none'}
-                onClick={() => s.checkUpdates('toolbox')}
-              >
-                <SearchCheck className="h-3.5 w-3.5" />
-                检查更新
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={savingTb}
+                loading={s.savingToolboxSelection}
                 onClick={saveToolboxSelection}
               >
                 <Save className="h-3.5 w-3.5" />
@@ -1451,7 +1452,7 @@ export function SoftwareStep() {
                         {items.map((t: ToolboxItem) => {
                           const isSel = selectedToolId === t.id;
                           const isCustom = t.sourceType === 'user_imported';
-                          const checked = Boolean(localTbEnabled[t.id]);
+                          const checked = Boolean(s.toolboxEnabledMap[t.id]);
                           const st = getToolStatus(t.id);
                           return (
                             <ContextMenu key={t.id}>
@@ -1469,7 +1470,7 @@ export function SoftwareStep() {
                                       checked={checked}
                                       aria-label={`启用 ${t.name}`}
                                       onCheckedChange={(c) =>
-                                        setLocalTbEnabled((prev) => ({ ...prev, [t.id]: c === true }))
+                                        s.setToolboxItemEnabled(t.id, c === true)
                                       }
                                     />
                                   </td>
@@ -1486,9 +1487,7 @@ export function SoftwareStep() {
                               </ContextMenuTrigger>
                               <ContextMenuContent>
                                 <ContextMenuItem
-                                  onSelect={() =>
-                                    setLocalTbEnabled((prev) => ({ ...prev, [t.id]: !checked }))
-                                  }
+                                  onSelect={() => s.setToolboxItemEnabled(t.id, !checked)}
                                 >
                                   {checked ? '从工具箱取消勾选' : '勾选加入工具箱'}
                                 </ContextMenuItem>

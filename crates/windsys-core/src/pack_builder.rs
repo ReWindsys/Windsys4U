@@ -9,13 +9,61 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 use url::Url;
 
 pub const USER_AGENT: &str = "WindsysModernWorkflow/1.0";
+pub const CANCELLED_ERR_MSG: &str = "已取消任务。";
 static PART_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+pub fn is_cancelled(cancel: Option<&AtomicBool>) -> bool {
+    cancel.is_some_and(|c| c.load(Ordering::Acquire))
+}
+
+pub async fn wait_until_cancelled(cancel: &AtomicBool) {
+    while !cancel.load(Ordering::Acquire) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+pub async fn race_cancel<T, F>(cancel: Option<&AtomicBool>, fut: F) -> Result<T, String>
+where
+    F: std::future::Future<Output = Result<T, String>>,
+{
+    let Some(flag) = cancel else {
+        return fut.await;
+    };
+    if flag.load(Ordering::Acquire) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
+    tokio::select! {
+        biased;
+        _ = wait_until_cancelled(flag) => Err(CANCELLED_ERR_MSG.into()),
+        res = fut => res,
+    }
+}
+
+struct TempFileGuard(Option<PathBuf>);
+
+impl TempFileGuard {
+    fn new(path: PathBuf) -> Self {
+        Self(Some(path))
+    }
+
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for TempFileGuard {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
 
 fn unique_part_path(dest_path: &Path) -> PathBuf {
     let seq = PART_COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -51,6 +99,7 @@ pub fn build_http_client(proxy: Option<&str>, timeout_sec: u64) -> Result<Client
         .user_agent(USER_AGENT)
         .timeout(Duration::from_secs(timeout_sec.max(5)))
         .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
         .redirect(reqwest::redirect::Policy::limited(10));
     if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
         let px = Proxy::all(p).map_err(|e| format!("Invalid proxy '{p}': {e}"))?;
@@ -107,6 +156,7 @@ pub async fn http_get_text(
     client: &Client,
     url: &str,
     accept: Option<&str>,
+    cancel: Option<&AtomicBool>,
 ) -> Result<String, String> {
     let mut req = client.get(url);
     if let Some(a) = accept {
@@ -119,16 +169,20 @@ pub async fn http_get_text(
             }
         }
     }
-    let resp = req
-        .send()
-        .await
-        .map_err(|e| format!("HTTP GET failed for '{url}': {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {} for '{url}'", resp.status()));
-    }
-    resp.text()
-        .await
-        .map_err(|e| format!("Failed reading response body from '{url}': {e}"))
+    let url_owned = url.to_string();
+    race_cancel(cancel, async move {
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| format!("HTTP GET failed for '{url_owned}': {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {} for '{url_owned}'", resp.status()));
+        }
+        resp.text()
+            .await
+            .map_err(|e| format!("Failed reading response body from '{url_owned}': {e}"))
+    })
+    .await
 }
 
 pub async fn http_download_file(
@@ -138,12 +192,19 @@ pub async fn http_download_file(
     proxy: Option<&str>,
     timeout_sec: u64,
     retries: usize,
+    cancel: Option<&AtomicBool>,
 ) -> Result<PathBuf, String> {
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
     validate_https_download_url(url)?;
     ensure_parent_dir(dest_path)?;
     let mut last_err = String::new();
     for attempt in 1..=retries.max(1) {
-        match download_once(client, url, dest_path).await {
+        if is_cancelled(cancel) {
+            return Err(CANCELLED_ERR_MSG.into());
+        }
+        match race_cancel(cancel, download_once(client, url, dest_path)).await {
             Ok(()) => {
                 if fs::metadata(dest_path).map(|m| m.len()).unwrap_or(0) > 0 {
                     if !is_downloaded_file_not_html(dest_path) {
@@ -156,22 +217,41 @@ pub async fn http_download_file(
                 }
             }
             Err(e) => {
+                if is_cancelled(cancel) {
+                    return Err(CANCELLED_ERR_MSG.into());
+                }
                 last_err = e;
                 if attempt < retries {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    race_cancel(cancel, async {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        Ok(())
+                    })
+                    .await?;
                 }
             }
         }
     }
 
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
+
     // Fallback to curl.exe if available (writes to unique .part temp file first)
     if let Some(curl) = crate::tools::find_in_path("curl.exe") {
         let tmp_part = unique_part_path(dest_path);
-        let mut cmd = silent_command(curl);
+        let mut part_guard = TempFileGuard::new(tmp_part.clone());
+        let mut cmd = tokio::process::Command::new(curl);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(crate::tools::CREATE_NO_WINDOW);
+        }
+        cmd.kill_on_drop(true);
         cmd.args([
             "-fsSL",
             "--proto",
             "=https",
+            "--connect-timeout",
+            "15",
             "--max-time",
             &timeout_sec.to_string(),
             "-A",
@@ -183,27 +263,38 @@ pub async fn http_download_file(
             cmd.args(["-x", p]);
         }
         cmd.arg(url).stdout(Stdio::null()).stderr(Stdio::null());
-        if let Ok(status) = cmd.status() {
-            if status.success() && fs::metadata(&tmp_part).map(|m| m.len()).unwrap_or(0) > 0 {
-                // Validate magic against dest_path extension before committing
-                let valid = validate_part_magic(&tmp_part, dest_path);
-                if !valid {
-                    let _ = fs::remove_file(&tmp_part);
-                    return Err(format!(
-                        "Downloaded file for '{url}' failed binary magic validation (HTML error page or corrupted payload)."
-                    ));
+        if let Ok(mut child) = cmd.spawn() {
+            let status_res = if let Some(flag) = cancel {
+                tokio::select! {
+                    biased;
+                    _ = wait_until_cancelled(flag) => {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        return Err(CANCELLED_ERR_MSG.into());
+                    }
+                    st = child.wait() => st,
                 }
-                if dest_path.exists() {
-                    let _ = fs::remove_file(dest_path);
+            } else {
+                child.wait().await
+            };
+            if let Ok(status) = status_res {
+                if status.success() && fs::metadata(&tmp_part).map(|m| m.len()).unwrap_or(0) > 0 {
+                    // Validate magic against dest_path extension before committing
+                    let valid = validate_part_magic(&tmp_part, dest_path);
+                    if !valid {
+                        return Err(format!(
+                            "Downloaded file for '{url}' failed binary magic validation (HTML error page or corrupted payload)."
+                        ));
+                    }
+                    if dest_path.exists() {
+                        let _ = fs::remove_file(dest_path);
+                    }
+                    fs::rename(&tmp_part, dest_path).map_err(|e| e.to_string())?;
+                    part_guard.disarm();
+                    return Ok(dest_path.to_path_buf());
                 }
-                fs::rename(&tmp_part, dest_path).map_err(|e| {
-                    let _ = fs::remove_file(&tmp_part);
-                    e.to_string()
-                })?;
-                return Ok(dest_path.to_path_buf());
             }
         }
-        let _ = fs::remove_file(&tmp_part);
     }
 
     Err(format!("Failed to download '{url}': {last_err}"))
@@ -250,23 +341,17 @@ async fn download_once(client: &Client, url: &str, dest_path: &Path) -> Result<(
         return Err(format!("Redirect downgraded download to non-HTTPS URL '{}'", resp.url()));
     }
     let tmp = unique_part_path(dest_path);
-    let write_res = async {
-        let mut file = File::create(&tmp).map_err(|e| e.to_string())?;
-        let mut stream = resp.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let bytes = chunk.map_err(|e| e.to_string())?;
-            file.write_all(&bytes).map_err(|e| e.to_string())?;
-        }
-        file.flush().map_err(|e| e.to_string())?;
-        Ok::<(), String>(())
+    // Declare guard before File so cancellation drops the Windows handle before deletion.
+    let mut tmp_guard = TempFileGuard::new(tmp.clone());
+    let mut file = File::create(&tmp).map_err(|e| e.to_string())?;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk.map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
     }
-    .await;
-    if let Err(e) = write_res {
-        let _ = fs::remove_file(&tmp);
-        return Err(e);
-    }
+    file.flush().map_err(|e| e.to_string())?;
+    drop(file);
     if !validate_part_magic(&tmp, dest_path) {
-        let _ = fs::remove_file(&tmp);
         return Err(format!(
             "Downloaded file for '{url}' failed binary magic validation (HTML error page or corrupted payload)."
         ));
@@ -274,10 +359,8 @@ async fn download_once(client: &Client, url: &str, dest_path: &Path) -> Result<(
     if dest_path.exists() {
         let _ = fs::remove_file(dest_path);
     }
-    if let Err(e) = fs::rename(&tmp, dest_path) {
-        let _ = fs::remove_file(&tmp);
-        return Err(e.to_string());
-    }
+    fs::rename(&tmp, dest_path).map_err(|e| e.to_string())?;
+    tmp_guard.disarm();
     Ok(())
 }
 
@@ -294,13 +377,18 @@ pub async fn resolve_github_release_asset(
     client: &Client,
     repo: &str,
     asset_regex: &str,
+    cancel: Option<&AtomicBool>,
 ) -> Result<GitHubReleaseAsset, String> {
     let re = Regex::new(asset_regex)
         .map_err(|e| format!("Invalid assetRegex '{asset_regex}': {e}"))?;
 
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
+
     // 1. GitHub REST API first
     let api_url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    if let Ok(raw) = http_get_text(client, &api_url, Some("application/vnd.github+json")).await {
+    if let Ok(raw) = http_get_text(client, &api_url, Some("application/vnd.github+json"), cancel).await {
         if let Ok(rel) = serde_json::from_str::<Value>(&raw) {
             let tag = rel
                 .get("tag_name")
@@ -327,13 +415,20 @@ pub async fn resolve_github_release_asset(
         }
     }
 
+    if is_cancelled(cancel) {
+        return Err(CANCELLED_ERR_MSG.into());
+    }
+
     // 2. Fallback: rate-limit-free redirect -> expanded_assets/<tag>
     let latest_url = format!("https://github.com/{repo}/releases/latest");
-    let resp = client
-        .get(&latest_url)
-        .send()
-        .await
-        .map_err(|e| format!("GitHub redirect lookup failed for {repo}: {e}"))?;
+    let resp = race_cancel(cancel, async {
+        client
+            .get(&latest_url)
+            .send()
+            .await
+            .map_err(|e| format!("GitHub redirect lookup failed for {repo}: {e}"))
+    })
+    .await?;
     let final_url = resp.url().as_str().to_string();
     static TAG_RE: OnceLock<Regex> = OnceLock::new();
     let tag_re = TAG_RE.get_or_init(|| Regex::new(r"/releases/tag/([^/?#]+)").unwrap());
@@ -344,7 +439,7 @@ pub async fn resolve_github_release_asset(
     };
     let tag = percent_decode(&caps[1]);
     let exp_url = format!("https://github.com/{repo}/releases/expanded_assets/{tag}");
-    let exp_html = http_get_text(client, &exp_url, None).await?;
+    let exp_html = http_get_text(client, &exp_url, None, cancel).await?;
     let link_re = Regex::new(&format!(
         r#"href="(/{}/releases/download/[^"]+)""#,
         regex::escape(repo)
@@ -396,8 +491,9 @@ pub async fn resolve_scraped_download_url(
     page_url: &str,
     link_regex: &str,
     base_url: &str,
+    cancel: Option<&AtomicBool>,
 ) -> Result<String, String> {
-    let html = http_get_text(client, page_url, None).await?;
+    let html = http_get_text(client, page_url, None, cancel).await?;
     let re = Regex::new(&format!("(?i){link_regex}"))
         .map_err(|e| format!("Invalid linkRegex '{link_regex}': {e}"))?;
     let Some(caps) = re.captures(&html) else {
@@ -639,6 +735,64 @@ mod tests {
         assert!(!is_downloaded_file_not_html(&fake_exe));
         assert!(is_downloaded_file_not_html(&real_zip));
         assert!(is_downloaded_file_not_html(&real_exe));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn race_cancel_aborts_pending_future_promptly() {
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = std::sync::Arc::clone(&cancel);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            flag.store(true, Ordering::Release);
+        });
+        let started = std::time::Instant::now();
+        let res = race_cancel(Some(cancel.as_ref()), async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok::<(), String>(())
+        })
+        .await;
+        assert_eq!(res.unwrap_err(), CANCELLED_ERR_MSG);
+        assert!(started.elapsed() < Duration::from_millis(500));
+    }
+
+    #[test]
+    fn temp_file_guard_cleans_on_drop_and_keeps_when_disarmed() {
+        let dir = std::env::temp_dir().join(format!("ws_tfg_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let p_drop = dir.join("drop.part");
+        let p_keep = dir.join("keep.part");
+        fs::write(&p_drop, b"tmp").unwrap();
+        fs::write(&p_keep, b"ok").unwrap();
+        {
+            let _g1 = TempFileGuard::new(p_drop.clone());
+            let mut g2 = TempFileGuard::new(p_keep.clone());
+            g2.disarm();
+        }
+        assert!(!p_drop.exists());
+        assert!(p_keep.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn http_download_file_returns_cancelled_immediately_when_flag_set() {
+        let dir = std::env::temp_dir().join(format!("ws_dl_cancel_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let dest = dir.join("out.zip");
+        let client = build_http_client(None, 10).unwrap();
+        let cancel = AtomicBool::new(true);
+        let res = http_download_file(
+            &client,
+            "https://example.invalid/file.zip",
+            &dest,
+            None,
+            10,
+            2,
+            Some(&cancel),
+        )
+        .await;
+        assert_eq!(res.unwrap_err(), CANCELLED_ERR_MSG);
+        assert!(!dest.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -3,7 +3,7 @@ items:
   - id: wshub
     title: WSHub 轻量开源助手
     what: 本项目用 Tauri v2复刻的原版WSHub组件；在OOBE时展示性能面板和安装进度。安装后可查看安装版本和安装日期。。
-    recommended: 默认关闭以保持极简；若你希望展示镜像版本页与部署监控界面可开启。
+    recommended: 默认开启，在部署阶段提供可视化进度与性能面板，装机后可在系统内查看镜像版本信息；追求极简时可关闭。
     notes: 已预编译存放于 runtime/wshub/。
 
   - id: outDateWarning
