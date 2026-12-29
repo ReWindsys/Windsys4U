@@ -13,7 +13,8 @@
   <a href="#-快速开始">快速开始</a> ·
   <a href="#-内置预设对比">预设对比</a> ·
   <a href="#-常见问题">常见问题</a> ·
-  <a href="#-技术栈与仓库架构">仓库架构</a>
+  <a href="#-技术栈与仓库架构">仓库架构</a> ·
+  <a href="#-社区交流">社区交流</a>
 </p>
 
 <p>
@@ -22,6 +23,7 @@
   <img alt="Desktop UI" src="https://img.shields.io/badge/Studio-Tauri_v2_%2B_React_19-24C8D8?style=flat-square&logo=tauri&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" />
   <img alt="Tribute" src="https://img.shields.io/badge/Tribute_to-Windsys_Project_(2015--2024)-EC4899?style=flat-square&logo=heart&logoColor=white" />
+  <a href="#-社区交流"><img alt="QQ Group" src="https://img.shields.io/badge/QQ_Group-241179167-12B7F5?style=flat-square&logo=qq&logoColor=white" /></a>
 </p>
 
 </div>
@@ -278,6 +280,18 @@ GitHub 对单文件设有 `100 MB` 硬上限（`WindsysTool_Custom_X64_Pack.7z` 
 - ❌ 本项目为非盈利开源工具，不推荐完全没有重装系统经验的用户盲目修改底层策略；装机前请务必备份重要数据
 
 更多安全与贡献规范请参阅 [SECURITY.md](SECURITY.md) 与 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+---
+
+## 💬 社区交流
+
+欢迎加入 **ReWindsys Project** QQ 交流群（群号：`241179167`）一起交流定制思路、反馈兼容性问题与分享预设；涉及具体 Bug 或功能建议也欢迎提交至 [GitHub Issues](https://github.com/ReWindsys/Windsys4U/issues)。
+
+<div align="center">
+  <img src="docs/images/qq-group.jpg" width="240" alt="ReWindsys Project QQ 交流群二维码" />
+  <br />
+  <sub>ReWindsys Project · QQ 群号：<code>241179167</code></sub>
+</div>
 
 ---
 
