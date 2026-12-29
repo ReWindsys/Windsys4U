@@ -1,6 +1,6 @@
 [package]
 name = "windsys-cli"
-version = "1.1.7"
+version = "1.1.8"
 edition = "2021"
 license = "MIT"
 description = "CLI entrypoint for Windsys For You native Rust engine"

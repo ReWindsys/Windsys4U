@@ -58,24 +58,29 @@ impl OfflineHiveGuard {
             .strip_prefix(r"HKLM\")
             .unwrap_or(&self.reg_mount_key)
     }
-}
 
-impl Drop for OfflineHiveGuard {
-    fn drop(&mut self) {
+    fn unload_inner(&mut self, max_attempts: usize) -> Result<(), String> {
         if !self.loaded {
-            return;
+            return Ok(());
         }
-        self.loaded = false;
+        let delays_ms = [300u64, 500, 800, 1000, 1500];
         let mut last_err = String::new();
-        for attempt in 1..=5 {
+        for attempt in 1..=max_attempts {
             match silent_command("reg.exe")
                 .args(["unload", &self.reg_mount_key])
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
                 .output()
             {
-                Ok(out) if out.status.success() => return,
+                Ok(out) if out.status.success() => {
+                    self.loaded = false;
+                    return Ok(());
+                }
                 Ok(out) => {
+                    if !hklm_subkey_exists(self.mount_name()) {
+                        self.loaded = false;
+                        return Ok(());
+                    }
                     last_err = crate::encoding::decode_text_auto(&out.stderr)
                         .trim()
                         .to_string();
@@ -84,15 +89,54 @@ impl Drop for OfflineHiveGuard {
                     last_err = e.to_string();
                 }
             }
-            if attempt < 5 {
-                std::thread::sleep(Duration::from_millis(500));
+            if attempt < max_attempts {
+                let d = delays_ms[(attempt - 1).min(delays_ms.len() - 1)];
+                std::thread::sleep(Duration::from_millis(d));
             }
         }
-        eprintln!(
-            "WARN: Failed to unload offline registry hive '{}' after 5 attempts: {}",
-            self.reg_mount_key, last_err
-        );
+        self.loaded = false;
+        Err(format!(
+            "无法卸载离线注册表配置单元 '{}'（已重试 {max_attempts} 次）: {last_err}。请检查是否有杀毒软件或注册表编辑器占用了该挂载键。",
+            self.reg_mount_key
+        ))
     }
+
+    pub fn unload(mut self) -> Result<(), String> {
+        self.unload_inner(12)
+    }
+}
+
+impl Drop for OfflineHiveGuard {
+    fn drop(&mut self) {
+        if let Err(err) = self.unload_inner(5) {
+            eprintln!("WARN: {err}");
+        }
+    }
+}
+
+#[cfg(windows)]
+fn hklm_subkey_exists(subkey: &str) -> bool {
+    use windows_sys::Win32::Foundation::ERROR_SUCCESS;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ,
+    };
+
+    let sub_w: Vec<u16> = subkey.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut hkey: HKEY = std::ptr::null_mut();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, sub_w.as_ptr(), 0, KEY_READ, &mut hkey) == ERROR_SUCCESS
+        {
+            RegCloseKey(hkey);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn hklm_subkey_exists(_subkey: &str) -> bool {
+    false
 }
 
 pub fn set_offline_reg_value(
@@ -237,7 +281,7 @@ pub fn get_offline_windows_display_version(mount_path: &Path) -> Result<OfflineW
         display_version: read_hklm_reg_sz(&cv_sub, "DisplayVersion").unwrap_or_default(),
         current_build: read_hklm_reg_sz(&cv_sub, "CurrentBuild").unwrap_or_default(),
     };
-    drop(guard);
+    guard.unload()?;
     Ok(ver)
 }
 
@@ -265,6 +309,7 @@ pub fn apply_boot_wim_labconfig(boot_mount_path: &Path) -> Result<bool, String> 
     ] {
         set_offline_reg_value(&lab_key, name, "REG_DWORD", "1")?;
     }
+    guard.unload()?;
     Ok(true)
 }
 
@@ -328,6 +373,7 @@ pub fn apply_offline_registry_tweaks(
                 )?;
             }
         }
+        guard.unload()?;
     }
 
     // 2. SOFTWARE Hive
@@ -476,6 +522,7 @@ pub fn apply_offline_registry_tweaks(
                 set_offline_reg_value(&wu, "TargetReleaseVersionInfo", "REG_SZ", trv)?;
             }
         }
+        guard.unload()?;
     }
 
     // 3. Default User NTUSER.DAT Hive
@@ -521,6 +568,7 @@ pub fn apply_offline_registry_tweaks(
             set_offline_reg_value(&geo_key, "Nation", "REG_SZ", &nation.to_string())?;
             set_offline_reg_value(&geo_key, "Name", "REG_SZ", name)?;
         }
+        guard.unload()?;
     }
 
     Ok(())

@@ -9,3 +9,5 @@
    - 必须保持黑名单工具过滤与审计断言，以及 `Win32Calc` 的去 `.vbs` 改造。
 4. **`Test-ElevatedPipeline.ps1` 安全原则**：
    - 仅薄调用 `windsys-cli.exe test-elevated`（在 `%TEMP%\ws_elev_test_<PID>\` 下操作合成 WIM 与临时 `HKCU` 导出 Hive，绝不触碰真实镜像或原版参考 ESD）。
+5. **`Set-AppVersion.ps1` 范围约定**：
+   - 仅同步 `windsys-core`、`windsys-cli` 与 `Windsys Studio`（含 `tauri.conf.json`、`package.json`、`package-lock.json`）；不要将 `crates/windsys-deploy`（`WindsysTakeover`）或 `apps/wshub` 纳入同步滚动目标。

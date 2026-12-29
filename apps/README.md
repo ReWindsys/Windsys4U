@@ -5,7 +5,7 @@
 | 子项目 | 说明 | 输出产物 |
 | :--- | :--- | :--- |
 | [windsys-studio/](windsys-studio/) | 现代化桌面配置器（进程内嵌入 `windsys-core` Rust 引擎） | Release 分发时置于根目录 `Windsys Studio.exe`（约 7.3 MB；MSVC 静态 Release 无需 `WebView2Loader.dll`，本地 MinGW GNU 产物随附该 DLL） |
-| [wshub/](wshub/) | 忠实复刻原版界面的轻量部署监控与「关于系统」助手（替代 140 MB Electron 版） | `WSHub.exe`（约 4.00 MB，同步至 `runtime/wshub/`；MSVC 静态构建无需 `WebView2Loader.dll`，本地 MinGW GNU 产物附带） |
+| [wshub/](wshub/) | 忠实复刻原版界面的轻量部署监控（原生 Win32 + GDI+）与「关于系统」助手（替代 140 MB Electron 版） | `WSHub.exe`（约 4.04 MB，同步至 `runtime/wshub/`；MSVC 静态构建无需 `WebView2Loader.dll`，本地 MinGW GNU 产物附带） |
 
 ## 共享工具链要求
 - Node.js 22 LTS + npm

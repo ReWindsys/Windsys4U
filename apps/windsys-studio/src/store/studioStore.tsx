@@ -1753,7 +1753,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           expectedSidecar: !opts.noProfileSidecar,
           expectedEmbed: !opts.noEmbedProfile,
         });
-        notify('已在后台提权启动构建（无控制台黑框）', 'success');
+        notify('已在后台提权启动构建', 'success');
         return true;
       } catch (err) {
         const msg = String(err);

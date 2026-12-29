@@ -80,12 +80,21 @@ export function BuildStep() {
 
   const localNames = (s.catalog?.localPacks || []).map((x) => x.name);
   const localNamesLower = new Set(localNames.map((n) => n.toLowerCase()));
+  const wtPlus = s.catalog?.windsysToolsPlus;
+  const requiredPackIdSet = new Set((wtPlus?.requiredPackIds || []).map((x) => x.toLowerCase()));
+  const toolboxMasterEnabled = Boolean(
+    (p.packs.windsystool as { enabled?: boolean } | undefined)?.enabled
+  );
   const enabledPacks = (s.catalog?.packs.packs || []).filter(
     (pk) => Boolean((p.packs[pk.id] as { enabled?: boolean } | undefined)?.enabled)
   );
-  const missingCorePacks = enabledPacks
-    .filter((pk) => !localNames.some((n) => matchPackPattern(n, pk.packFilePattern, pk.defaultPackFile)))
-    .map((pk) => pk.name);
+  const missingCorePackItems = enabledPacks.filter(
+    (pk) => !localNames.some((n) => matchPackPattern(n, pk.packFilePattern, pk.defaultPackFile))
+  );
+  const missingCorePacks = missingCorePackItems.map((pk) => pk.name);
+  const missingRequiresWtPlus = missingCorePackItems.some((pk) =>
+    requiredPackIdSet.has(pk.id.toLowerCase())
+  );
   const customPackEntries = Array.isArray(p.packs.customPacks) ? p.packs.customPacks : [];
   const missingCustomPacks = customPackEntries
     .map((entry) =>
@@ -97,6 +106,11 @@ export function BuildStep() {
     .map((x) => x.label || x.file);
   const missingPackLabels = [...missingCorePacks, ...missingCustomPacks];
   const totalEnabledPacks = enabledPacks.length + customPackEntries.length;
+  const showWtPlusWarning = Boolean(
+    wtPlus &&
+      !wtPlus.installed &&
+      (toolboxMasterEnabled || enabledPacks.some((pk) => requiredPackIdSet.has(pk.id.toLowerCase())))
+  );
 
   const isStandaloneWimEsd = /\.(wim|esd)$/i.test(s.sourceImagePath.trim());
   const needsIso = Boolean(p.output.iso) && !isStandaloneWimEsd;
@@ -191,7 +205,11 @@ export function BuildStep() {
       detail:
         missingPackLabels.length === 0
           ? `全部 ${totalEnabledPacks} 个已选软件包均在本地就绪`
-          : `缺失：${missingPackLabels.join('、')}`,
+          : `缺失：${missingPackLabels.join('、')}${
+              missingRequiresWtPlus
+                ? '（需解压 WindsysTools+.zip 至根目录，或在软件页取消勾选）'
+                : ''
+            }`,
       state: missingPackLabels.length === 0 ? 'ok' : 'block',
       actionLabel: missingPackLabels.length === 0 ? undefined : '去查看',
       onAction: () => {
@@ -199,6 +217,21 @@ export function BuildStep() {
         s.setActiveView('software');
       },
     },
+    ...(showWtPlusWarning && wtPlus
+      ? [
+          {
+            key: 'windsysToolsPlus',
+            label: 'WindsysTools+ 离线补充包',
+            detail: `未覆盖 WindsysTools+.zip，缺失 ${wtPlus.missingToolboxIds.length} 项离线工具（如 AIDA64、DiskGenius、CPU-Z 等打包时将跳过），可下载解压至根目录补全`,
+            state: 'warn' as const,
+            actionLabel: '去查看',
+            onAction: () => {
+              s.setSoftwareTab('toolbox');
+              s.setActiveView('software');
+            },
+          },
+        ]
+      : []),
     {
       key: 'hostname',
       label: '主机名规则校验',

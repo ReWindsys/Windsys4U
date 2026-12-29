@@ -589,8 +589,7 @@ mod win {
             .map(|r| format!("\"{}\"", json_escape(r)))
             .unwrap_or_else(|| "null".into());
         format!(
-            "{{\"name\":\"WindsysTakeover\",\"version\":\"{}\",\"osVersion\":\"{}\",\"shouldStop\":{should_stop},\"stopReason\":{reason_json},\"systemSetupInProgress\":{},\"auditBoot\":{},\"setupShutdownRequired\":{},\"childSetupComplete\":{},\"imageState\":\"{}\",\"cmdLine\":\"{}\",\"targetsWindeploy\":{}}}",
-            json_escape(env!("CARGO_PKG_VERSION")),
+            "{{\"name\":\"WindsysTakeover\",\"osVersion\":\"{}\",\"shouldStop\":{should_stop},\"stopReason\":{reason_json},\"systemSetupInProgress\":{},\"auditBoot\":{},\"setupShutdownRequired\":{},\"childSetupComplete\":{},\"imageState\":\"{}\",\"cmdLine\":\"{}\",\"targetsWindeploy\":{}}}",
             json_escape(&snap.os_version),
             opt_u32(snap.system_setup_in_progress),
             opt_u32(snap.audit_boot),
@@ -606,17 +605,6 @@ mod win {
 #[cfg(windows)]
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    if args
-        .iter()
-        .any(|a| a.eq_ignore_ascii_case("--version") || a.eq_ignore_ascii_case("-v"))
-    {
-        let _ = std::io::Write::write_all(
-            &mut std::io::stdout(),
-            format!("WindsysTakeover {}\r\n", env!("CARGO_PKG_VERSION")).as_bytes(),
-        );
-        std::process::exit(0);
-    }
-
     if args.iter().any(|a| a.eq_ignore_ascii_case("--check")) {
         let json = win::format_check_json();
         let _ = std::io::Write::write_all(&mut std::io::stdout(), format!("{json}\r\n").as_bytes());
@@ -631,10 +619,7 @@ fn main() {
     }
 
     let os_ver = win::get_os_version();
-    win::log_line(&format!(
-        "WindsysTakeover v{} started (OS={os_ver}).",
-        env!("CARGO_PKG_VERSION")
-    ));
+    win::log_line(&format!("WindsysTakeover started (OS={os_ver})."));
 
     let exe_dir = std::env::current_exe()
         .ok()

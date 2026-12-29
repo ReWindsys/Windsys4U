@@ -5,14 +5,15 @@
 ## 仓库模块地图
 - `Build.ps1`：主构建入口（委托 `windsys-cli.exe build` 的薄 PowerShell 包装器，支持 `-IsoPath` / `-MountedDrive` / `-WimPath` / `-DryRun` / `-AutoElevate`）。
 - `Update-Packs.ps1`：下载/打包入口（委托 `windsys-cli.exe update` 的薄 PowerShell 包装器，支持 `-SkipDownload` 离线重打包）。
-- `crates/windsys-core/`：核心原生 Rust 引擎（15 个模块：编码/模板、工具探测、配置分支、Appx 反向差集、WIM XML 解析、零挂载扫描器、离线注册表、WTDR.Pack/工具箱构建、三合一导入、并发更新检查与下载替换、构建进度/ETA、完整 WIM/ESD/ISO 管道与双单向命名管道 IPC）。
+- `crates/windsys-core/`：核心原生 Rust 引擎（16 个模块：编码/模板、工具探测、配置分支、Appx 反向差集、WIM XML 解析、零挂载扫描器、离线注册表、WTDR.Pack/工具箱构建与 `WindsysTools+` 状态探测、三合一与 `WTDR.Pack`/脚本导入、自动代理探测与解析、并发更新检查与下载替换、构建进度/ETA、完整 WIM/ESD/ISO 管道含 DISM `0xC1420117` 自动恢复校验，以及双单向命名管道 IPC）。
 - `crates/windsys-cli/`：原生命令行入口 `windsys-cli.exe`（`build` / `scan` / `check-updates` / `update` / `replace-pack` / `replace-toolbox` / `import` / `tools` / `test-elevated`）。
+- `crates/windsys-deploy/`：原生 Win32 GUI 接管守护 `windsys-takeover`（输出同步至 `runtime/wtdr/WindsysTakeover.exe`，不参与 `Set-AppVersion.ps1` 同步版本号滚动，也不对外输出版本号）。
 - `deploy/`：永久保留并注入目标系统的 PowerShell 部署与桌面优化脚本。
 - `catalog/`：单一数据源 YAML 目录（`appx` / `options-help` / `tweaks` / `packs` / `toolbox`）。
 - `profiles/`：声明式构建预设 YAML（`pro-standard.yaml`、`pro-ltsc-like.yaml`）。
-- `runtime/`：Git 跟踪的核心运行二进制（单文件 < 5 MB，总计约 11.86 MB，含 `runtime/wshub/`）。
+- `runtime/`：Git 跟踪的核心运行二进制（单文件 < 5 MB，总计约 12.18 MB，含 `runtime/wshub/` 与 `runtime/wtdr/WindsysTakeover.exe`）。
 - Release 开箱即用分发布局：根目录放置 `Windsys Studio.exe` 与 `windsys-cli.exe`（MSVC 静态 Release 无需 `WebView2Loader.dll`，本地 MinGW GNU 产物随附该 DLL；均本地忽略不入 Git 源码树），`WSHub.exe` 位于 `runtime/wshub/`（MSVC 静态构建无需 `WebView2Loader.dll`，本地 MinGW GNU 产物附带）；`assets/` 仅跟踪约 5.84 MB 必需 ESD 提取基础资产（已移除 `Win32Calc_X64_Pack.7z` 跟踪）。
-- `scripts/`：启动、工具链安装、自包含资产迁移与提权管道验证脚本。
+- `scripts/`：启动、工具链安装、同步版本号（仅 Studio / CLI / Core）、自包含资产迁移与提权管道验证脚本。
 - `tests/`：非管理员双引擎（PS 5.1 / PS 7）回归测试 + Rust 工作区与 Studio 单测调用。
 - `apps/windsys-studio/`：独立 Tauri v2 桌面配置器（进程内直连 `windsys-core`，通过双单向命名管道驱动静默 UAC 提权工作进程）。
 - `apps/wshub/`：独立 Tauri v2 `WSHub.exe` 忠实复刻版。

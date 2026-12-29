@@ -29,6 +29,7 @@ use windsys_core::pack_manager::{
 use windsys_core::progress::BuildEvent;
 use windsys_core::scanner::scan_source_image_appx as core_scan_appx;
 use windsys_core::toolbox_builder::{
+    inspect_toolbox_availability, inspect_windsys_tools_plus_status,
     load_effective_toolbox_catalog, save_toolbox_selection_overlay,
 };
 use windsys_core::tools::find_workflow_tools;
@@ -390,6 +391,8 @@ fn get_catalog_bundle(state: State<'_, AppState>) -> Result<Value, String> {
     let tweaks = read_yaml_as_json(&root.join("catalog").join("tweaks-catalog.yaml"))?;
     let packs = read_yaml_as_json(&root.join("catalog").join("packs-catalog.yaml"))?;
     let toolbox = load_effective_toolbox_catalog(&root)?;
+    let toolbox_availability = inspect_toolbox_availability(&toolbox, &root);
+    let windsys_tools_plus = inspect_windsys_tools_plus_status(&packs, &toolbox, &root);
 
     let mut local_packs = Vec::new();
     let packs_dir = root.join("assets").join("packs");
@@ -438,6 +441,8 @@ fn get_catalog_bundle(state: State<'_, AppState>) -> Result<Value, String> {
         "tweaks": tweaks,
         "packs": packs,
         "toolbox": toolbox,
+        "toolboxAvailability": toolbox_availability,
+        "windsysToolsPlus": windsys_tools_plus,
         "localPacks": local_packs,
         "customPacksManifest": custom_packs_manifest,
         "tools": tools

@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
     Checks or updates the synchronized SemVer version across windsys-core, windsys-cli,
-    and Windsys Studio manifests (independent from GitHub Release CalVer tags and WSHub).
+    and Windsys Studio manifests (independent from GitHub Release CalVer tags, WSHub,
+    and WindsysTakeover).
 #>
 param(
     [string]$Version = '',
@@ -17,7 +18,6 @@ $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $TomlTargets = @(
     'crates\windsys-core\Cargo.toml',
     'crates\windsys-cli\Cargo.toml',
-    'crates\windsys-deploy\Cargo.toml',
     'apps\windsys-studio\src-tauri\Cargo.toml'
 )
 $JsonTargets = @(

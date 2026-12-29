@@ -160,6 +160,9 @@ export function SettingsView() {
   );
 
   const tools = s.catalog?.tools;
+  const wtPlus = s.catalog?.windsysToolsPlus;
+  const wtPlusUrl =
+    wtPlus?.downloadUrl || 'https://github.com/ReWindsys/Windsys4U/releases/latest';
   const proxy = s.effectiveProxyArg;
   const toolsTaskRunning = s.tasks.some(
     (t) => t.status === 'running' && (t.kind === 'update_tools' || t.kind === 'update_all')
@@ -169,8 +172,14 @@ export function SettingsView() {
     !tools?.wimlib ? 'wimlib' : null,
   ].filter((x): x is '7zip' | 'wimlib' => Boolean(x));
   const missingBlocking = Boolean(tools && (!tools.sevenZip || !tools.oscdimg));
+  const wtPlusMissing = Boolean(wtPlus && !wtPlus.installed);
   const hasAnyMissing = Boolean(
-    tools && (!tools.sevenZip || !tools.oscdimg || !tools.wimlib || !tools.wshubBuilt)
+    tools &&
+      (!tools.sevenZip ||
+        !tools.oscdimg ||
+        !tools.wimlib ||
+        !tools.wshubBuilt ||
+        wtPlusMissing)
   );
 
   const downloadTools = async (ids: string[]) => {
@@ -252,6 +261,17 @@ export function SettingsView() {
       optional: true,
       note: '目标镜像轻量开源部署组件（可选，位于 runtime/wshub/）',
     },
+    {
+      id: 'windsystoolsplus',
+      name: 'WindsysTools+ 离线补充包',
+      ok: wtPlus ? wtPlus.installed : true,
+      optional: true,
+      note: wtPlus
+        ? wtPlus.installed
+          ? `全部 ${wtPlus.totalCount} 项离线组件与工具箱便携软件已就绪`
+          : `包含 Win32Calc、DirectX 9 及 ${wtPlus.missingToolboxIds.length} 项缺失的离线便携工具（当前 ${wtPlus.presentCount}/${wtPlus.totalCount} 就绪，解压至工作流根目录覆盖 assets/ 后点击重新检测）`
+        : '正在检测离线补充包状态…',
+    },
   ];
 
   const themeOptions: Array<{ mode: ThemeMode; label: string; icon: React.ComponentType<{ className?: string }> }> = [
@@ -329,7 +349,9 @@ export function SettingsView() {
                     ? '缺少必需的核心构建工具（7-Zip 或 oscdimg），请在下方一键下载便携版或导入本地可执行文件。'
                     : !tools?.wimlib
                     ? '未检测到便携版 wimlib（约 1.4 MB）：缺失时 ESD 压缩将回退较慢的原生 DISM，建议点击「一键下载」。'
-                    : '可选组件 WSHub 未就绪，仅影响启用「WSHub 部署面板」的构建配置。'}
+                    : !tools?.wshubBuilt
+                    ? '可选组件 WSHub 未就绪，仅影响启用「WSHub 部署面板」的构建配置。'
+                    : '未完整覆盖离线补充包 WindsysTools+.zip：Win32Calc、DirectX 9 及部分离线工具箱软件缺失，解压覆盖至工作流根目录后点击「重新检测」即可解锁。'}
                 </AlertBanner>
               </div>
             )}
@@ -432,8 +454,36 @@ export function SettingsView() {
                             打开目录
                           </Button>
                         )}
+                        {tr.id === 'windsystoolsplus' && (
+                          <>
+                            <Button size="sm" variant="outline" onClick={revealWs}>
+                              <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                              打开目录
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={async () => {
+                                try {
+                                  await studioApi.openExternalUrl(wtPlusUrl);
+                                } catch (err) {
+                                  s.notify(String(err), 'danger');
+                                }
+                              }}
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              前往 Release 下载
+                            </Button>
+                          </>
+                        )}
                         <Badge variant={tr.optional ? 'warning' : 'danger'}>
-                          {tr.optional ? '推荐' : '缺失'}
+                          {tr.id === 'windsystoolsplus'
+                            ? wtPlus?.state === 'partial'
+                              ? '部分缺失'
+                              : '未安装'
+                            : tr.optional
+                            ? '推荐'
+                            : '缺失'}
                         </Badge>
                       </>
                     )}

@@ -14,6 +14,8 @@ use crate::pack_builder::{
 use crate::profiles::read_yaml_as_json;
 use crate::toolbox_builder::{
     build_custom_toolbox_pack, copy_dir_recursive, load_effective_toolbox_catalog,
+    pack_item_requires_windsys_tools_plus, resolve_toolbox_item_source,
+    toolbox_item_requires_windsys_tools_plus, WINDSYS_TOOLS_PLUS_RELEASES_URL,
 };
 use crate::tools::{get_tool_version_line, silent_command};
 use chrono::{DateTime, Local, Utc};
@@ -702,6 +704,28 @@ where
                 }
 
                 if matches!(src_type, "esd_legacy" | "esd_legacy_modernized") {
+                    if hit.is_none() && pack_item_requires_windsys_tools_plus(&meta) {
+                        let dl_url = if manual_url.is_empty() {
+                            WINDSYS_TOOLS_PLUS_RELEASES_URL.to_string()
+                        } else {
+                            manual_url
+                        };
+                        return Some(SoftwareUpdateItem {
+                            id,
+                            name,
+                            kind: "pack".into(),
+                            category: "cannot_update".into(),
+                            updatable: false,
+                            has_update: false,
+                            status: "missing".into(),
+                            reason: "缺少离线补充包 WindsysTools+.zip，请下载解压覆盖至工作流根目录，或点击手动替换".into(),
+                            local_version: local_ver,
+                            remote_version: String::new(),
+                            local_file: local_name,
+                            error: String::new(),
+                            manual_download_url: dl_url,
+                        });
+                    }
                     let reason = match src_type {
                         "esd_legacy_modernized" => "本地定制组件，无在线版本源（支持手动替换）",
                         _ => "本地静态组件，无官方在线检查源（支持手动替换）",
@@ -932,6 +956,7 @@ where
 
         let tb_stream = stream::iter(list.into_iter().map(|tool| {
             let client = client.clone();
+            let repo_root_owned = repo_root.to_path_buf();
             let cache_root = cache_root.clone();
             let versions_state = versions_state.clone();
             let cancel = Arc::clone(&cancel);
@@ -999,6 +1024,31 @@ where
                     src_type,
                     "esd_legacy" | "built_in_script" | "user_imported" | "local_runtime"
                 ) {
+                    if src_type == "esd_legacy"
+                        && toolbox_item_requires_windsys_tools_plus(&tool)
+                        && resolve_toolbox_item_source(&tool, &repo_root_owned).is_none()
+                    {
+                        let dl_url = if manual_url.is_empty() {
+                            WINDSYS_TOOLS_PLUS_RELEASES_URL.to_string()
+                        } else {
+                            manual_url
+                        };
+                        return Some(SoftwareUpdateItem {
+                            id,
+                            name,
+                            kind: "toolbox".into(),
+                            category: "cannot_update".into(),
+                            updatable: false,
+                            has_update: false,
+                            status: "missing".into(),
+                            reason: "缺少离线补充包 WindsysTools+.zip，请下载解压覆盖至工作流根目录，或点击手动替换".into(),
+                            local_version: local_ver,
+                            remote_version: String::new(),
+                            local_file: String::new(),
+                            error: String::new(),
+                            manual_download_url: dl_url,
+                        });
+                    }
                     let skip_reason = match src_type {
                         "built_in_script" => "内置开源脚本，随工作流同步更新",
                         "user_imported" => "用户手动导入项，不参与自动更新",
@@ -1024,6 +1074,30 @@ where
                     });
                 }
                 if tool.get("scrapeOnly").and_then(Value::as_bool).unwrap_or(false) {
+                    if toolbox_item_requires_windsys_tools_plus(&tool)
+                        && resolve_toolbox_item_source(&tool, &repo_root_owned).is_none()
+                    {
+                        let dl_url = if manual_url.is_empty() {
+                            WINDSYS_TOOLS_PLUS_RELEASES_URL.to_string()
+                        } else {
+                            manual_url
+                        };
+                        return Some(SoftwareUpdateItem {
+                            id,
+                            name,
+                            kind: "toolbox".into(),
+                            category: "cannot_update".into(),
+                            updatable: false,
+                            has_update: false,
+                            status: "missing".into(),
+                            reason: "缺少离线补充包 WindsysTools+.zip，请下载解压覆盖至工作流根目录，或点击手动替换".into(),
+                            local_version: local_ver,
+                            remote_version: String::new(),
+                            local_file: String::new(),
+                            error: String::new(),
+                            manual_download_url: dl_url,
+                        });
+                    }
                     return Some(SoftwareUpdateItem {
                         id,
                         name,
@@ -2902,6 +2976,52 @@ mod tests {
                 assert_eq!(it["reason"], "当前方案未勾选启用，跳过在线检查");
             }
         }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn check_updates_flags_missing_windsys_tools_plus_items() {
+        let root = std::env::temp_dir().join(format!("ws_chk_wtplus_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cat = root.join("catalog");
+        fs::create_dir_all(&cat).unwrap();
+        fs::create_dir_all(root.join(r"assets\packs")).unwrap();
+        fs::write(
+            cat.join("packs-catalog.yaml"),
+            "packs:\n- id: win32calc\n  name: Win32Calc\n  sourceType: esd_legacy_modernized\n  packFilePattern: Win32Calc_X64_Pack.7z\n  defaultPackFile: Win32Calc_X64_Pack.7z\n",
+        )
+        .unwrap();
+        fs::write(
+            cat.join("toolbox-catalog.yaml"),
+            "tools:\n- id: aida64\n  name: AIDA64\n  enabled: true\n  sourceType: esd_legacy\n  legacyRelPath: AIDA64\n",
+        )
+        .unwrap();
+
+        let res = check_updates_async(
+            &root,
+            "All",
+            &[],
+            Some(&["win32calc".to_string()]),
+            None,
+            false,
+            Arc::new(AtomicBool::new(false)),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let items = res["items"].as_array().unwrap();
+        let win32 = items.iter().find(|it| it["id"] == "win32calc").unwrap();
+        assert_eq!(win32["category"], "cannot_update");
+        assert_eq!(win32["status"], "missing");
+        assert!(win32["reason"].as_str().unwrap_or("").contains("WindsysTools+.zip"));
+        assert_eq!(win32["manualDownloadUrl"], WINDSYS_TOOLS_PLUS_RELEASES_URL);
+
+        let aida = items.iter().find(|it| it["id"] == "aida64").unwrap();
+        assert_eq!(aida["category"], "cannot_update");
+        assert_eq!(aida["status"], "missing");
+        assert!(aida["reason"].as_str().unwrap_or("").contains("WindsysTools+.zip"));
+        assert_eq!(aida["manualDownloadUrl"], WINDSYS_TOOLS_PLUS_RELEASES_URL);
+
         let _ = fs::remove_dir_all(&root);
     }
 

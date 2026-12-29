@@ -275,6 +275,27 @@ export interface ProfileData {
   };
 }
 
+export interface ToolboxItemAvailability {
+  id: string;
+  available: boolean;
+  sourceLocation: 'builtin' | 'runtime' | 'custom' | 'cache' | 'legacy' | 'missing' | string;
+  requiresWindsysToolsPlus: boolean;
+  onlineUpdatable: boolean;
+}
+
+export interface WindsysToolsPlusStatus {
+  state: 'installed' | 'partial' | 'missing' | string;
+  installed: boolean;
+  presentCount: number;
+  totalCount: number;
+  requiredPackIds: string[];
+  missingPackIds: string[];
+  missingPackNames: string[];
+  missingToolboxIds: string[];
+  missingToolboxNames: string[];
+  downloadUrl: string;
+}
+
 export interface CatalogBundle {
   repoRoot: string;
   appx: { apps: AppxItem[] };
@@ -282,6 +303,8 @@ export interface CatalogBundle {
   tweaks: { tweaks: TweakItem[]; forcedDisabledTisKeys: string[] };
   packs: { packs: PackItem[] };
   toolbox: { tools: ToolboxItem[] };
+  toolboxAvailability?: Record<string, ToolboxItemAvailability>;
+  windsysToolsPlus?: WindsysToolsPlusStatus;
   localPacks: Array<{ name: string; sizeMb: number }>;
   customPacksManifest: CustomPackManifestItem[];
   tools: {

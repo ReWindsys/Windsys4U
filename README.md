@@ -54,7 +54,7 @@
 | 维度 | Windsys Project（2015–2024，Whatk） | Windsys For You（开源工作流延续） |
 | :--- | :--- | :--- |
 | **交付形态** | 原作者自动构建后发布成品镜像（ESD / ISO） | **开源构建工作流 + 桌面端**：由用户自行导入 UUP 原版镜像本地生成 |
-| **核心引擎** | `WorkFlow` + `WimFlow`（未完整开源） | 原生 **Rust** 核心库与 CLI（`crates/windsys-core` + `windsys-cli.exe`） |
+| **核心引擎** | `WorkFlow` + `WimFlow`（未完整开源） | 原生 **Rust** 核心库、CLI 与无黑框接管守护（`crates/windsys-core` + `windsys-cli.exe` + `WindsysTakeover.exe`） |
 | **可视化配置** | 手改配置文件与 `WTDR.Pack` | **Windsys Studio**（Tauri v2 + React 19，6 步流水线 + 实时检查器） |
 | **UWP 策略** | 静态移除低使用率 UWP 列表 | **反向差集（勾选 = 保留）** + 免管理员零挂载扫描，未知新系统应用默认保留 |
 | **优化透明化** | `TIS` 开源规则 + 部分旧批处理/工具 | `TIS` 黑名单强制守卫 + 全透明 PowerShell `deploy/*.ps1`（零 `.vbs`） |
@@ -93,12 +93,15 @@
   移除“静态目录中已知且用户未勾选”的应用，未来 Windows 11 新增的未知系统组件默认安全保留。
 - 🚀 **自适应 `wimlib` 线程缩放与容错回退（`output.threads: auto`）**
   LZX 优化自动使用全部逻辑 CPU 线程；LZMS 固实 ESD 压缩（64M chunk）按 `min(CPU 线程数, floor((实时可用内存GB - 2) / 1.5))` 动态计算。
-- 🔄 **高并发更新中心 & 本地手动替换**
-  基于 `tokio` 并发探测上游软件与工具箱更新，支持拖拽或浏览本地 `.exe` / `.msi` / `.7z` 手动替换任意核心运行库或工具箱条目。
-- 🧰 **三合一本地软件导入器**
-  支持拖入或浏览 `.exe` / `.msi` / `.zip` / `.7z` / 文件夹，自动识别 Inno Setup / NSIS / MSI / InstallShield / WiX Burn 静默参数，分别支持：便携工具入箱（自动生成开始菜单 `.lnk`）、封装标准 `WTDR.Pack` 自动静默安装、或原样存入工具箱供手动安装。
+- 🔄 **高并发更新中心、自动代理与本地手动替换**
+  基于 `tokio` 并发探测上游软件与工具箱更新，无需开启代理软件 TUN 模式即可自动识别 Windows 系统代理、WinHTTP PAC 与环境变量；支持拖拽或浏览本地 `.exe` / `.msi` / `.7z` 手动替换任意核心运行库或工具箱条目；未覆盖 `WindsysTools+.zip` 时自动检测缺失项，在软件页置灰锁定离线工具并在环境设置与构建核验中给出下载覆盖指引。
+- 🧰 **三合一本地软件与 `WTDR.Pack` 导入器**
+  支持拖入或浏览 `.exe` / `.msi` / `.cmd` / `.bat` / `.ps1` / `.zip` / `.7z` / `.pack` / 文件夹，合并「导入可执行文件」与「导入自定义 WTDR.Pack」入口，自动识别 Inno Setup / NSIS / MSI / InstallShield / WiX Burn 静默参数，支持按部署期与首次进桌面期分组的拖拽排序与上下调序。
+- 🛡️ **DISM 卸载提交加固与离线 Hive 显式校验**
+  工作与挂载目录自动关闭内容索引属性，离线注册表 `OfflineHiveGuard` 显式重试卸载并校验键消失；遇杀毒或索引占用触发 DISM `0xC1420117` 时自动重试、清理残留挂载并用 `wimlib verify` 或 `DISM /Get-WimInfo` 复核提交完整性。
 - 🎨 **开源透明组件替代闭源遗产**
-  - [`apps/wshub/`](apps/wshub/)：基于 **Tauri v2** 忠实复刻的 `WSHub.exe`
+  - [`apps/wshub/`](apps/wshub/)：基于 **Tauri v2**（部署期纯原生 Win32 + GDI+ 渲染，桌面「关于系统」使用 WebView2）忠实复刻的 `WSHub.exe`
+  - [`crates/windsys-deploy/`](crates/windsys-deploy/)：原生 Win32 GUI 接管守护 `WindsysTakeover.exe`（解决 Windows 11 26H2+ 部署结束阶段可能卡住不进 OOBE 的问题）
 - 🧠 **面向现代 Win11 的贴心细节**
   - 智能电源计划 `auto`：台式机 S3 自动启用卓越性能，笔记本 S0ix / AMD 双 CCD X3D 保持平衡；
   - 离线禁用 `Windows Recall`、禁用 `BitLocker` 自动设备加密、双端 `LabConfig` 硬件检查绕过、`OOBE\BypassNRO`、原生 `sudo inline` 模式；
@@ -214,14 +217,14 @@ sudo .\windsys-cli.exe test-elevated
 
 | 模块路径 | 职责说明 | 文档 |
 | :--- | :--- | :--- |
-| `crates/` | 原生 Rust 核心库 `windsys-core`（15 模块）与命令行入口 `windsys-cli` | [README](crates/README.md) · [AGENTS](crates/AGENTS.md) |
-| `apps/windsys-studio/` | **子项目 #1**：Tauri v2 桌面配置器（6 步流水线 + 更新中心 + 三合一导入） | [README](apps/windsys-studio/README.md) · [AGENTS](apps/windsys-studio/AGENTS.md) |
-| `apps/wshub/` | **子项目 #2**：Tauri v2 忠实复刻版 `WSHub.exe`（4 MB，零 VBS） | [README](apps/wshub/README.md) · [AGENTS](apps/wshub/AGENTS.md) |
+| `crates/` | 原生 Rust 核心库 `windsys-core`（16 模块）、命令行入口 `windsys-cli` 与接管守护 `windsys-deploy` | [README](crates/README.md) · [AGENTS](crates/AGENTS.md) |
+| `apps/windsys-studio/` | **子项目 #1**：Tauri v2 桌面配置器（6 步流水线 + 更新中心 + 自动代理 + 缺失补充包检测） | [README](apps/windsys-studio/README.md) · [AGENTS](apps/windsys-studio/AGENTS.md) |
+| `apps/wshub/` | **子项目 #2**：Tauri v2 忠实复刻版 `WSHub.exe`（约 4.04 MB，零 VBS，部署期原生 Win32 + GDI+） | [README](apps/wshub/README.md) · [AGENTS](apps/wshub/AGENTS.md) |
 | `deploy/` | 永久注入目标系统的部署/桌面优化脚本与开源 `Show-OutDateWarning.ps1` | [README](deploy/README.md) · [AGENTS](deploy/AGENTS.md) |
 | `catalog/` | 单一数据源元数据目录（5 份 YAML：`appx` / `options-help` / `tweaks` / `packs` / `toolbox`） | [README](catalog/README.md) · [AGENTS](catalog/AGENTS.md) |
 | `profiles/` | 只读内置预设（`pro-standard`、`pro-ltsc-like`）与本地分支说明 | [README](profiles/README.md) · [AGENTS](profiles/AGENTS.md) |
-| `runtime/` | Git 跟踪的轻量核心运行组件（12 文件，共 `11.86 MB`，最大单文件 `4.00 MB`） | [README](runtime/README.md) · [AGENTS](runtime/AGENTS.md) |
-| `scripts/` | 启动、工具链安装、自包含 ESD 迁移、Release 附件打包与提权自测脚本 | [README](scripts/README.md) · [AGENTS](scripts/AGENTS.md) |
+| `runtime/` | Git 跟踪的轻量核心运行组件（共约 `12.18 MB`，最大单文件 `4.04 MB`，含 `WindsysTakeover.exe`） | [README](runtime/README.md) · [AGENTS](runtime/AGENTS.md) |
+| `scripts/` | 启动、工具链安装、自包含 ESD 迁移、同步版本号、Release 附件打包与提权自测脚本 | [README](scripts/README.md) · [AGENTS](scripts/AGENTS.md) |
 | `tests/` | 非管理员双引擎（PS 5.1 / PS 7）回归测试套件 | [README](tests/README.md) · [AGENTS](tests/AGENTS.md) |
 | `docs/design/` | Windsys Studio UI/UX 设计归档与设计系统规范 | [README](docs/design/README.md) |
 | `.github/` | GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml) / [release.yml](.github/workflows/release.yml)）与 Issue/PR 模板 | [WORKFLOWS](.github/WORKFLOWS.md) · [AGENTS](.github/AGENTS.md) |
@@ -248,7 +251,7 @@ sudo .\windsys-cli.exe test-elevated
 <summary><strong>Q3：为什么仓库里没有直接提交 `WindsysTool` 整包、Chrome 或旧版便携工具箱？</strong></summary>
 
 GitHub 对单文件设有 `100 MB` 硬上限（`WindsysTool_Custom_X64_Pack.7z` 约 `237 MB`、`Chrome_Standalone_X64_Pack.7z` 约 `159 MB`）。因此：
-- Git 源码树仅跟踪体积小且必需的基础资产（`runtime/` 约 `11.86 MB` + `assets/` 下约 `5.84 MB` 的 `Notepad_Open`、`UserDirChanger`、`Intel_RST_VMD_Legacy`、`DriveLetterNote.exe`、`DnsClear.bat`）；含微软版权文件的 `Win32Calc_X64_Pack.7z` 不入 Git 源码树；
+- Git 源码树仅跟踪体积小且必需的基础资产（`runtime/` 约 `12.18 MB` + `assets/` 下约 `5.84 MB` 的 `Notepad_Open`、`UserDirChanger`、`Intel_RST_VMD_Legacy`、`DriveLetterNote.exe`、`DnsClear.bat`）；含微软版权文件的 `Win32Calc_X64_Pack.7z` 不入 Git 源码树；
 - [`scripts/Pack-WindsysToolsPlus.ps1`](scripts/Pack-WindsysToolsPlus.ps1) 会将无法自动在线获取的离线工具、防抓取组件、Legacy 工具包以及 `DirectX 9` / `Win32Calc` 统一打包为 **`WindsysTools+`** `.zip` 补充包（默认包含全部 24 项本地离线工具，也可加 `-OfflineOnly` 仅打包 `esd_legacy` / `scrapeOnly: true` 条目）；解压到核心包根目录即可直接补全。
 
 </details>

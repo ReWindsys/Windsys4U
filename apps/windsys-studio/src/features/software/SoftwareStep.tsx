@@ -165,6 +165,26 @@ export function SoftwareStep() {
   const localPacks = s.catalog?.localPacks || [];
   const customManifest = s.catalog?.customPacksManifest || [];
   const tools = s.catalog?.toolbox.tools || [];
+  const wtPlus = s.catalog?.windsysToolsPlus;
+  const wtPlusMissing = Boolean(wtPlus && !wtPlus.installed);
+  const wtPlusUrl =
+    wtPlus?.downloadUrl || 'https://github.com/ReWindsys/Windsys4U/releases/latest';
+  const requiredPackIdSet = React.useMemo(
+    () => new Set((wtPlus?.requiredPackIds || []).map((x) => x.toLowerCase())),
+    [wtPlus?.requiredPackIds]
+  );
+  const toolboxAvailMap = s.catalog?.toolboxAvailability;
+  const getToolAvail = React.useCallback(
+    (t: ToolboxItem) => toolboxAvailMap?.[t.id],
+    [toolboxAvailMap]
+  );
+  const isToolLockedByMissingWtPlus = React.useCallback(
+    (t: ToolboxItem) => {
+      const av = toolboxAvailMap?.[t.id];
+      return Boolean(av && !av.available && av.requiresWindsysToolsPlus);
+    },
+    [toolboxAvailMap]
+  );
 
   const [selectedPackKey, setSelectedPackKey] = React.useState<string | null>(null);
   const [selectedToolId, setSelectedToolId] = React.useState<string | null>(null);
@@ -193,8 +213,11 @@ export function SoftwareStep() {
   }, [selectedToolId, tools]);
 
   const enabledToolCount = React.useMemo(
-    () => tools.filter((t) => Boolean(s.toolboxEnabledMap[t.id])).length,
-    [tools, s.toolboxEnabledMap]
+    () =>
+      tools.filter(
+        (t) => !isToolLockedByMissingWtPlus(t) && Boolean(s.toolboxEnabledMap[t.id])
+      ).length,
+    [isToolLockedByMissingWtPlus, tools, s.toolboxEnabledMap]
   );
   const toolboxMasterEnabled = Boolean((p?.packs.windsystool as { enabled?: boolean } | undefined)?.enabled);
   const setToolboxMasterEnabled = (checked: boolean) =>
@@ -255,13 +278,16 @@ export function SoftwareStep() {
           setSelectedToolId(filteredTools[Math.max(0, idx <= 0 ? 0 : idx - 1)].id);
         } else if (e.key === ' ' && selectedToolId) {
           e.preventDefault();
-          s.setToolboxItemEnabled(selectedToolId, !s.toolboxEnabledMap[selectedToolId]);
+          const targetTool = filteredTools.find((x) => x.id === selectedToolId);
+          if (targetTool && !isToolLockedByMissingWtPlus(targetTool)) {
+            s.setToolboxItemEnabled(selectedToolId, !s.toolboxEnabledMap[selectedToolId]);
+          }
         }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [filteredTools, p, packs, s, selectedPackId, selectedPackKey, selectedToolId]);
+  }, [filteredTools, isToolLockedByMissingWtPlus, p, packs, s, selectedPackId, selectedPackKey, selectedToolId]);
 
   const orderedEnabledPacks = React.useMemo<OrderedPackItem[]>(() => {
     if (!p) return [];
@@ -711,6 +737,13 @@ export function SoftwareStep() {
   const renderPackBadge = (pk: PackItem, hit?: { name: string; sizeMb: number }) => {
     const st = getPackStatus(pk.id);
     if (st?.status === 'update_failed') return <Badge variant="danger">更新失败</Badge>;
+    if (!hit && requiredPackIdSet.has(pk.id.toLowerCase())) {
+      return (
+        <Badge variant="warning" className="whitespace-nowrap">
+          需 WindsysTools+
+        </Badge>
+      );
+    }
     if (st?.hasUpdate) return <Badge variant="warning">有可用更新</Badge>;
     if (st?.status === 'check_failed') return <Badge variant="danger">检测失败</Badge>;
     if (st?.category === 'skipped' && hit) return <Badge variant="neutral">已跳过</Badge>;
@@ -721,11 +754,27 @@ export function SoftwareStep() {
 
   const renderToolBadge = (t: ToolboxItem) => {
     const st = getToolStatus(t.id);
+    const av = getToolAvail(t);
+    const locked = Boolean(av && !av.available && av.requiresWindsysToolsPlus);
     if (st?.status === 'update_failed') return <Badge variant="danger">更新失败</Badge>;
+    if (locked) {
+      return (
+        <Badge variant="warning" className="whitespace-nowrap">
+          需 WindsysTools+
+        </Badge>
+      );
+    }
     if (st?.hasUpdate) return <Badge variant="warning">有可用更新</Badge>;
     if (st?.status === 'check_failed') return <Badge variant="danger">检测失败</Badge>;
     if (st?.category === 'cannot_update') return <Badge variant="warning">无法自动更新</Badge>;
     if (st?.status === 'up_to_date') return <Badge variant="success">已是最新</Badge>;
+    if (av && !av.available && av.onlineUpdatable) {
+      return (
+        <Badge variant="neutral" className="whitespace-nowrap">
+          待在线下载
+        </Badge>
+      );
+    }
     if (t.sourceType === 'user_imported') {
       return (
         <Badge variant="success">
@@ -734,6 +783,13 @@ export function SoftwareStep() {
       );
     }
     if (t.sourceType === 'built_in_script') return <Badge variant="info">内置脚本</Badge>;
+    if (av?.sourceLocation === 'cache') {
+      return (
+        <Badge variant="success" className="whitespace-nowrap">
+          已缓存
+        </Badge>
+      );
+    }
     return <Badge variant="neutral">本地内置</Badge>;
   };
 
@@ -924,6 +980,45 @@ export function SoftwareStep() {
               </div>
             </div>
 
+            {wtPlusMissing && wtPlus && (
+              <div className="px-3.5 pt-2.5">
+                <AlertBanner
+                  tone="warning"
+                  title={
+                    wtPlus.state === 'partial'
+                      ? 'WindsysTools+ 离线补充包不完整'
+                      : '未检测到 WindsysTools+ 离线补充包'
+                  }
+                  action={
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          try {
+                            await studioApi.openExternalUrl(wtPlusUrl);
+                          } catch (err) {
+                            s.notify(String(err), 'danger');
+                          }
+                        }}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        打开 Release 下载页
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => s.reloadCatalog()}>
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        重新检测
+                      </Button>
+                    </div>
+                  }
+                >
+                  当前缺少 {wtPlus.missingPackIds.length} 个离线核心包与{' '}
+                  {wtPlus.missingToolboxIds.length} 项离线工具（{wtPlus.presentCount}/
+                  {wtPlus.totalCount} 就绪）。请下载 <code>WindsysTools+.zip</code> 并直接解压覆盖至工作流根目录以补全 <code>assets/</code>。
+                </AlertBanner>
+              </div>
+            )}
+
             <CollapsibleGroup title="核心软件与运行库" count={packs.length} defaultOpen>
               <table className="w-full table-fixed border-collapse text-left text-[12.5px]">
                 <tbody className="divide-y divide-border/70">
@@ -994,7 +1089,7 @@ export function SoftwareStep() {
                             <td className="hidden w-[96px] px-2 text-right font-mono text-[11px] text-fg-muted tabular-nums lg:table-cell">
                               {hit ? formatSizeMb(hit.sizeMb) : '—'}
                             </td>
-                            <td className="w-[100px] pr-3.5 pl-2 text-right">
+                            <td className="w-[132px] pr-3.5 pl-2 text-right">
                               {renderPackBadge(pk, hit)}
                             </td>
                           </tr>
@@ -1141,7 +1236,7 @@ export function SoftwareStep() {
                               <td className="hidden w-[96px] px-2 text-right font-mono text-[11px] text-fg-muted tabular-nums lg:table-cell">
                                 {localHit ? formatSizeMb(localHit.sizeMb) : '缺失'}
                               </td>
-                              <td className="w-[100px] pr-3.5 pl-2 text-right">
+                              <td className="w-[132px] pr-3.5 pl-2 text-right">
                                 <Badge variant={localHit ? 'success' : 'danger'}>
                                   {localHit ? '已就绪' : '文件缺失'}
                                 </Badge>
@@ -1439,6 +1534,44 @@ export function SoftwareStep() {
               </div>
             )}
 
+            {wtPlusMissing && wtPlus && wtPlus.missingToolboxIds.length > 0 && (
+              <div className="px-3.5 pt-2.5">
+                <AlertBanner
+                  tone="warning"
+                  title={
+                    wtPlus.state === 'partial'
+                      ? '部分离线工具尚未补齐'
+                      : '未检测到 WindsysTools+ 离线补充包'
+                  }
+                  action={
+                    <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={async () => {
+                          try {
+                            await studioApi.openExternalUrl(wtPlusUrl);
+                          } catch (err) {
+                            s.notify(String(err), 'danger');
+                          }
+                        }}
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                        打开 Release 下载页
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => s.reloadCatalog()}>
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        重新检测
+                      </Button>
+                    </div>
+                  }
+                >
+                  缺失的 {wtPlus.missingToolboxIds.length} 项离线工具已置灰锁定（解压{' '}
+                  <code>WindsysTools+.zip</code> 至工作流根目录或手动替换文件后恢复可选）；可在线下载的工具仍可正常勾选。
+                </AlertBanner>
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto">
               {CAT_ORDER.map((cat) => {
                 const items = filteredTools.filter(
@@ -1452,7 +1585,8 @@ export function SoftwareStep() {
                         {items.map((t: ToolboxItem) => {
                           const isSel = selectedToolId === t.id;
                           const isCustom = t.sourceType === 'user_imported';
-                          const checked = Boolean(s.toolboxEnabledMap[t.id]);
+                          const locked = isToolLockedByMissingWtPlus(t);
+                          const checked = !locked && Boolean(s.toolboxEnabledMap[t.id]);
                           const st = getToolStatus(t.id);
                           return (
                             <ContextMenu key={t.id}>
@@ -1462,34 +1596,64 @@ export function SoftwareStep() {
                                   onClick={() => setSelectedToolId(t.id)}
                                   className={cn(
                                     'h-9 cursor-pointer transition-colors duration-100',
-                                    isSel ? 'bg-selected' : 'hover:bg-hover/55'
+                                    isSel
+                                      ? 'bg-selected'
+                                      : locked
+                                      ? 'bg-subtle/35 hover:bg-hover/40'
+                                      : 'hover:bg-hover/55'
                                   )}
                                 >
                                   <td className="w-10 px-3 text-center" onClick={(e) => e.stopPropagation()}>
                                     <Checkbox
                                       checked={checked}
-                                      aria-label={`启用 ${t.name}`}
-                                      onCheckedChange={(c) =>
-                                        s.setToolboxItemEnabled(t.id, c === true)
+                                      disabled={locked}
+                                      aria-label={
+                                        locked
+                                          ? `${t.name}，缺少 WindsysTools+，暂不可勾选`
+                                          : `启用 ${t.name}`
                                       }
+                                      onCheckedChange={(c) => {
+                                        if (!locked) {
+                                          s.setToolboxItemEnabled(t.id, c === true);
+                                        }
+                                      }}
                                     />
                                   </td>
-                                  <td className="min-w-[160px] px-2 font-medium text-fg">
+                                  <td
+                                    className={cn(
+                                      'min-w-[160px] px-2 font-medium',
+                                      locked ? 'text-fg-muted opacity-75' : 'text-fg'
+                                    )}
+                                  >
                                     <span className="truncate block">{t.name}</span>
                                   </td>
-                                  <td className="hidden max-w-[180px] truncate px-2 font-mono text-[11px] text-fg-muted lg:table-cell">
+                                  <td
+                                    className={cn(
+                                      'hidden max-w-[180px] truncate px-2 font-mono text-[11px] text-fg-muted lg:table-cell',
+                                      locked && 'opacity-75'
+                                    )}
+                                  >
                                     {t.targetExe || '—'}
                                   </td>
-                                  <td className="w-[116px] pr-3.5 pl-2 text-right">
+                                  <td className="w-[132px] pr-3.5 pl-2 text-right">
                                     {renderToolBadge(t)}
                                   </td>
                                 </tr>
                               </ContextMenuTrigger>
                               <ContextMenuContent>
                                 <ContextMenuItem
-                                  onSelect={() => s.setToolboxItemEnabled(t.id, !checked)}
+                                  disabled={locked}
+                                  onSelect={() => {
+                                    if (!locked) {
+                                      s.setToolboxItemEnabled(t.id, !checked);
+                                    }
+                                  }}
                                 >
-                                  {checked ? '从工具箱取消勾选' : '勾选加入工具箱'}
+                                  {locked
+                                    ? '缺少 WindsysTools+，暂不可勾选'
+                                    : checked
+                                    ? '从工具箱取消勾选'
+                                    : '勾选加入工具箱'}
                                 </ContextMenuItem>
                                 {isToolOnlineUpdatable(t) && (
                                   <ContextMenuItem
@@ -1581,6 +1745,32 @@ export function SoftwareStep() {
                   <p className="text-[12.5px] leading-relaxed text-fg-secondary">
                     {selectedPack.description}
                   </p>
+
+                  {!hit && requiredPackIdSet.has(selectedPack.id.toLowerCase()) && (
+                    <AlertBanner tone="warning" title="需离线补充包 WindsysTools+">
+                      <div className="flex flex-col gap-2">
+                        <span>
+                          该组件包含在 <code>WindsysTools+.zip</code> 中，请下载解压覆盖至工作流根目录，或点击下方「替换安装文件…」手动导入。
+                        </span>
+                        <div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              try {
+                                await studioApi.openExternalUrl(wtPlusUrl);
+                              } catch (err) {
+                                s.notify(String(err), 'danger');
+                              }
+                            }}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            打开 Release 下载页
+                          </Button>
+                        </div>
+                      </div>
+                    </AlertBanner>
+                  )}
 
                   {st?.status === 'update_failed' && (
                     <AlertBanner
@@ -1900,6 +2090,44 @@ export function SoftwareStep() {
                   <p className="text-[12.5px] leading-relaxed text-fg-secondary">
                     {selectedTool.description}
                   </p>
+
+                  {isToolLockedByMissingWtPlus(selectedTool) && (
+                    <AlertBanner tone="warning" title="需离线补充包 WindsysTools+">
+                      <div className="flex flex-col gap-2">
+                        <span>
+                          本地未检测到该离线工具文件。请下载 <code>WindsysTools+.zip</code> 解压覆盖至工作流根目录，或点击下方「手动替换文件 / 目录…」补齐后即可勾选启用。
+                        </span>
+                        <div>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={async () => {
+                              try {
+                                await studioApi.openExternalUrl(wtPlusUrl);
+                              } catch (err) {
+                                s.notify(String(err), 'danger');
+                              }
+                            }}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            打开 Release 下载页
+                          </Button>
+                        </div>
+                      </div>
+                    </AlertBanner>
+                  )}
+
+                  {(() => {
+                    const av = getToolAvail(selectedTool);
+                    if (!av || av.available || !av.onlineUpdatable || av.requiresWindsysToolsPlus) {
+                      return null;
+                    }
+                    return (
+                      <AlertBanner tone="info" title="尚未下载缓存">
+                        本地暂无缓存文件，可勾选后点击「在线更新此项」自动拉取最新便携版。
+                      </AlertBanner>
+                    );
+                  })()}
 
                   {st?.status === 'update_failed' && (
                     <AlertBanner

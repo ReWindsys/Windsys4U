@@ -159,7 +159,7 @@ if (Test-Path -LiteralPath $takeoverExe) {
     $tkOk = $false
     try {
         $tkObj = $tkOut | ConvertFrom-Json
-        $tkOk = ($tkp.ExitCode -eq 0 -and $tkObj.name -eq 'WindsysTakeover' -and ($tkObj.version -match '^\d+\.\d+\.\d+') -and -not [string]::IsNullOrWhiteSpace($tkObj.osVersion) -and $tkObj.shouldStop -eq $true)
+        $tkOk = ($tkp.ExitCode -eq 0 -and $tkObj.name -eq 'WindsysTakeover' -and ($null -eq $tkObj.PSObject.Properties['version']) -and -not [string]::IsNullOrWhiteSpace($tkObj.osVersion) -and $tkObj.shouldStop -eq $true)
     } catch { }
     Assert-True $tkOk 'WindsysTakeover.exe --check returns valid JSON with shouldStop=true' $tkOut
 }

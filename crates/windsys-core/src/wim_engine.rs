@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,27 +272,333 @@ fn clear_readonly_recursive(path: &Path) {
     }
 }
 
+#[cfg(windows)]
+fn mark_dir_not_content_indexed(path: &Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+        INVALID_FILE_ATTRIBUTES,
+    };
+
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        let attrs = GetFileAttributesW(wide.as_ptr());
+        if attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_NOT_CONTENT_INDEXED) == 0 {
+            let _ = SetFileAttributesW(wide.as_ptr(), attrs | FILE_ATTRIBUTE_NOT_CONTENT_INDEXED);
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn mark_dir_not_content_indexed(_path: &Path) {}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WimMountRegEntry {
+    pub mount_path: String,
+    pub wim_path: String,
+    pub status: u32,
+}
+
+fn normalize_win_path_key(raw: &str) -> String {
+    let stripped = strip_win_verbatim_prefix(Path::new(raw.trim()));
+    stripped
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_ascii_lowercase()
+}
+
+pub fn parse_wimmount_registry_output(text: &str) -> Vec<WimMountRegEntry> {
+    let mut entries = Vec::new();
+    let mut cur_mount = String::new();
+    let mut cur_wim = String::new();
+    let mut cur_status: Option<u32> = None;
+
+    let flush = |m: &mut String, w: &mut String, s: &mut Option<u32>, out: &mut Vec<WimMountRegEntry>| {
+        if !m.is_empty() {
+            out.push(WimMountRegEntry {
+                mount_path: std::mem::take(m),
+                wim_path: std::mem::take(w),
+                status: s.take().unwrap_or(0),
+            });
+        } else {
+            m.clear();
+            w.clear();
+            *s = None;
+        }
+    };
+
+    for line in text.lines() {
+        let t = line.trim();
+        if t.is_empty() {
+            continue;
+        }
+        if t.starts_with("HKEY_") {
+            flush(&mut cur_mount, &mut cur_wim, &mut cur_status, &mut entries);
+            continue;
+        }
+        if let Some(idx) = t.find("REG_SZ") {
+            let name = t[..idx].trim();
+            let val = t[idx + "REG_SZ".len()..].trim();
+            if name.eq_ignore_ascii_case("Mount Path") {
+                cur_mount = val.to_string();
+            } else if name.eq_ignore_ascii_case("WIM Path") {
+                cur_wim = val.to_string();
+            }
+        } else if let Some(idx) = t.find("REG_DWORD") {
+            let name = t[..idx].trim();
+            let raw_val = t[idx + "REG_DWORD".len()..].trim();
+            if name.eq_ignore_ascii_case("Status") {
+                let parsed = if let Some(hex) = raw_val
+                    .strip_prefix("0x")
+                    .or_else(|| raw_val.strip_prefix("0X"))
+                {
+                    u32::from_str_radix(hex.trim(), 16).ok()
+                } else {
+                    raw_val.parse::<u32>().ok()
+                };
+                cur_status = parsed;
+            }
+        }
+    }
+    flush(&mut cur_mount, &mut cur_wim, &mut cur_status, &mut entries);
+    entries
+}
+
+fn list_wimmount_entries() -> Vec<WimMountRegEntry> {
+    let Ok(out) = silent_command("reg.exe")
+        .args(["query", r"HKLM\SOFTWARE\Microsoft\WIMMount\Mounted Images", "/s"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+    let text = crate::encoding::decode_text_auto(&out.stdout);
+    parse_wimmount_registry_output(&text)
+}
+
+fn query_wimmount_status(mount_dir: &Path) -> Option<u32> {
+    let target = normalize_win_path_key(&strip_win_verbatim_prefix(mount_dir));
+    list_wimmount_entries()
+        .into_iter()
+        .find(|e| normalize_win_path_key(&e.mount_path) == target)
+        .map(|e| e.status)
+}
+
+fn run_dism_cleanup_wim(dism: &Path) -> bool {
+    silent_command(dism)
+        .arg("/Cleanup-Wim")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+fn cleanup_stale_wim_mounts_if_needed<F>(dism: &Path, on_event: &mut F)
+where
+    F: FnMut(BuildEvent),
+{
+    let stale: Vec<WimMountRegEntry> = list_wimmount_entries()
+        .into_iter()
+        .filter(|e| e.status == 3)
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    log_out(
+        on_event,
+        &format!(
+            "  >> Detected {} stale invalid WIM mount(s); running DISM /Cleanup-Wim...",
+            stale.len()
+        ),
+    );
+    let _ = run_dism_cleanup_wim(dism);
+}
+
+pub fn is_dism_file_in_use_exit(code: i32, stdout: &str, stderr: &str) -> bool {
+    if matches!(code, -1052638953 | -1052638948 | 32 | -2147024864) {
+        return true;
+    }
+    let low_out = stdout.to_ascii_lowercase();
+    let low_err = stderr.to_ascii_lowercase();
+    low_out.contains("0xc1420117")
+        || low_out.contains("0xc142011c")
+        || low_err.contains("0xc1420117")
+        || low_err.contains("0xc142011c")
+}
+
+fn sleep_cancellable(ms: u64, cancel: &Arc<AtomicBool>) -> bool {
+    let mut elapsed = 0u64;
+    while elapsed < ms {
+        if cancel.load(Ordering::Relaxed) {
+            return true;
+        }
+        let step = (ms - elapsed).min(250);
+        std::thread::sleep(Duration::from_millis(step));
+        elapsed += step;
+    }
+    cancel.load(Ordering::Relaxed)
+}
+
+pub fn verify_committed_wim(
+    wim_path: &Path,
+    wim_index: u32,
+    wimlib_path: Option<&Path>,
+    dism_path: &Path,
+    sentinel: Option<(&str, &[u8])>,
+    mounted_at: SystemTime,
+    dism_stdout: &str,
+) -> Result<(), String> {
+    if !wim_path.is_file() {
+        return Err(format!("目标 WIM 文件不存在: {}", wim_path.display()));
+    }
+    let min_mtime = mounted_at
+        .checked_sub(Duration::from_secs(2))
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+
+    if let Some(wl) = wimlib_path {
+        let ver_out = silent_command(wl)
+            .args(["verify", &strip_win_verbatim_prefix(wim_path)])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("无法启动 wimlib verify: {e}"))?;
+        if !ver_out.status.success() {
+            let err_txt = crate::encoding::decode_text_auto(&ver_out.stderr);
+            return Err(format!(
+                "wimlib verify 校验失败 (exit {:?}): {}",
+                ver_out.status.code(),
+                err_txt.trim()
+            ));
+        }
+
+        if let Some((wim_rel, expected)) = sentinel {
+            let ex_out = silent_command(wl)
+                .args([
+                    "extract",
+                    &strip_win_verbatim_prefix(wim_path),
+                    &wim_index.to_string(),
+                    wim_rel,
+                    "--to-stdout",
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .output()
+                .map_err(|e| format!("无法启动 wimlib extract 校验提交文件: {e}"))?;
+            if !ex_out.status.success() {
+                let err_txt = crate::encoding::decode_text_auto(&ex_out.stderr);
+                return Err(format!(
+                    "wimlib 提取校验文件 '{wim_rel}' 失败 (exit {:?}): {}",
+                    ex_out.status.code(),
+                    err_txt.trim()
+                ));
+            }
+            if ex_out.stdout.as_slice() != expected {
+                return Err(format!(
+                    "WIM 内校验文件 '{wim_rel}' 与本次提交内容不一致（{} != {} 字节）",
+                    ex_out.stdout.len(),
+                    expected.len()
+                ));
+            }
+        } else {
+            let mtime = fs::metadata(wim_path)
+                .and_then(|m| m.modified())
+                .map_err(|e| format!("无法读取 WIM 修改时间: {e}"))?;
+            if mtime < min_mtime {
+                return Err("WIM 文件修改时间未在挂载后更新，提交可能未落盘。".into());
+            }
+        }
+        Ok(())
+    } else {
+        let info_out = silent_command(dism_path)
+            .args([
+                "/Get-WimInfo",
+                &format!("/WimFile:{}", strip_win_verbatim_prefix(wim_path)),
+                &format!("/Index:{wim_index}"),
+            ])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("无法启动 DISM /Get-WimInfo: {e}"))?;
+        if !info_out.status.success() {
+            return Err(format!(
+                "DISM /Get-WimInfo 校验失败 (exit {:?})",
+                info_out.status.code()
+            ));
+        }
+        let mtime = fs::metadata(wim_path)
+            .and_then(|m| m.modified())
+            .map_err(|e| format!("无法读取 WIM 修改时间: {e}"))?;
+        if mtime < min_mtime {
+            return Err("WIM 文件修改时间未在挂载后更新，提交可能未落盘。".into());
+        }
+        if !dism_stdout.contains("100.0%") {
+            return Err("DISM 提交输出未达到 100.0%，无法确认提交已完成。".into());
+        }
+        Ok(())
+    }
+}
+
 struct DismMountGuard {
     dism_path: PathBuf,
     mount_dir: PathBuf,
+    wim_path: PathBuf,
+    wim_index: u32,
+    wimlib_path: Option<PathBuf>,
+    mounted_at: SystemTime,
     mounted: bool,
 }
 
 impl DismMountGuard {
-    fn new(dism_path: PathBuf, mount_dir: PathBuf) -> Self {
+    fn new(
+        dism_path: PathBuf,
+        mount_dir: PathBuf,
+        wim_path: PathBuf,
+        wim_index: u32,
+        wimlib_path: Option<PathBuf>,
+    ) -> Self {
         Self {
             dism_path,
             mount_dir,
+            wim_path,
+            wim_index,
+            wimlib_path,
+            mounted_at: SystemTime::now(),
             mounted: true,
         }
     }
 
+    fn discard_and_cleanup(&mut self) {
+        if !self.mounted {
+            return;
+        }
+        self.mounted = false;
+        let st = silent_command(&self.dism_path)
+            .args([
+                "/Unmount-Image",
+                &format!("/MountDir:{}", strip_win_verbatim_prefix(&self.mount_dir)),
+                "/Discard",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        if !st.map(|s| s.success()).unwrap_or(false) {
+            let _ = run_dism_cleanup_wim(&self.dism_path);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn unmount_commit<F>(
         &mut self,
         tracker: Option<&mut BuildProgressTracker>,
         stage_key: &str,
         sub_start: f64,
         sub_end: f64,
+        verify_sentinel: Option<(&str, &[u8])>,
         cancel: &Arc<AtomicBool>,
         on_event: &mut F,
     ) -> Result<(), String>
@@ -301,14 +608,21 @@ impl DismMountGuard {
         if !self.mounted {
             return Ok(());
         }
-        let args = vec![
+        if sleep_cancellable(1500, cancel) {
+            self.discard_and_cleanup();
+            return Err("构建已中止。".into());
+        }
+
+        let mount_str = strip_win_verbatim_prefix(&self.mount_dir);
+        let commit_args = vec![
             "/Unmount-Image".into(),
-            format!("/MountDir:{}", strip_win_verbatim_prefix(&self.mount_dir)),
+            format!("/MountDir:{mount_str}"),
             "/Commit".into(),
         ];
+
         let r = run_tracked_command(
             &self.dism_path,
-            &args,
+            &commit_args,
             None,
             tracker,
             stage_key,
@@ -319,41 +633,138 @@ impl DismMountGuard {
             cancel,
             on_event,
         )?;
-        self.mounted = false;
-        if r.exit_code != 0 {
-            let _ = silent_command(&self.dism_path)
-                .args([
-                    "/Unmount-Image",
-                    &format!("/MountDir:{}", strip_win_verbatim_prefix(&self.mount_dir)),
-                    "/Discard",
-                ])
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
-            return Err(format!(
-                "DISM /Unmount-Image /Commit failed (exit {}). Stale mount was discarded.",
-                r.exit_code
-            ));
+        if r.cancelled {
+            self.discard_and_cleanup();
+            return Err("构建已中止。".into());
         }
-        Ok(())
+        if r.exit_code == 0 {
+            self.mounted = false;
+            return Ok(());
+        }
+
+        let first_stdout = r.stdout_tail.clone();
+        let mut last_code = r.exit_code;
+        let mut last_detail = format_cmd_error("DISM /Unmount-Image /Commit", &r);
+        log_err(
+            on_event,
+            &format!(
+                "  WARN: {last_detail} (hex=0x{:08X})",
+                last_code as u32
+            ),
+        );
+
+        if is_dism_file_in_use_exit(r.exit_code, &r.stdout_tail, &r.stderr) {
+            let retry_delays_ms = [3000u64, 6000, 10000];
+            let mut st_now = query_wimmount_status(&self.mount_dir);
+            for (idx, delay_ms) in retry_delays_ms.iter().enumerate() {
+                if matches!(st_now, Some(3) | None) {
+                    break;
+                }
+                log_out(
+                    on_event,
+                    &format!(
+                        "  >> Mount directory busy (WIMMount Status={:?}); waiting {}s before retry {}/{}...",
+                        st_now,
+                        delay_ms / 1000,
+                        idx + 1,
+                        retry_delays_ms.len()
+                    ),
+                );
+                if sleep_cancellable(*delay_ms, cancel) {
+                    self.discard_and_cleanup();
+                    return Err("构建已中止。".into());
+                }
+                if st_now == Some(2) {
+                    log_out(on_event, "  >> WIMMount Status=NeedsRemount; running DISM /Remount-Image...");
+                    let _ = silent_command(&self.dism_path)
+                        .args(["/Remount-Image", &format!("/MountDir:{mount_str}")])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .status();
+                }
+                let rr = run_tracked_command(
+                    &self.dism_path,
+                    &commit_args,
+                    None,
+                    None,
+                    "",
+                    0.0,
+                    0.0,
+                    "DISM 重试提交并卸载",
+                    false,
+                    cancel,
+                    on_event,
+                )?;
+                if rr.cancelled {
+                    self.discard_and_cleanup();
+                    return Err("构建已中止。".into());
+                }
+                if rr.exit_code == 0 {
+                    self.mounted = false;
+                    return Ok(());
+                }
+                last_code = rr.exit_code;
+                last_detail = format_cmd_error("DISM /Unmount-Image /Commit retry", &rr);
+                st_now = query_wimmount_status(&self.mount_dir);
+            }
+
+            if matches!(st_now, Some(3) | None) {
+                log_out(
+                    on_event,
+                    "  >> DISM commit reached unmount cleanup with 0xC1420117; cleaning stale mount and verifying WIM integrity...",
+                );
+                for cleanup_try in 1..=3 {
+                    let _ = run_dism_cleanup_wim(&self.dism_path);
+                    let _ = fs::remove_dir_all(&self.mount_dir);
+                    if query_wimmount_status(&self.mount_dir) != Some(0) {
+                        break;
+                    }
+                    if cleanup_try < 3 && sleep_cancellable(2000, cancel) {
+                        self.discard_and_cleanup();
+                        return Err("构建已中止。".into());
+                    }
+                }
+                if query_wimmount_status(&self.mount_dir) != Some(0) {
+                    match verify_committed_wim(
+                        &self.wim_path,
+                        self.wim_index,
+                        self.wimlib_path.as_deref(),
+                        &self.dism_path,
+                        verify_sentinel,
+                        self.mounted_at,
+                        &first_stdout,
+                    ) {
+                        Ok(()) => {
+                            log_out(
+                                on_event,
+                                "  OK: WIM 完整性及本次提交文件校验通过，残留挂载点已清理，继续后续构建。",
+                            );
+                            self.mounted = false;
+                            return Ok(());
+                        }
+                        Err(verr) => {
+                            log_err(
+                                on_event,
+                                &format!("  ERROR: 提交后 WIM 完整性校验未通过: {verr}"),
+                            );
+                            last_detail = format!("{last_detail} | {verr}");
+                        }
+                    }
+                }
+            }
+        }
+
+        self.discard_and_cleanup();
+        Err(format!(
+            "DISM /Unmount-Image /Commit 失败（退出码 {last_code} / 0x{:08X}）：{last_detail}。提示：常见原因为 Windows Defender / 杀毒实时扫描、资源管理器或搜索索引占用了挂载目录，建议将工作目录加入排除项后重试。",
+            last_code as u32
+        ))
     }
 }
 
 impl Drop for DismMountGuard {
     fn drop(&mut self) {
-        if !self.mounted {
-            return;
-        }
-        self.mounted = false;
-        let _ = silent_command(&self.dism_path)
-            .args([
-                "/Unmount-Image",
-                &format!("/MountDir:{}", strip_win_verbatim_prefix(&self.mount_dir)),
-                "/Discard",
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        self.discard_and_cleanup();
     }
 }
 
@@ -826,6 +1237,7 @@ where
         PathBuf::from(resolve_normalized_dir_path(&req.work_dir, Some(&repo_root)))
     };
     fs::create_dir_all(&work_dir).map_err(|e| format!("Failed creating WorkDir: {e}"))?;
+    mark_dir_not_content_indexed(&work_dir);
 
     let preflight_plan = compute_output_stage_plan(&profile, has_iso_input, tools.has_wimlib());
     let wk_vol = volume_key(&work_dir);
@@ -1014,7 +1426,25 @@ where
 
     if !req.keep_work_dir && work_dir.exists() {
         log_out(&mut on_event, &format!("  >> Cleaning working directory {} ...", work_dir.display()));
-        let _ = fs::remove_dir_all(&work_dir);
+        let mut cleaned = false;
+        for attempt in 1..=3 {
+            if fs::remove_dir_all(&work_dir).is_ok() || !work_dir.exists() {
+                cleaned = true;
+                break;
+            }
+            if attempt < 3 {
+                std::thread::sleep(Duration::from_millis(1000));
+            }
+        }
+        if !cleaned {
+            log_err(
+                &mut on_event,
+                &format!(
+                    "  WARN: 工作目录 '{}' 部分文件仍被占用，未能完全清理，可稍后手动删除。",
+                    work_dir.display()
+                ),
+            );
+        }
     }
 
     match build_res {
@@ -1198,6 +1628,8 @@ where
         let _ = fs::remove_file(&temp_out_wim);
     }
     fs::create_dir_all(&mount_dir).map_err(|e| e.to_string())?;
+    mark_dir_not_content_indexed(&mount_dir);
+    cleanup_stale_wim_mounts_if_needed(dism, on_event);
 
     let runtime_dir = repo_root.join("runtime");
     let drv_raw = get_str(profile, &["drivers", "path"]);
@@ -1242,7 +1674,13 @@ where
     if r_mnt.exit_code != 0 {
         return Err(format!("DISM mount failed (exit {})", r_mnt.exit_code));
     }
-    let mut mount_guard = DismMountGuard::new(dism.to_path_buf(), mount_dir.clone());
+    let mut mount_guard = DismMountGuard::new(
+        dism.to_path_buf(),
+        mount_dir.clone(),
+        working_wim.clone(),
+        1,
+        tools.wimlib_path.clone(),
+    );
     tracker.update("mount", 100.0, "工作 WIM 挂载完成", true, on_event);
 
     let off_ver = get_offline_windows_display_version(&mount_dir)?;
@@ -1587,13 +2025,21 @@ where
     if any_non_inherit {
         // Commit the common layer BEFORE overlaying v1.dir so independent (inherit=false) volumes
         // start from a clean common base without Volume 1's per-volume files.
-        mount_guard.unmount_commit(Some(tracker), "commit", 0.0, 50.0, cancel, on_event)?;
+        let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\ModernOpt\config.json")).ok();
+        let sentinel = sentinel_bytes
+            .as_deref()
+            .map(|b| (r"\Windsys_Setup\ModernOpt\config.json", b));
+        mount_guard.unmount_commit(Some(tracker), "commit", 0.0, 50.0, sentinel, cancel, on_event)?;
         if tools.wimlib_path.is_none() {
             fs::copy(&working_wim, &clean_base_wim).map_err(|e| e.to_string())?;
         }
     } else {
         copy_dir_recursive(&v1.dir, &mount_dir)?;
-        mount_guard.unmount_commit(Some(tracker), "commit", 0.0, 55.0, cancel, on_event)?;
+        let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\WTDR\WTDR_Config.ini")).ok();
+        let sentinel = sentinel_bytes
+            .as_deref()
+            .map(|b| (r"\Windsys_Setup\WTDR\WTDR_Config.ini", b));
+        mount_guard.unmount_commit(Some(tracker), "commit", 0.0, 55.0, sentinel, cancel, on_event)?;
     }
 
     let v1_end = if volumes.len() > 1 { 80.0 } else { 100.0 };
@@ -1654,9 +2100,19 @@ where
             if r_m1.exit_code != 0 {
                 return Err(format_cmd_error("DISM remount for Volume 1 failed", &r_m1));
             }
-            let mut g1 = DismMountGuard::new(dism.to_path_buf(), mount_dir.clone());
+            let mut g1 = DismMountGuard::new(
+                dism.to_path_buf(),
+                mount_dir.clone(),
+                working_wim.clone(),
+                1,
+                tools.wimlib_path.clone(),
+            );
             copy_dir_recursive(&v1.dir, &mount_dir)?;
-            g1.unmount_commit(Some(tracker), "commit", 56.0, 62.0, cancel, on_event)?;
+            let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\WTDR\WTDR_Config.ini")).ok();
+            let sentinel = sentinel_bytes
+                .as_deref()
+                .map(|b| (r"\Windsys_Setup\WTDR\WTDR_Config.ini", b));
+            g1.unmount_commit(Some(tracker), "commit", 56.0, 62.0, sentinel, cancel, on_event)?;
         }
         let r_v1 = run_tracked_command(
             dism,
@@ -1788,9 +2244,19 @@ where
                     &r_m,
                 ));
             }
-            let mut guard_vi = DismMountGuard::new(dism.to_path_buf(), mount_dir.clone());
+            let mut guard_vi = DismMountGuard::new(
+                dism.to_path_buf(),
+                mount_dir.clone(),
+                working_wim.clone(),
+                1,
+                tools.wimlib_path.clone(),
+            );
             copy_dir_recursive(&vol.dir, &mount_dir)?;
-            guard_vi.unmount_commit(Some(tracker), "commit", mid1, mid2, cancel, on_event)?;
+            let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\WTDR\WTDR_Config.ini")).ok();
+            let sentinel = sentinel_bytes
+                .as_deref()
+                .map(|b| (r"\Windsys_Setup\WTDR\WTDR_Config.ini", b));
+            guard_vi.unmount_commit(Some(tracker), "commit", mid1, mid2, sentinel, cancel, on_event)?;
             let r_ex = run_tracked_command(
                 dism,
                 &[
@@ -2078,6 +2544,7 @@ where
                     && drivers_dir.as_deref().is_some_and(has_any_inf));
             if boot_wim.is_file() && need_boot_patch {
                 fs::create_dir_all(&boot_mount_dir).map_err(|e| e.to_string())?;
+                mark_dir_not_content_indexed(&boot_mount_dir);
                 log_out(on_event, "  >> Patching boot.wim Index 2 (LabConfig + storage drivers)...");
                 let r_bm = run_tracked_command(
                     dism,
@@ -2103,7 +2570,13 @@ where
                 if r_bm.exit_code != 0 {
                     return Err(format!("DISM mount boot.wim Index 2 failed (exit {})", r_bm.exit_code));
                 }
-                let mut boot_guard = DismMountGuard::new(dism.to_path_buf(), boot_mount_dir.clone());
+                let mut boot_guard = DismMountGuard::new(
+                    dism.to_path_buf(),
+                    boot_mount_dir.clone(),
+                    boot_wim.clone(),
+                    2,
+                    tools.wimlib_path.clone(),
+                );
                 if get_bool(profile, &["bypass", "hardwareChecks"], false) {
                     if apply_boot_wim_labconfig(&boot_mount_dir)? {
                         log_out(on_event, "  OK Injected LabConfig hardware bypasses into boot.wim Index 2.");
@@ -2145,7 +2618,7 @@ where
                         }
                     }
                 }
-                boot_guard.unmount_commit(Some(tracker), "iso", 25.0, 35.0, cancel, on_event)?;
+                boot_guard.unmount_commit(Some(tracker), "iso", 25.0, 35.0, None, cancel, on_event)?;
             }
 
             if get_bool(profile, &["drivers", "copyToIso"], false) {
@@ -2378,7 +2851,13 @@ pub fn run_elevated_self_test(
         if !st_mnt.success() {
             return Err("DISM mount failed".into());
         }
-        let mut guard = DismMountGuard::new(dism.clone(), mount_dir.clone());
+        let mut guard = DismMountGuard::new(
+            dism.clone(),
+            mount_dir.clone(),
+            src_wim.clone(),
+            1,
+            Some(wimlib.clone()),
+        );
 
         let off_ver = get_offline_windows_display_version(&mount_dir)?;
         rep.check(
@@ -2404,6 +2883,7 @@ pub fn run_elevated_self_test(
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Control\BitLocker"), "PreventDeviceEncryption") == Some(1), "SYSTEM BitLocker PreventDeviceEncryption=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Setup\LabConfig"), "BypassTPMCheck") == Some(1), "SYSTEM LabConfig BypassTPMCheck=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile"), "EnableFirewall") == Some(0), "SYSTEM Firewall DomainProfile EnableFirewall=0", "");
+            g.unload()?;
         }
         {
             let g = OfflineHiveGuard::load(&mount_dir.join(r"Windows\System32\config\SOFTWARE"), &format!("WF_CHK_SW_{pid}"))?;
@@ -2414,11 +2894,13 @@ pub fn run_elevated_self_test(
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Policies\System"), "FilterAdministratorToken") == Some(1), "SOFTWARE FilterAdministratorToken=1", "");
             let trv = read_hklm_reg_sz(&format!(r"{m}\Policies\Microsoft\Windows\WindowsUpdate"), "TargetReleaseVersionInfo").unwrap_or_default();
             rep.check(trv == "26H2", "SOFTWARE LikeLTSC TargetReleaseVersionInfo=26H2", &trv);
+            g.unload()?;
         }
         {
             let g = OfflineHiveGuard::load(&mount_dir.join(r"Users\Default\NTUSER.DAT"), &format!("WF_CHK_USR_{pid}"))?;
             let m = g.mount_name();
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "HideFileExt") == Some(0), "NTUSER.DAT HideFileExt=0", "");
+            g.unload()?;
         }
 
         let tweaks_cat = read_yaml_as_json(&repo_root.join(r"catalog\tweaks-catalog.yaml"))?;
@@ -2437,8 +2919,12 @@ pub fn run_elevated_self_test(
         let v1 = &rendered.volumes[0];
         let v2 = &rendered.volumes[1];
         copy_dir_recursive(&v1.dir, &mount_dir)?;
+        let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\WTDR\WTDR_Config.ini")).ok();
+        let sentinel = sentinel_bytes
+            .as_deref()
+            .map(|b| (r"\Windsys_Setup\WTDR\WTDR_Config.ini", b));
         let cancel = Arc::new(AtomicBool::new(false));
-        guard.unmount_commit(None, "", 0.0, 0.0, &cancel, &mut |_| {})?;
+        guard.unmount_commit(None, "", 0.0, 0.0, sentinel, &cancel, &mut |_| {})?;
         rep.check(true, "DISM /Unmount-Image /Commit succeeded", "");
 
         let st1 = silent_command(&wimlib).args(["export", &strip_win_verbatim_prefix(&src_wim), "1", &strip_win_verbatim_prefix(&out_wim), &v1.name, &v1.description, "--compress=LZX"]).status().map_err(|e| e.to_string())?;
@@ -2594,5 +3080,110 @@ mod tests {
         assert_eq!(next_wimlib_esd_retry_threads(2, 46), Some(1));
         assert_eq!(next_wimlib_esd_retry_threads(1, 46), None);
         assert_eq!(next_wimlib_esd_retry_threads(4, 0), None);
+    }
+
+    #[test]
+    fn parses_wimmount_registry_entries_and_normalizes_paths() {
+        let sample = "\r\n\
+HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\WIMMount\\Mounted Images\\8c13de63-10b4-4502-90dd-1e185df142b0\r\n\
+    Status    REG_DWORD    0x3\r\n\
+    Mount Path    REG_SZ    D:\\t4u\\work\\build_20261229_093635\\_mount\r\n\
+    WIM Path    REG_SZ    D:\\t4u\\work\\build_20261229_093635\\_source_install.wim\r\n\
+\r\n\
+HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\WIMMount\\Mounted Images\\11111111-2222-3333-4444-555555555555\r\n\
+    Status    REG_DWORD    0\r\n\
+    Mount Path    REG_SZ    C:\\Work\\mount\\\r\n\
+    WIM Path    REG_SZ    C:\\Work\\install.wim\r\n";
+        let entries = parse_wimmount_registry_output(sample);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].status, 3);
+        assert_eq!(
+            normalize_win_path_key(&entries[0].mount_path),
+            r"d:\t4u\work\build_20261229_093635\_mount"
+        );
+        assert_eq!(entries[1].status, 0);
+        assert_eq!(
+            normalize_win_path_key(r"\\?\c:/work/mount/"),
+            normalize_win_path_key(&entries[1].mount_path)
+        );
+    }
+
+    #[test]
+    fn detects_dism_file_in_use_exit_codes() {
+        assert!(is_dism_file_in_use_exit(-1052638953, "", ""));
+        assert!(is_dism_file_in_use_exit(-1052638948, "", ""));
+        assert!(is_dism_file_in_use_exit(32, "", ""));
+        assert!(is_dism_file_in_use_exit(-2147024864, "", ""));
+        assert!(is_dism_file_in_use_exit(1, "hr:0xC1420117", ""));
+        assert!(is_dism_file_in_use_exit(1, "", "error 0xc142011c"));
+        assert!(!is_dism_file_in_use_exit(0, "", ""));
+        assert!(!is_dism_file_in_use_exit(2, "file not found", ""));
+    }
+
+    #[test]
+    fn verifies_committed_wim_sentinel_and_rejects_mismatch() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..");
+        let tools = find_workflow_tools(&repo_root);
+        let (Some(wimlib), Some(dism)) = (tools.wimlib_path, tools.dism_path) else {
+            return;
+        };
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ws_ver_wim_{nanos}"));
+        let src = dir.join("src");
+        let wim = dir.join("test.wim");
+        fs::create_dir_all(src.join(r"Windsys_Setup\WTDR")).unwrap();
+        let expected = b"[General]\r\nTest=OK\r\n";
+        fs::write(src.join(r"Windsys_Setup\WTDR\WTDR_Config.ini"), expected).unwrap();
+
+        let cap = silent_command(&wimlib)
+            .args([
+                "capture",
+                &strip_win_verbatim_prefix(&src),
+                &strip_win_verbatim_prefix(&wim),
+                "TestVol",
+                "--no-acls",
+            ])
+            .status()
+            .unwrap();
+        assert!(cap.success());
+
+        assert!(verify_committed_wim(
+            &wim,
+            1,
+            Some(&wimlib),
+            &dism,
+            Some((r"\Windsys_Setup\WTDR\WTDR_Config.ini", expected)),
+            SystemTime::now(),
+            "",
+        )
+        .is_ok());
+
+        assert!(verify_committed_wim(
+            &wim,
+            1,
+            Some(&wimlib),
+            &dism,
+            Some((r"\Windsys_Setup\WTDR\WTDR_Config.ini", b"WRONG")),
+            SystemTime::now(),
+            "",
+        )
+        .is_err());
+
+        fs::write(&wim, b"corrupt-wim-bytes").unwrap();
+        assert!(verify_committed_wim(
+            &wim,
+            1,
+            Some(&wimlib),
+            &dism,
+            Some((r"\Windsys_Setup\WTDR\WTDR_Config.ini", expected)),
+            SystemTime::now(),
+            "",
+        )
+        .is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
