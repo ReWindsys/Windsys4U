@@ -1472,9 +1472,21 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           }
         }
       } catch (err) {
+        const errText = String(err);
+        const isRateLimit = /频率限制|rate limit|HTTP 403|HTTP 429/i.test(errText);
         setAppUpdateStatus('error');
-        setAppUpdateError(String(err));
-        if (opts?.silent) {
+        setAppUpdateError(errText);
+        if (isRateLimit) {
+          if (opts?.silent) {
+            notify('程序更新检查触发 GitHub 频次限制，请稍后在设置中重试', 'warning', {
+              durationMs: 6000,
+            });
+          } else {
+            notify('检查程序更新失败，GitHub 频次已达上限，请稍后重试', 'warning', {
+              durationMs: 5500,
+            });
+          }
+        } else if (opts?.silent) {
           notify('无法检查程序更新，GitHub 访问受限，可在设置中配置代理', 'warning', {
             durationMs: 7000,
             action: { label: '代理设置', onClick: () => setActiveView('settings') },

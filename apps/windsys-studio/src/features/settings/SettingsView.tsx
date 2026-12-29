@@ -779,7 +779,11 @@ export function SettingsView() {
                   <Badge variant="success">已是最新版本</Badge>
                 )}
                 {s.appUpdateStatus === 'error' && (
-                  <Badge variant="warning">访问受限</Badge>
+                  <Badge variant="warning">
+                    {/频率限制|rate limit|HTTP 403|HTTP 429/i.test(s.appUpdateError || '')
+                      ? '频次受限'
+                      : '访问受限'}
+                  </Badge>
                 )}
               </div>
               <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -818,7 +822,9 @@ export function SettingsView() {
             )}
             {s.appUpdateStatus === 'error' && (
               <div className="text-[11.5px] text-fg-muted">
-                无法连接 GitHub 获取更新，可在上方「网络代理」中配置代理后点击「检查更新」重试。
+                {/频率限制|rate limit|HTTP 403|HTTP 429/i.test(s.appUpdateError || '')
+                  ? 'GitHub 接口触发频率限制，请稍后点击「检查更新」重试。'
+                  : '无法连接 GitHub 获取更新，可在上方「网络代理」中配置代理后点击「检查更新」重试。'}
               </div>
             )}
             <div className="border-t border-border pt-2 text-[11.5px] text-fg-muted">
