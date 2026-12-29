@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import type {
+  AppUpdateInfo,
   BuildProgressSnapshot,
   CatalogBundle,
   ImageAppxScanResult,
@@ -40,6 +41,8 @@ export const studioApi = {
     invoke<void>('open_external_url', { url }),
   detectProxyStatus: (args?: { mode?: ProxyMode; manualProxy?: string }) =>
     invoke<ProxyDiagnostics>('detect_proxy_status', args ?? {}),
+  checkAppUpdate: (proxy?: string) =>
+    invoke<AppUpdateInfo>('check_app_update', { proxy }),
   checkSoftwareUpdates: (args: {
     scope: 'Packs' | 'Toolbox' | 'All';
     only?: string[];

@@ -918,6 +918,15 @@ pub fn render_tis_config(profile: &Value, tweaks_catalog: &Value) -> String {
     format!("{}\r\n", lines.join("\r\n"))
 }
 
+pub const EEA_LINKED_TWEAK_IDS: &[&str] = &[
+    "disableLockScreenWidgets",
+    "disableSearchHighlights",
+    "disableWindowsBackup",
+    "disableScoobe",
+    "disableStartAccountNotifications",
+    "hideExplorerCloudRecommendations",
+];
+
 pub fn render_modernopt_config_json(
     profile: &Value,
     tweaks_catalog: &Value,
@@ -957,6 +966,7 @@ pub fn render_modernopt_config_json(
     };
     let build_date = Local::now().format("%Y-%m-%d").to_string();
 
+    let eea_enabled = get_bool(profile, &["eeaRegion", "enabled"], false);
     let mut tweaks_map = serde_json::Map::new();
     for (k, fb) in [
         ("defender", "enabled"),
@@ -984,6 +994,9 @@ pub fn render_modernopt_config_json(
         ("disableAppAiFeatures", false),
         ("disablePhoneLinkInStart", false),
         ("disableSettingsHomeAndAds", false),
+        ("disableLockScreenWidgets", true),
+        ("disableSearchHighlights", true),
+        ("disableWindowsBackup", false),
         ("disableReservedStorage", false),
         ("disableHibernate", false),
         ("disableStartupDelay", true),
@@ -995,6 +1008,8 @@ pub fn render_modernopt_config_json(
         ("disableAdsAndTips", true),
         ("disablePrivacyExperience", true),
         ("disableSiufFeedback", true),
+        ("disableScoobe", true),
+        ("disableStartAccountNotifications", true),
         ("runOOSU10", false),
         ("newShortcutNoSuffix", true),
         ("hideQuickAccessRecent", true),
@@ -1006,6 +1021,7 @@ pub fn render_modernopt_config_json(
         ("disableStickyKeys", true),
         ("disableMouseAcceleration", false),
         ("hideExplorerGallery", false),
+        ("hideExplorerCloudRecommendations", true),
         ("hideDuplicateRemovableDrives", true),
         ("enableClipboardHistory", false),
         ("hideTaskView", false),
@@ -1013,10 +1029,12 @@ pub fn render_modernopt_config_json(
         ("disableDeliveryOptimization", true),
         ("excludeDriverUpdates", false),
     ] {
-        tweaks_map.insert(
-            k.to_string(),
-            Value::Bool(resolve_tweak_bool(st, tweaks_catalog, k, fb)),
-        );
+        let val = if eea_enabled && EEA_LINKED_TWEAK_IDS.contains(&k) {
+            true
+        } else {
+            resolve_tweak_bool(st, tweaks_catalog, k, fb)
+        };
+        tweaks_map.insert(k.to_string(), Value::Bool(val));
     }
 
     let obj = json!({
@@ -1426,6 +1444,12 @@ mod tests {
         assert_eq!(mo["tweaks"]["disableAppAiFeatures"], false);
         assert_eq!(mo["tweaks"]["disablePhoneLinkInStart"], false);
         assert_eq!(mo["tweaks"]["disableSettingsHomeAndAds"], false);
+        assert_eq!(mo["tweaks"]["disableLockScreenWidgets"], true);
+        assert_eq!(mo["tweaks"]["disableSearchHighlights"], true);
+        assert_eq!(mo["tweaks"]["disableWindowsBackup"], true);
+        assert_eq!(mo["tweaks"]["disableScoobe"], true);
+        assert_eq!(mo["tweaks"]["disableStartAccountNotifications"], true);
+        assert_eq!(mo["tweaks"]["hideExplorerCloudRecommendations"], true);
         assert_eq!(mo["tweaks"]["disableGameDvr"], false);
         assert_eq!(mo["tweaks"]["disableFastStartup"], false);
         assert_eq!(mo["tweaks"]["disableModernStandbyNet"], false);
@@ -1438,6 +1462,67 @@ mod tests {
         assert_eq!(mo["tweaks"]["disableDeliveryOptimization"], true);
         assert_eq!(mo["tweaks"]["excludeDriverUpdates"], false);
         assert!(mo["tweaks"].get("disableBackgroundApps").is_none());
+
+        // Explicit false overrides must stay forced true when EEA is enabled
+        let eea_override_prof = json!({
+            "meta": { "code": "Eea", "version": "261230" },
+            "eeaRegion": { "enabled": true, "country": "de" },
+            "securityAndTweaks": {
+                "disableLockScreenWidgets": false,
+                "disableSearchHighlights": false,
+                "disableWindowsBackup": false,
+                "disableScoobe": false,
+                "disableStartAccountNotifications": false,
+                "hideExplorerCloudRecommendations": false
+            }
+        });
+        let mo_eea_raw =
+            render_modernopt_config_json(&eea_override_prof, &real_tcat, "26H2", "Eea", "261230")
+                .unwrap();
+        let mo_eea: Value = serde_json::from_str(&mo_eea_raw).unwrap();
+        for id in EEA_LINKED_TWEAK_IDS {
+            assert_eq!(
+                mo_eea["tweaks"][*id], true,
+                "Expected EEA-linked tweak {id} forced true when EEA enabled"
+            );
+        }
+
+        // When EEA is disabled, defaults and explicit user overrides are respected freely
+        let non_eea_def_prof = json!({
+            "meta": { "code": "NoEea", "version": "261230" },
+            "eeaRegion": { "enabled": false, "country": "de" },
+            "securityAndTweaks": {}
+        });
+        let mo_off_def: Value = serde_json::from_str(
+            &render_modernopt_config_json(&non_eea_def_prof, &real_tcat, "26H2", "NoEea", "261230")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(mo_off_def["tweaks"]["disableLockScreenWidgets"], true);
+        assert_eq!(mo_off_def["tweaks"]["disableSearchHighlights"], true);
+        assert_eq!(mo_off_def["tweaks"]["disableWindowsBackup"], false);
+        assert_eq!(mo_off_def["tweaks"]["disableScoobe"], true);
+        assert_eq!(mo_off_def["tweaks"]["disableStartAccountNotifications"], true);
+        assert_eq!(mo_off_def["tweaks"]["hideExplorerCloudRecommendations"], true);
+
+        let non_eea_ovr_prof = json!({
+            "meta": { "code": "NoEeaOvr", "version": "261230" },
+            "eeaRegion": { "enabled": false, "country": "de" },
+            "securityAndTweaks": { "disableScoobe": false, "disableWindowsBackup": true }
+        });
+        let mo_off_ovr: Value = serde_json::from_str(
+            &render_modernopt_config_json(
+                &non_eea_ovr_prof,
+                &real_tcat,
+                "26H2",
+                "NoEeaOvr",
+                "261230",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(mo_off_ovr["tweaks"]["disableScoobe"], false);
+        assert_eq!(mo_off_ovr["tweaks"]["disableWindowsBackup"], true);
     }
 
     #[test]

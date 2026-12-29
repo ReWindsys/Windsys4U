@@ -93,6 +93,9 @@ securityAndTweaks:
   disableAppAiFeatures: false
   disablePhoneLinkInStart: false
   disableSettingsHomeAndAds: false
+  disableLockScreenWidgets: true
+  disableSearchHighlights: true
+  disableWindowsBackup: false
   disableExecuteRiskWarn: true
   disableRemoteRegistry: true
   disableAutoRun: true
@@ -109,6 +112,8 @@ securityAndTweaks:
   disableAdsAndTips: true
   disablePrivacyExperience: true
   disableSiufFeedback: true
+  disableScoobe: true
+  disableStartAccountNotifications: true
   runOOSU10: false
   showFileExt: true
   openExplorerThisPC: true
@@ -131,6 +136,7 @@ securityAndTweaks:
   disableStickyKeys: true
   disableMouseAcceleration: false
   hideExplorerGallery: false
+  hideExplorerCloudRecommendations: true
   hideDuplicateRemovableDrives: true
   enableClipboardHistory: false
   taskbarAlign: default

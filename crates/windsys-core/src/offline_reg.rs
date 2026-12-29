@@ -485,6 +485,19 @@ pub fn apply_offline_registry_tweaks(
         resolve_tweak_bool(st, tweaks_catalog, "disablePhoneLinkInStart", false);
     let disable_settings_home =
         resolve_tweak_bool(st, tweaks_catalog, "disableSettingsHomeAndAds", false);
+    let eea_enabled = get_bool(profile, &["eeaRegion", "enabled"], false);
+    let disable_lock_widgets =
+        eea_enabled || resolve_tweak_bool(st, tweaks_catalog, "disableLockScreenWidgets", true);
+    let disable_search_highlights =
+        eea_enabled || resolve_tweak_bool(st, tweaks_catalog, "disableSearchHighlights", true);
+    let disable_win_backup =
+        eea_enabled || resolve_tweak_bool(st, tweaks_catalog, "disableWindowsBackup", false);
+    let disable_scoobe =
+        eea_enabled || resolve_tweak_bool(st, tweaks_catalog, "disableScoobe", true);
+    let disable_start_acct_notif = eea_enabled
+        || resolve_tweak_bool(st, tweaks_catalog, "disableStartAccountNotifications", true);
+    let hide_explorer_cloud_rec = eea_enabled
+        || resolve_tweak_bool(st, tweaks_catalog, "hideExplorerCloudRecommendations", true);
     let disable_game_dvr = resolve_tweak_bool(st, tweaks_catalog, "disableGameDvr", false);
     let disable_fast_startup = resolve_tweak_bool(st, tweaks_catalog, "disableFastStartup", false);
     let disable_s0_net =
@@ -501,7 +514,6 @@ pub fn apply_offline_registry_tweaks(
         resolve_tweak_bool(st, tweaks_catalog, "disableDeliveryOptimization", true);
     let exclude_driver_updates =
         resolve_tweak_bool(st, tweaks_catalog, "excludeDriverUpdates", false);
-    let eea_enabled = get_bool(profile, &["eeaRegion", "enabled"], false);
     let eea_sync_geo = get_bool(profile, &["eeaRegion", "syncUserGeo"], false);
     let (eea_nation, eea_name) = get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
 
@@ -723,6 +735,44 @@ pub fn apply_offline_registry_tweaks(
                 "0",
                 guard.mount_name(),
                 "Widgets machine policy",
+            )?;
+        }
+        if disable_lock_widgets {
+            set_offline_reg_value_soft(
+                &format!(r"{rk}\Policies\Microsoft\Dsh"),
+                "DisableWidgetsOnLockScreen",
+                "REG_DWORD",
+                "1",
+                guard.mount_name(),
+                "Lock screen widgets policy",
+            )?;
+        }
+        if disable_search_highlights {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\Windows Search"),
+                "EnableDynamicContentInWSB",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_win_backup {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\SettingSync"),
+                "EnableWindowsBackup",
+                "REG_DWORD",
+                "0",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\WindowsBackupAndRestore\NodeValues"),
+                "EnableWindowsRestore",
+                "REG_DWORD",
+                "0",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\OneDrive"),
+                "KFMBlockOptIn",
+                "REG_DWORD",
+                "1",
             )?;
         }
         if disable_privacy_exp {
@@ -1189,6 +1239,41 @@ pub fn apply_offline_registry_tweaks(
             set_offline_reg_value(
                 &format!(r"{rk}\Software\Classes\CLSID\{{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}}"),
                 "System.IsPinnedToNameSpaceTree",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_search_highlights {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\SearchSettings"),
+                "IsDynamicSearchBoxEnabled",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_scoobe {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement"),
+                "ScoobeSystemSettingEnabled",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_start_acct_notif {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "Start_AccountNotifications",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if hide_explorer_cloud_rec {
+            let exp_key = format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer");
+            set_offline_reg_value(&exp_key, "ShowCloudFilesInQuickAccess", "REG_DWORD", "0")?;
+            set_offline_reg_value(&exp_key, "ShowRecommendations", "REG_DWORD", "0")?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "ShowSyncProviderNotifications",
                 "REG_DWORD",
                 "0",
             )?;

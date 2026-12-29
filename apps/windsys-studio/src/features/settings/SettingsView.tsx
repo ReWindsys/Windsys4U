@@ -750,23 +750,80 @@ export function SettingsView() {
           </section>
 
           {/* About */}
-          <section className="flex items-center justify-between gap-4 rounded-[8px] border border-border bg-surface px-4 py-3 text-[12px] text-fg-secondary">
-            <div className="flex flex-wrap items-center gap-2">
-              <strong className="text-fg">Windsys Studio · Windsys For You</strong>
-              {s.appVersion && (
-                <Badge variant="neutral" className="font-mono tabular-nums">
-                  v{s.appVersion}
-                </Badge>
-              )}
-              <span className="text-border-strong">·</span>
-              <span>Made with ❤️ as a tribute to Windsys Project & Whatk</span>
+          <section className="flex flex-col gap-2.5 rounded-[8px] border border-border bg-surface p-4 text-[12px] text-fg-secondary">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <strong className="text-[13px] text-fg">Windsys Studio · Windsys For You</strong>
+                {s.appVersion && (
+                  <Badge variant="neutral" className="font-mono tabular-nums">
+                    v{s.appVersion}
+                  </Badge>
+                )}
+                {s.appUpdateStatus === 'checking' && (
+                  <span className="inline-flex items-center gap-1.5 text-[11.5px] text-fg-muted">
+                    <progress aria-label="正在检查程序更新" className="loading-spinner" />
+                    检查更新中…
+                  </span>
+                )}
+                {s.appUpdate?.hasUpdate && s.appUpdateStatus !== 'checking' && (
+                  <>
+                    <Badge variant="info" className="font-mono tabular-nums">
+                      发现新版本 v{s.appUpdate.latestAppVersion}
+                    </Badge>
+                    {s.prefs.ignoredAppUpdateVersion === s.appUpdate.latestAppVersion && (
+                      <Badge variant="neutral">已忽略弹窗</Badge>
+                    )}
+                  </>
+                )}
+                {s.appUpdateStatus === 'up_to_date' && (
+                  <Badge variant="success">已是最新版本</Badge>
+                )}
+                {s.appUpdateStatus === 'error' && (
+                  <Badge variant="warning">访问受限</Badge>
+                )}
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {s.appUpdate?.hasUpdate && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => s.setAppUpdateDialogOpen(true)}
+                  >
+                    查看更新详情
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={s.appUpdateStatus === 'checking'}
+                  onClick={() => void s.checkAppUpdate({ silent: false })}
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  检查更新
+                </Button>
+                {s.catalog?.repoRoot && (
+                  <Button size="sm" variant="ghost" onClick={revealWs}>
+                    <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                    打开仓库
+                  </Button>
+                )}
+              </div>
             </div>
-            {s.catalog?.repoRoot && (
-              <Button size="sm" variant="ghost" onClick={revealWs}>
-                <FolderOpen className="h-3.5 w-3.5" />
-                打开仓库
-              </Button>
+            {s.appUpdate?.hasUpdate && (
+              <div className="text-[11.5px] text-fg-secondary">
+                最新 Release：{s.appUpdate.releaseName || s.appUpdate.releaseTag}，本地{' '}
+                <code className="font-mono text-fg">v{s.appUpdate.currentVersion}</code> → 在线{' '}
+                <code className="font-mono text-primary">v{s.appUpdate.latestAppVersion}</code>
+              </div>
             )}
+            {s.appUpdateStatus === 'error' && (
+              <div className="text-[11.5px] text-fg-muted">
+                无法连接 GitHub 获取更新，可在上方「网络代理」中配置代理后点击「检查更新」重试。
+              </div>
+            )}
+            <div className="border-t border-border pt-2 text-[11.5px] text-fg-muted">
+              Made with ❤️ as a tribute to Windsys Project & Whatk
+            </div>
           </section>
         </div>
       </div>

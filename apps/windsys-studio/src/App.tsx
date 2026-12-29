@@ -16,6 +16,7 @@ import { SnapshotDialog } from './components/shared/SnapshotDialog';
 import { ImportModal } from './components/shared/ImportModal';
 import { ReplaceSoftwareDialog } from './components/shared/ReplaceSoftwareDialog';
 import { SoftwareUpdateDialog } from './components/shared/SoftwareUpdateDialog';
+import { AppUpdateDialog } from './components/shared/AppUpdateDialog';
 import { DragDropOverlay, type DragKind } from './components/shared/DragDropOverlay';
 import { SourceStep } from './features/source/SourceStep';
 import { DeployStep } from './features/deploy/DeployStep';
@@ -281,6 +282,7 @@ function StudioInner() {
       <ImportModal />
       <ReplaceSoftwareDialog />
       <SoftwareUpdateDialog />
+      <AppUpdateDialog />
       <ToastStack items={s.toasts} onDismiss={s.dismissToast} />
     </TooltipProvider>
   );

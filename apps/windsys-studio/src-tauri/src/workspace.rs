@@ -27,6 +27,7 @@ pub struct StudioPrefs {
     pub window_x: Option<i32>,
     pub window_y: Option<i32>,
     pub window_maximized: bool,
+    pub ignored_app_update_version: Option<String>,
 }
 
 impl Default for StudioPrefs {
@@ -47,6 +48,7 @@ impl Default for StudioPrefs {
             window_x: None,
             window_y: None,
             window_maximized: false,
+            ignored_app_update_version: None,
         }
     }
 }
@@ -263,5 +265,16 @@ mod tests {
 
         let p_invalid = parse_prefs_json(r#"{"proxyMode":"unknown"}"#);
         assert_eq!(p_invalid.proxy_mode, "auto");
+    }
+
+    #[test]
+    fn preserves_ignored_app_update_version_and_defaults_none() {
+        let p_default = parse_prefs_json(r#"{"theme":"dark"}"#);
+        assert_eq!(p_default.ignored_app_update_version, None);
+
+        let p_ignored = parse_prefs_json(r#"{"ignoredAppUpdateVersion":"1.2.0"}"#);
+        assert_eq!(p_ignored.ignored_app_update_version.as_deref(), Some("1.2.0"));
+        let serialized = serde_json::to_string(&p_ignored).unwrap();
+        assert!(serialized.contains(r#""ignoredAppUpdateVersion":"1.2.0""#));
     }
 }

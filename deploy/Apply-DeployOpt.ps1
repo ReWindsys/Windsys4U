@@ -608,6 +608,20 @@ function Apply-MachinePolicies {
         Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -Type DWord -Value 1
         Write-OptLog 'Excluded driver updates from Windows quality updates'
     }
+    if ($cfg.tweaks.disableLockScreenWidgets) {
+        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'DisableWidgetsOnLockScreen' -Type DWord -Value 1
+        Write-OptLog 'Disabled lock screen widgets via policy'
+    }
+    if ($cfg.tweaks.disableSearchHighlights) {
+        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' -Name 'EnableDynamicContentInWSB' -Type DWord -Value 0
+        Write-OptLog 'Disabled taskbar Search Highlights via policy'
+    }
+    if ($cfg.tweaks.disableWindowsBackup) {
+        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync' -Name 'EnableWindowsBackup' -Type DWord -Value 0
+        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsBackupAndRestore\NodeValues' -Name 'EnableWindowsRestore' -Type DWord -Value 0
+        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\OneDrive' -Name 'KFMBlockOptIn' -Type DWord -Value 1
+        Write-OptLog 'Disabled Windows Backup/Restore and OneDrive KFM opt-in'
+    }
 }
 
 Write-OptLog "Starting Apply-DeployOpt.ps1 (Phase=$Phase) with config: $ConfigPath"

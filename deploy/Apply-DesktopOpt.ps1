@@ -383,6 +383,20 @@ if ($cfg.tweaks.hideExplorerGallery) {
 if ($cfg.tweaks.enableClipboardHistory) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Clipboard' -Name 'EnableClipboardHistory' -Type DWord -Value 1
 }
+if ($cfg.tweaks.disableSearchHighlights) {
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\SearchSettings' -Name 'IsDynamicSearchBoxEnabled' -Type DWord -Value 0
+}
+if ($cfg.tweaks.disableScoobe) {
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement' -Name 'ScoobeSystemSettingEnabled' -Type DWord -Value 0
+}
+if ($cfg.tweaks.disableStartAccountNotifications) {
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'Start_AccountNotifications' -Type DWord -Value 0
+}
+if ($cfg.tweaks.hideExplorerCloudRecommendations) {
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name 'ShowCloudFilesInQuickAccess' -Type DWord -Value 0
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name 'ShowRecommendations' -Type DWord -Value 0
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'ShowSyncProviderNotifications' -Type DWord -Value 0
+}
 
 # 9. Optional Win11 Classic Context Menu
 if ($cfg.tweaks.enableClassicContextMenu) {

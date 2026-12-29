@@ -430,6 +430,18 @@ export interface ProxyDiagnostics {
   localCandidates: LocalProxyCandidate[];
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string;
+  latestAppVersion: string;
+  releaseTag: string;
+  releaseName: string;
+  releaseUrl: string;
+  publishedAt: string;
+  body: string;
+  hasUpdate: boolean;
+  proxySource: string;
+}
+
 export interface StudioPrefs {
   theme: ThemeMode;
   lastWorkspace: string | null;
@@ -441,6 +453,7 @@ export interface StudioPrefs {
   defaultProxy: string;
   saveProfileSidecar: boolean;
   embedProfileInImage: boolean;
+  ignoredAppUpdateVersion: string | null;
   windowWidth: number | null;
   windowHeight: number | null;
   windowX: number | null;
@@ -472,6 +485,8 @@ export interface ToastItem {
   id: string;
   message: string;
   tone: 'neutral' | 'success' | 'warning' | 'danger';
+  durationMs?: number;
+  action?: { label: string; onClick: () => void };
 }
 
 export interface UacHandoffState {

@@ -195,6 +195,80 @@ tweaks:
     type: bool
     defaultValue: false
 
+  # --- EEA 权益关联项 ---
+  - id: disableLockScreenWidgets
+    group: eea_benefits
+    target: deploy_ps1
+    name: 禁用锁屏天气与小组件卡片
+    description: 写入官方组策略 DisableWidgetsOnLockScreen=1，保持锁屏界面简洁，不影响任务栏小组件独立开关。
+    detail:
+      what: 写入 HKLM\SOFTWARE\Policies\Microsoft\Dsh\DisableWidgetsOnLockScreen = 1，关闭锁屏天气、股市与动态资讯卡片。
+      recommended: 建议开启。
+      notes: 即使保留任务栏小组件也可单独关闭锁屏卡片；开启欧盟 / EEA 模式时将自动联动锁定开启，关闭 EEA 时可按需单独开关并独立生效。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableSearchHighlights
+    group: eea_benefits
+    target: deploy_ps1
+    name: 关闭任务栏搜索亮点插画与热点
+    description: 写入 EnableDynamicContentInWSB=0 与 IsDynamicSearchBoxEnabled=0，移除搜索框右侧每日插画与热搜卡片。
+    detail:
+      what: 同步写入机器策略 EnableDynamicContentInWSB=0 与用户设置 IsDynamicSearchBoxEnabled=0，消除任务栏搜索栏的动态插画与每日热点卡片。
+      recommended: 建议开启。
+      notes: 与“关闭搜索框网页与 Bing 推荐”互补；开启欧盟 / EEA 模式时将自动联动锁定开启，关闭 EEA 时可按需单独开关并独立生效。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableWindowsBackup
+    group: eea_benefits
+    target: deploy_ps1
+    name: 禁用 Windows 备份与 OneDrive 文件夹接管
+    description: 写入 EnableWindowsBackup=0、EnableWindowsRestore=0 与 KFMBlockOptIn=1，阻止系统备份催促与 OneDrive 自动接管桌面/文档目录。
+    detail:
+      what: 通过 SettingSync 与 OneDrive 组策略禁用 Windows 备份/还原及重要文件夹自动迁入 OneDrive 的推广流程。
+      recommended: 不使用微软账户云端备份与 OneDrive 文件夹同步时可按需开启。
+      notes: 开启后“Windows 备份”同步与 OneDrive 重要文件夹自动接管将被策略禁用；开启欧盟 / EEA 模式时将自动联动锁定开启，关闭 EEA 时可按需单独开关并独立生效。
+    risk: caution
+    type: bool
+    defaultValue: false
+  - id: disableScoobe
+    group: eea_benefits
+    target: desktop_ps1
+    name: 关闭更新后“完成设备设置”全屏推广页
+    description: 写入 ScoobeSystemSettingEnabled=0，阻止系统更新后弹出全屏 OneDrive / M365 引导页。
+    detail:
+      what: 写入 HKCU\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement\ScoobeSystemSettingEnabled = 0，抑制系统更新或登录后弹出的全屏引导页。
+      recommended: 建议开启。
+      notes: 开启欧盟 / EEA 模式时将自动联动锁定开启；关闭 EEA 时可按需单独开关并独立生效。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: hideExplorerCloudRecommendations
+    group: eea_benefits
+    target: desktop_ps1
+    name: 隐藏资源管理器云端推荐与 OneDrive 横幅
+    description: 写入 ShowCloudFilesInQuickAccess=0、ShowRecommendations=0 与 ShowSyncProviderNotifications=0，隐藏 Office 云端推荐与 OneDrive 推广条。
+    detail:
+      what: 同步隐藏资源管理器主页的云端 Office 推荐文件、推荐区域以及顶部 OneDrive 同步提示横幅。
+      recommended: 建议开启。
+      notes: 开启欧盟 / EEA 模式时将自动联动锁定开启；关闭 EEA 时可按需单独开关并独立生效。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableStartAccountNotifications
+    group: eea_benefits
+    target: desktop_ps1
+    name: 关闭开始菜单头像红点与微软账号推广
+    description: 写入 Start_AccountNotifications=0，消除开始菜单左下角催促登录微软账号或开启云备份的红点徽章。
+    detail:
+      what: 写入 HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\Start_AccountNotifications = 0，屏蔽开始菜单账户图标上的提醒徽章。
+      recommended: 建议开启。
+      notes: 开启欧盟 / EEA 模式时将自动联动锁定开启；关闭 EEA 时可按需单独开关并独立生效。
+    risk: safe
+    type: bool
+    defaultValue: true
+
   # --- 性能与电源 ---
   - id: powerPlan
     group: performance

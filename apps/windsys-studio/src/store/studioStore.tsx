@@ -4,6 +4,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { isTauriRuntime, studioApi } from '../api/bridge';
 import { mergeProfileWithDefaults } from '../lib/validation';
 import type {
+  AppUpdateInfo,
   BuildProgressSnapshot,
   CatalogBundle,
   ImageAppxScanResult,
@@ -52,6 +53,7 @@ export const DEFAULT_PREFS: StudioPrefs = {
   defaultProxy: '',
   saveProfileSidecar: true,
   embedProfileInImage: true,
+  ignoredAppUpdateVersion: null,
   windowWidth: null,
   windowHeight: null,
   windowX: null,
@@ -191,9 +193,21 @@ export interface StudioContextValue {
   setUacHandoff: (s: UacHandoffState | null) => void;
 
   toasts: ToastItem[];
-  notify: (message: string, tone?: ToastItem['tone']) => void;
+  notify: (
+    message: string,
+    tone?: ToastItem['tone'],
+    opts?: { durationMs?: number; action?: { label: string; onClick: () => void } }
+  ) => void;
   dismissToast: (id: string) => void;
   helpFor: (id: string) => CatalogBundle['optionsHelp']['items'][number] | undefined;
+
+  appUpdate: AppUpdateInfo | null;
+  appUpdateStatus: 'idle' | 'checking' | 'available' | 'up_to_date' | 'error';
+  appUpdateError: string | null;
+  appUpdateDialogOpen: boolean;
+  setAppUpdateDialogOpen: (open: boolean) => void;
+  checkAppUpdate: (opts?: { silent?: boolean }) => Promise<void>;
+  ignoreAppUpdate: (version: string | null) => Promise<void>;
 }
 
 const StudioContext = React.createContext<StudioContextValue | null>(null);
@@ -297,6 +311,14 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const [buildProgress, setBuildProgress] = React.useState<BuildProgressSnapshot | null>(null);
 
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
+  const [appUpdate, setAppUpdate] = React.useState<AppUpdateInfo | null>(null);
+  const [appUpdateStatus, setAppUpdateStatus] = React.useState<
+    'idle' | 'checking' | 'available' | 'up_to_date' | 'error'
+  >('idle');
+  const [appUpdateError, setAppUpdateError] = React.useState<string | null>(null);
+  const [appUpdateDialogOpen, setAppUpdateDialogOpen] = React.useState(false);
+  const checkingAppUpdateRef = React.useRef(false);
+  const appUpdateBootTriggeredRef = React.useRef(false);
   const prefsRef = React.useRef(prefs);
   prefsRef.current = prefs;
   const dirtyRef = React.useRef(dirty);
@@ -316,12 +338,16 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const notify = React.useCallback(
-    (message: string, tone: ToastItem['tone'] = 'neutral') => {
+    (
+      message: string,
+      tone: ToastItem['tone'] = 'neutral',
+      opts?: { durationMs?: number; action?: { label: string; onClick: () => void } }
+    ) => {
       const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, message, tone }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 2800);
+      setToasts((prev) => [
+        ...prev.slice(-3),
+        { id, message, tone, durationMs: opts?.durationMs, action: opts?.action },
+      ]);
     },
     []
   );
@@ -1425,6 +1451,63 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     return 'auto';
   }, [prefs.defaultProxy, prefs.proxyMode, proxyOverride]);
 
+  const checkAppUpdate = React.useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!isTauri || checkingAppUpdateRef.current) return;
+      checkingAppUpdateRef.current = true;
+      setAppUpdateStatus('checking');
+      try {
+        const info = await studioApi.checkAppUpdate(resolveEffectiveProxyArg());
+        setAppUpdate(info);
+        setAppUpdateError(null);
+        if (info.hasUpdate) {
+          setAppUpdateStatus('available');
+          if (!opts?.silent || prefsRef.current.ignoredAppUpdateVersion !== info.latestAppVersion) {
+            setAppUpdateDialogOpen(true);
+          }
+        } else {
+          setAppUpdateStatus('up_to_date');
+          if (!opts?.silent) {
+            notify(`当前已是最新版本 v${info.currentVersion}`, 'success');
+          }
+        }
+      } catch (err) {
+        setAppUpdateStatus('error');
+        setAppUpdateError(String(err));
+        if (opts?.silent) {
+          notify('无法检查程序更新，GitHub 访问受限，可在设置中配置代理', 'warning', {
+            durationMs: 7000,
+            action: { label: '代理设置', onClick: () => setActiveView('settings') },
+          });
+        } else {
+          notify('检查程序更新失败，GitHub 访问受限或网络异常', 'warning', { durationMs: 5500 });
+        }
+      } finally {
+        checkingAppUpdateRef.current = false;
+      }
+    },
+    [isTauri, notify, resolveEffectiveProxyArg]
+  );
+
+  const ignoreAppUpdate = React.useCallback(
+    async (version: string | null) => {
+      await updatePrefs({ ignoredAppUpdateVersion: version });
+      if (version !== null) {
+        setAppUpdateDialogOpen(false);
+        notify(`已忽略 v${version} 更新弹窗，仍可在环境与设置中查看`, 'neutral');
+      } else {
+        notify('已恢复该版本的启动更新提醒', 'success');
+      }
+    },
+    [notify, updatePrefs]
+  );
+
+  React.useEffect(() => {
+    if (!isTauri || loading || appUpdateBootTriggeredRef.current) return;
+    appUpdateBootTriggeredRef.current = true;
+    void checkAppUpdate({ silent: true });
+  }, [checkAppUpdate, isTauri, loading]);
+
   const checkUpdates = React.useCallback(
     async (scope: 'packs' | 'toolbox' | 'all', only?: string[]) => {
       if (!isTauri) return;
@@ -1949,6 +2032,13 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       notify,
       dismissToast,
       helpFor,
+      appUpdate,
+      appUpdateStatus,
+      appUpdateError,
+      appUpdateDialogOpen,
+      setAppUpdateDialogOpen,
+      checkAppUpdate,
+      ignoreAppUpdate,
     }),
     [
       isTauri,
@@ -2033,6 +2123,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       notify,
       dismissToast,
       helpFor,
+      appUpdate,
+      appUpdateStatus,
+      appUpdateError,
+      appUpdateDialogOpen,
+      checkAppUpdate,
+      ignoreAppUpdate,
     ]
   );
 

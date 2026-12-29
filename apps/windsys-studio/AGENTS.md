@@ -9,8 +9,8 @@
    - `launch_elevated_build` 创建 `PipeServer`（`<base>-ev` 事件上行 + `<base>-ctl` 取消下行）并以 `SW_HIDE` 调用 `ShellExecuteW("runas")`，若用户取消 UAC 则立即 `drop(server)` 避免阻塞；
    - `runner.rs` 的 `TaskRegistry` 统一管理 `AtomicToken(Arc<AtomicBool>)` 与 `Pipe(PipeCancelSender)` 取消机制。
 3. **Windows 路径卫生与代理偏好**：
-   - `workspace.rs` 复用 `windsys_core::profiles` 管理配置与分支读写，剥离 `\\?\` 长路径前缀后再存入 `AppState`；偏好设置 `StudioPrefs`（含 `proxyMode`: `"auto"` | `"manual"` | `"direct"`）持久化于 `%LOCALAPPDATA%\WindsysStudio\studio-prefs.json`；
-   - `detect_proxy_status` 命令在 `spawn_blocking` 中调用 `windsys_core::proxy::inspect_proxy_diagnostics`。
+   - `workspace.rs` 复用 `windsys_core::profiles` 管理配置与分支读写，剥离 `\\?\` 长路径前缀后再存入 `AppState`；偏好设置 `StudioPrefs`（含 `proxyMode`: `"auto"` | `"manual"` | `"direct"` 与 `ignoredAppUpdateVersion`）持久化于 `%LOCALAPPDATA%\WindsysStudio\studio-prefs.json`；
+   - `detect_proxy_status` 命令在 `spawn_blocking` 中调用 `windsys_core::proxy::inspect_proxy_diagnostics`；`check_app_update` 复用 `windsys_core::pack_manager::check_app_update_async` 按 Release 正文 SemVer 静默检测新版本（支持 `WINDSYS_APP_UPDATE_API_URL` 覆盖）。
 4. **无 UI `DryRun`、补充包探测与工具链修复**：`run_workflow_task` 仅接受 `"check_updates"` / `"rebuild_toolbox"` / `"update_tools"` / `"update_packs"` / `"update_toolbox"` / `"update_all"`；`get_catalog_bundle` 返回 `toolboxAvailability` 与 `windsysToolsPlus`；`import_local_tool` 支持将本地 `.exe`（及同目录 `7z.dll`/`libwim*.dll`）导入 `tools\`；`generate_build_command` 不暴露 `dry_run` 参数。
 5. **工具与运行库探测**：复用 `windsys_core::tools::find_workflow_tools`；`rustEngine` 恒为 `true`，`wshubBuilt` 通过 PE 导入表检测（`pe_imports_dll`）校验 `WSHub.exe`：MSVC 静态构建仅需 `WSHub.exe`，仅当二进制动态导入 `WebView2Loader.dll`（MinGW GNU 构建）时同时要求同目录存在该 DLL。
 6. **配置文件名安全**：所有 `profiles/` 读写必须先经 `safe_profile_path`；外部快照 `read_external_profile` / `parse_profile_yaml` 仅做只读解析并校验 `meta` 与 `appx` 节点。

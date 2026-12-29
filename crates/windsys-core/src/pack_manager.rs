@@ -2721,6 +2721,259 @@ pub fn replace_toolbox_tool_from_file(
     result
 }
 
+pub const WINDSYS_LATEST_RELEASE_API_URL: &str =
+    "https://api.github.com/repos/ReWindsys/Windsys4U/releases/latest";
+pub const WINDSYS_RELEASES_FALLBACK_URL: &str =
+    "https://github.com/ReWindsys/Windsys4U/releases/latest";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub latest_app_version: String,
+    pub release_tag: String,
+    pub release_name: String,
+    pub release_url: String,
+    pub published_at: String,
+    pub body: String,
+    pub has_update: bool,
+    pub proxy_source: String,
+}
+
+pub fn parse_semver_tuple(raw: &str) -> Option<(u64, u64, u64)> {
+    let trimmed = raw.trim().trim_start_matches(['v', 'V']);
+    let core = trimmed
+        .split(['-', '+'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim();
+    let mut parts = core.split('.');
+    let major = parts.next()?.parse::<u64>().ok()?;
+    let minor = parts.next()?.parse::<u64>().ok()?;
+    let patch = parts.next()?.parse::<u64>().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch))
+}
+
+pub fn compare_semver_str(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    let ta = parse_semver_tuple(a)?;
+    let tb = parse_semver_tuple(b)?;
+    Some(ta.cmp(&tb))
+}
+
+pub fn parse_app_semver_from_release_body(body: &str) -> Option<String> {
+    static MARKER_RE: OnceLock<Regex> = OnceLock::new();
+    static STUDIO_RE: OnceLock<Regex> = OnceLock::new();
+    static CLI_RE: OnceLock<Regex> = OnceLock::new();
+
+    let marker_re = MARKER_RE.get_or_init(|| {
+        Regex::new(r"(?i)<!--\s*windsys-app-version:\s*v?(\d+\.\d+\.\d+)\s*-->").unwrap()
+    });
+    if let Some(cap) = marker_re.captures(body) {
+        return Some(cap[1].to_string());
+    }
+    let studio_re =
+        STUDIO_RE.get_or_init(|| Regex::new(r"(?i)Windsys\s+Studio\s+v?(\d+\.\d+\.\d+)").unwrap());
+    if let Some(cap) = studio_re.captures(body) {
+        return Some(cap[1].to_string());
+    }
+    let cli_re =
+        CLI_RE.get_or_init(|| Regex::new(r"(?i)windsys-cli\s+v?(\d+\.\d+\.\d+)").unwrap());
+    cli_re.captures(body).map(|cap| cap[1].to_string())
+}
+
+fn sanitize_release_html_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("https://github.com/ReWindsys/Windsys4U/")
+        && !trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || c == '"')
+    {
+        trimmed.to_string()
+    } else {
+        WINDSYS_RELEASES_FALLBACK_URL.to_string()
+    }
+}
+
+async fn fetch_app_update_json_text(
+    api_url: &str,
+    proxy_url: Option<&str>,
+    proxy_mode: &str,
+    is_loopback_override: bool,
+) -> Result<String, String> {
+    let mut builder = Client::builder()
+        .user_agent(crate::pack_builder::USER_AGENT)
+        .timeout(Duration::from_secs(8))
+        .connect_timeout(Duration::from_secs(5))
+        .read_timeout(Duration::from_secs(6))
+        .redirect(reqwest::redirect::Policy::limited(5))
+        .no_proxy();
+    if let Some(u) = proxy_url {
+        let px = reqwest::Proxy::all(u).map_err(|e| format!("代理配置无效 '{u}': {e}"))?;
+        builder = builder.proxy(px);
+    }
+    let client = builder
+        .build()
+        .map_err(|e| format!("创建更新检查客户端失败: {e}"))?;
+
+    let mut req = client
+        .get(api_url)
+        .header("Accept", "application/vnd.github+json");
+    if api_url.contains("api.github.com") {
+        if let Ok(tok) = std::env::var("GITHUB_TOKEN") {
+            if !tok.trim().is_empty() {
+                req = req.bearer_auth(tok.trim());
+            }
+        }
+    }
+
+    let reqwest_err = match req.send().await {
+        Ok(resp) => {
+            if !resp.status().is_success() {
+                return Err(format!("GitHub API 返回异常状态: HTTP {}", resp.status()));
+            }
+            return resp
+                .text()
+                .await
+                .map_err(|e| format!("读取更新信息失败: {e}"));
+        }
+        Err(e) => format!("请求更新信息失败: {e}"),
+    };
+
+    if let Some(curl) = crate::tools::find_in_path("curl.exe") {
+        let mut cmd = tokio::process::Command::new(curl);
+        #[cfg(windows)]
+        {
+            cmd.creation_flags(crate::tools::CREATE_NO_WINDOW);
+        }
+        cmd.kill_on_drop(true);
+        cmd.arg("-fsSL");
+        if !is_loopback_override {
+            cmd.args(["--proto", "=https"]);
+        }
+        cmd.args([
+            "--connect-timeout",
+            "4",
+            "--max-time",
+            "6",
+            "-A",
+            crate::pack_builder::USER_AGENT,
+            "-H",
+            "Accept: application/vnd.github+json",
+        ]);
+        if let Some(u) = proxy_url {
+            cmd.args(["-x", u]);
+        } else if proxy_mode == "direct" || is_loopback_override {
+            cmd.args(["--noproxy", "*"]);
+        }
+        cmd.arg(api_url)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Ok(out) = cmd.output().await {
+            if out.status.success() && !out.stdout.is_empty() {
+                return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+        }
+    }
+
+    Err(reqwest_err)
+}
+
+pub async fn check_app_update_from_url_async(
+    api_url: &str,
+    current_version: &str,
+    proxy: Option<&str>,
+) -> Result<AppUpdateInfo, String> {
+    let trimmed_url = api_url.trim();
+    let is_loopback_override = trimmed_url.starts_with("http://127.0.0.1:")
+        || trimmed_url.starts_with("http://localhost:");
+    let (proxy_url, proxy_mode, proxy_source) = if is_loopback_override {
+        (None, "direct".to_string(), "direct".to_string())
+    } else {
+        let resolved = crate::proxy::resolve_effective_proxy(proxy)?;
+        (resolved.url, resolved.mode, resolved.source)
+    };
+
+    let raw = fetch_app_update_json_text(
+        trimmed_url,
+        proxy_url.as_deref(),
+        &proxy_mode,
+        is_loopback_override,
+    )
+    .await?;
+
+    let rel: Value =
+        serde_json::from_str(&raw).map_err(|e| format!("解析 Release JSON 失败: {e}"))?;
+    if rel.get("draft").and_then(Value::as_bool).unwrap_or(false)
+        || rel
+            .get("prerelease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    {
+        return Err("最新 Release 为草稿或预发布版本，暂不提醒更新。".into());
+    }
+
+    let release_tag = rel
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let release_name = rel
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| release_tag.clone());
+    let release_url = sanitize_release_html_url(
+        rel.get("html_url").and_then(Value::as_str).unwrap_or(""),
+    );
+    let published_at = rel
+        .get("published_at")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let body = rel
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+
+    let latest_app_version = parse_app_semver_from_release_body(&body)
+        .ok_or_else(|| "无法从最新 Release 说明中解析 Windsys Studio 版本号。".to_string())?;
+    let current_clean = current_version.trim().trim_start_matches(['v', 'V']).to_string();
+    let has_update =
+        compare_semver_str(&latest_app_version, &current_clean) == Some(std::cmp::Ordering::Greater);
+
+    Ok(AppUpdateInfo {
+        current_version: current_clean,
+        latest_app_version,
+        release_tag,
+        release_name,
+        release_url,
+        published_at,
+        body,
+        has_update,
+        proxy_source,
+    })
+}
+
+pub async fn check_app_update_async(
+    current_version: &str,
+    proxy: Option<&str>,
+) -> Result<AppUpdateInfo, String> {
+    let api_url = std::env::var("WINDSYS_APP_UPDATE_API_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| WINDSYS_LATEST_RELEASE_API_URL.to_string());
+    check_app_update_from_url_async(&api_url, current_version, proxy).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3031,5 +3284,116 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         let res = check_updates_async(&root, "All", &[], None, None, false, cancel, |_, _| {}).await;
         assert_eq!(res.unwrap_err(), CANCELLED_ERR_MSG);
+    }
+
+    #[test]
+    fn parse_app_semver_extracts_marker_studio_cli_and_ignores_calver() {
+        let marked = "<!-- windsys-app-version: 1.1.14 -->\n内置组件版本：`Windsys Studio v1.1.13`";
+        assert_eq!(
+            parse_app_semver_from_release_body(marked).as_deref(),
+            Some("1.1.14")
+        );
+
+        let standard = "内置组件版本：`Windsys Studio v1.1.12` · `windsys-cli v1.1.12`\r\n### 新增";
+        assert_eq!(
+            parse_app_semver_from_release_body(standard).as_deref(),
+            Some("1.1.12")
+        );
+
+        let cli_only = "更新内容包含 windsys-cli v1.2.3 修复";
+        assert_eq!(
+            parse_app_semver_from_release_body(cli_only).as_deref(),
+            Some("1.2.3")
+        );
+
+        assert_eq!(parse_app_semver_from_release_body("v26.12.4 release notes"), None);
+    }
+
+    #[test]
+    fn compare_semver_orders_numerically() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_semver_str("1.1.9", "1.1.12"), Some(Ordering::Less));
+        assert_eq!(compare_semver_str("v1.1.12", "1.1.13"), Some(Ordering::Less));
+        assert_eq!(compare_semver_str("1.1.13", "1.1.13"), Some(Ordering::Equal));
+        assert_eq!(compare_semver_str("1.2.0", "1.1.99"), Some(Ordering::Greater));
+        assert_eq!(compare_semver_str("1.1.13-beta.1", "1.1.13"), Some(Ordering::Equal));
+        assert_eq!(compare_semver_str("invalid", "1.1.13"), None);
+    }
+
+    #[tokio::test]
+    async fn check_app_update_works_against_loopback_mock_server() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        fn spawn_mock_once(status_line: &'static str, body: String) -> String {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = listener.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut buf = [0u8; 1024];
+                    let _ = stream.read(&mut buf);
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                }
+            });
+            format!("http://127.0.0.1:{port}/latest")
+        }
+
+        let newer_json = json!({
+            "tag_name": "v26.12.5",
+            "name": "Windsys For You v26.12.5",
+            "html_url": "https://evil.example.com/fake",
+            "published_at": "2026-12-30T08:00:00Z",
+            "draft": false,
+            "prerelease": false,
+            "body": "<!-- windsys-app-version: 1.2.0 -->\n内置组件版本：`Windsys Studio v1.2.0`"
+        })
+        .to_string();
+        let url1 = spawn_mock_once("200 OK", newer_json);
+        let r1 = check_app_update_from_url_async(&url1, "1.1.13", None)
+            .await
+            .unwrap();
+        assert!(r1.has_update);
+        assert_eq!(r1.latest_app_version, "1.2.0");
+        assert_eq!(r1.release_url, WINDSYS_RELEASES_FALLBACK_URL);
+        assert_eq!(r1.proxy_source, "direct");
+
+        let same_json = json!({
+            "tag_name": "v26.12.4",
+            "name": "Windsys For You v26.12.4 Patch 1",
+            "html_url": "https://github.com/ReWindsys/Windsys4U/releases/tag/v26.12.4",
+            "published_at": "2026-12-30T08:00:00Z",
+            "body": "内置组件版本：`Windsys Studio v1.1.13` · `windsys-cli v1.1.13`"
+        })
+        .to_string();
+        let url2 = spawn_mock_once("200 OK", same_json);
+        let r2 = check_app_update_from_url_async(&url2, "1.1.13", None)
+            .await
+            .unwrap();
+        assert!(!r2.has_update);
+        assert_eq!(
+            r2.release_url,
+            "https://github.com/ReWindsys/Windsys4U/releases/tag/v26.12.4"
+        );
+
+        let no_ver_json = json!({
+            "tag_name": "v26.12.9",
+            "body": "No studio version mentioned here"
+        })
+        .to_string();
+        let url3 = spawn_mock_once("200 OK", no_ver_json);
+        assert!(check_app_update_from_url_async(&url3, "1.1.13", None)
+            .await
+            .is_err());
+
+        let url4 = spawn_mock_once("403 Forbidden", r#"{"message":"rate limited"}"#.to_string());
+        assert!(check_app_update_from_url_async(&url4, "1.1.13", None)
+            .await
+            .is_err());
     }
 }

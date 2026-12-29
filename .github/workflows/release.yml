@@ -131,6 +131,7 @@ jobs:
         with:
           name: 'Windsys For You ${{ github.ref_name }}'
           body: |
+            <!-- windsys-app-version: ${{ env.APP_VER }} -->
             **Windsys For You ${{ github.ref_name }}** — Windows 11 离线定制镜像工作流（开箱即用双压缩包版）
 
             内置组件版本：`Windsys Studio v${{ env.APP_VER }}` · `windsys-cli v${{ env.APP_VER }}`

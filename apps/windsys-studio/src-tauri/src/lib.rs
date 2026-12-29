@@ -23,8 +23,9 @@ use windsys_core::importer::{
 #[cfg(windows)]
 use windsys_core::ipc::{launch_elevated_executable, PipeServer, WorkerPipeClient};
 use windsys_core::pack_manager::{
-    check_updates_async, import_local_tool_binary, replace_core_pack_from_file,
-    replace_toolbox_tool_from_file, run_update_packs_async, UpdatePacksOptions, UpdateTarget,
+    check_app_update_async, check_updates_async, import_local_tool_binary,
+    replace_core_pack_from_file, replace_toolbox_tool_from_file, run_update_packs_async,
+    AppUpdateInfo, UpdatePacksOptions, UpdateTarget,
 };
 use windsys_core::progress::BuildEvent;
 use windsys_core::scanner::scan_source_image_appx as core_scan_appx;
@@ -315,6 +316,32 @@ async fn detect_proxy_status(
     })
     .await
     .map_err(|e| format!("代理检测线程异常: {e}"))
+}
+
+#[tauri::command]
+async fn check_app_update(
+    proxy: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<AppUpdateInfo, String> {
+    let eff_proxy = proxy
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let prefs = state.get_prefs();
+            match prefs.proxy_mode.as_str() {
+                "direct" => Some("direct".to_string()),
+                "manual" => {
+                    let p = prefs.default_proxy.trim().to_string();
+                    if p.is_empty() {
+                        Some("auto".to_string())
+                    } else {
+                        Some(p)
+                    }
+                }
+                _ => Some("auto".to_string()),
+            }
+        });
+    check_app_update_async(env!("CARGO_PKG_VERSION"), eff_proxy.as_deref()).await
 }
 
 #[tauri::command]
@@ -1223,6 +1250,7 @@ pub fn run() {
             reveal_in_explorer,
             send_desktop_notification,
             open_external_url,
+            check_app_update,
             check_software_updates,
             replace_core_pack,
             replace_toolbox_tool,

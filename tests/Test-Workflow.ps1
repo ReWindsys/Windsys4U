@@ -431,8 +431,16 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
         $moJson.tweaks.enableClipboardHistory -eq $false -and
         $moJson.tweaks.disableDeliveryOptimization -eq $true -and
         $moJson.tweaks.excludeDriverUpdates -eq $false -and
-        ($null -eq $moJson.tweaks.PSObject.Properties['disableBackgroundApps'])
+        $null -eq $moJson.tweaks.PSObject.Properties['disableBackgroundApps']
     ) "$prof ModernOpt includes all 16 new tweak keys (and excludes disableBackgroundApps)"
+    Assert-True (
+        $moJson.tweaks.disableLockScreenWidgets -eq $true -and
+        $moJson.tweaks.disableSearchHighlights -eq $true -and
+        $moJson.tweaks.disableWindowsBackup -eq $false -and
+        $moJson.tweaks.disableScoobe -eq $true -and
+        $moJson.tweaks.disableStartAccountNotifications -eq $true -and
+        $moJson.tweaks.hideExplorerCloudRecommendations -eq $true
+    ) "$prof ModernOpt includes all 6 EEA-inspired global tweak keys"
     if ($prof -eq 'pro-ltsc-like') {
         Assert-True ($moJson.likeLtsc.pauseFeatureUpdates -eq $true) 'pro-ltsc-like has pauseFeatureUpdates=true'
     }
@@ -449,6 +457,37 @@ foreach ($sample in @('AT', 'NL', 'SE', 'IS', 'LI', 'NO')) {
 }
 Assert-True ($eeaDeployTxt -match "'SE'\s*=\s*@\{\s*Id\s*=\s*221" -and $eeaDeskTxt -match "'SE'\s*=\s*@\{\s*Nation\s*=\s*'221'" -and $eeaRustTxt -match '\("SE",\s*221\)' -and $eeaTsTxt -match "code:\s*'SE',\s*geoId:\s*221") 'EEA Sweden GeoID is 221 across all layers'
 Assert-True ($eeaDeployTxt -match 'Oobe\.xml' -and $eeaDeployTxt -match 'WFY_DEFUSER_GEO' -and $eeaDeployTxt -match 'NTUSER\.DAT') 'Apply-DeployOpt.ps1 writes Oobe.xml and re-syncs Default NTUSER.DAT pre-OOBE'
+$tweaksStepTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\features\tweaks\TweaksStep.tsx'), [System.Text.Encoding]::UTF8)
+Assert-True (
+    $eeaDeployTxt -match 'DisableWidgetsOnLockScreen' -and
+    $eeaDeployTxt -match 'EnableDynamicContentInWSB' -and
+    $eeaDeployTxt -match 'EnableWindowsBackup' -and
+    $eeaDeployTxt -match 'KFMBlockOptIn' -and
+    $eeaDeskTxt -match 'IsDynamicSearchBoxEnabled' -and
+    $eeaDeskTxt -match 'ScoobeSystemSettingEnabled' -and
+    $eeaDeskTxt -match 'ShowCloudFilesInQuickAccess' -and
+    $eeaDeskTxt -match 'ShowRecommendations' -and
+    $eeaDeskTxt -match 'ShowSyncProviderNotifications' -and
+    $eeaDeskTxt -match 'Start_AccountNotifications' -and
+    $eeaRustTxt -match 'DisableWidgetsOnLockScreen' -and
+    $eeaRustTxt -match 'EnableDynamicContentInWSB' -and
+    $eeaRustTxt -match 'EnableWindowsBackup' -and
+    $eeaRustTxt -match 'KFMBlockOptIn' -and
+    $eeaRustTxt -match 'ScoobeSystemSettingEnabled' -and
+    $eeaRustTxt -match 'ShowCloudFilesInQuickAccess' -and
+    $eeaRustTxt -match 'Start_AccountNotifications'
+) 'All 6 EEA-inspired global tweaks are wired across deploy/desktop/offline_reg'
+Assert-True ($tweaksStepTxt -match 'EEA_AUTO_BENEFITS') 'TweaksStep.tsx includes EEA_AUTO_BENEFITS checklist'
+$tweaksCatTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml'), [System.Text.Encoding]::UTF8)
+$tmplRustTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\template.rs'), [System.Text.Encoding]::UTF8)
+$eeaLinkedOk = $true
+foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disableWindowsBackup', 'disableScoobe', 'disableStartAccountNotifications', 'hideExplorerCloudRecommendations')) {
+    if ($tweaksCatTxt -notmatch "(?s)-\s+id:\s+$lid\r?\n\s+group:\s+eea_benefits\b") {
+        $eeaLinkedOk = $false
+    }
+}
+Assert-True $eeaLinkedOk 'All 6 EEA-related tweaks belong to group eea_benefits in catalog'
+Assert-True ($tmplRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
 
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow

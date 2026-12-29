@@ -271,6 +271,17 @@ export const EEA_COUNTRIES: readonly EeaCountryMeta[] = [
 
 export const EEA_COUNTRY_CODES: ReadonlySet<string> = new Set(EEA_COUNTRIES.map((c) => c.code));
 
+export const EEA_LINKED_TWEAK_IDS = [
+  'disableLockScreenWidgets',
+  'disableSearchHighlights',
+  'disableWindowsBackup',
+  'disableScoobe',
+  'disableStartAccountNotifications',
+  'hideExplorerCloudRecommendations',
+] as const;
+
+export const EEA_LINKED_TWEAK_ID_SET: ReadonlySet<string> = new Set(EEA_LINKED_TWEAK_IDS);
+
 export function formatEeaCountryLabel(code: string): string {
   const norm = String(code || '').trim().toUpperCase();
   const entry =
@@ -459,6 +470,15 @@ export function mergeProfileWithDefaults(
   const rawEea = pickObj(base.eeaRegion, raw.eeaRegion);
   const countryUpper = String(rawEea.country || 'IE').trim().toUpperCase();
   const normalizedCountry = EEA_COUNTRY_CODES.has(countryUpper) ? countryUpper : 'IE';
+  const mergedTweaks = pickObj(
+    base.securityAndTweaks as Record<string, boolean | string>,
+    raw.securityAndTweaks
+  );
+  if (rawEea.enabled) {
+    for (const id of EEA_LINKED_TWEAK_IDS) {
+      mergedTweaks[id] = true;
+    }
+  }
 
   return {
     meta: pickObj(base.meta, raw.meta),
@@ -486,10 +506,7 @@ export function mergeProfileWithDefaults(
       },
       outDate: normalizeOutDateConfig(outDatePatch ?? base.deployUi.outDate),
     },
-    securityAndTweaks: pickObj(
-      base.securityAndTweaks as Record<string, boolean | string>,
-      raw.securityAndTweaks
-    ),
+    securityAndTweaks: mergedTweaks,
     packs: mergedPacks,
     drivers: pickObj(base.drivers, raw.drivers),
     volumes: safeVolumes.length > 0 ? safeVolumes : [{ ...DEFAULT_VOLUME }],

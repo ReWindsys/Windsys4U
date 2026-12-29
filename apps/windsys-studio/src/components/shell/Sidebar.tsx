@@ -135,6 +135,7 @@ export function Sidebar() {
 
   const toolsMissing =
     s.catalog && (!s.catalog.tools.sevenZip || !s.catalog.tools.oscdimg || !s.catalog.tools.wimlib);
+  const hasAppUpdate = Boolean(s.appUpdate?.hasUpdate);
 
   const cycleTheme = async () => {
     const order: ThemeMode[] = ['system', 'dark', 'light'];
@@ -166,9 +167,20 @@ export function Sidebar() {
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-[13px] font-semibold text-fg">Windsys Studio</span>
                 {s.appVersion && (
-                  <span className="shrink-0 rounded-[4px] bg-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-fg-muted tabular-nums">
-                    v{s.appVersion}
-                  </span>
+                  hasAppUpdate ? (
+                    <button
+                      type="button"
+                      onClick={() => s.setAppUpdateDialogOpen(true)}
+                      title={`发现新版本 v${s.appUpdate?.latestAppVersion}，点击查看更新详情`}
+                      className="shrink-0 rounded-[4px] bg-primary-soft px-1 py-0.5 font-mono text-[10px] font-medium leading-none text-primary tabular-nums cursor-pointer hover:bg-primary/20"
+                    >
+                      v{s.appVersion}
+                    </button>
+                  ) : (
+                    <span className="shrink-0 rounded-[4px] bg-subtle px-1 py-0.5 font-mono text-[10px] leading-none text-fg-muted tabular-nums">
+                      v{s.appVersion}
+                    </span>
+                  )
                 )}
               </div>
               <div className="truncate text-[10.5px] text-fg-muted">Windows 个性化镜像构建</div>
@@ -462,13 +474,24 @@ export function Sidebar() {
             >
               <Settings className="h-4 w-4 shrink-0" strokeWidth={1.75} />
               {!collapsed && <span className="flex-1 truncate text-left">环境与设置</span>}
-              {toolsMissing && (
+              {!collapsed && hasAppUpdate && (
+                <span className="shrink-0 rounded-[4px] bg-primary-soft px-1.5 py-0.5 text-[10px] font-semibold leading-none text-primary">
+                  新版
+                </span>
+              )}
+              {(hasAppUpdate || toolsMissing) && collapsed && (
+                <span
+                  title={hasAppUpdate ? `发现新版本 v${s.appUpdate?.latestAppVersion}` : '检测到缺失工具链'}
+                  className={cn(
+                    'h-2 w-2 rounded-full absolute right-2 top-1.5',
+                    hasAppUpdate ? 'bg-primary' : 'bg-warning'
+                  )}
+                />
+              )}
+              {!collapsed && !hasAppUpdate && toolsMissing && (
                 <span
                   title="检测到缺失工具链"
-                  className={cn(
-                    'h-2 w-2 rounded-full bg-warning',
-                    collapsed && 'absolute right-2 top-1.5'
-                  )}
+                  className="h-2 w-2 rounded-full bg-warning"
                 />
               )}
             </button>
@@ -477,7 +500,9 @@ export function Sidebar() {
             <Tooltip>
               <TooltipTrigger asChild>{btn}</TooltipTrigger>
               <TooltipContent side="right">
-                环境与设置{toolsMissing ? '（工具链不完整）' : ''}
+                环境与设置
+                {hasAppUpdate ? ` · 发现新版本 v${s.appUpdate?.latestAppVersion}` : ''}
+                {toolsMissing ? ' · 工具链不完整' : ''}
               </TooltipContent>
             </Tooltip>
           ) : (

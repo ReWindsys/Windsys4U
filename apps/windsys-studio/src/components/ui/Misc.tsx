@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { AlertTriangle, CheckCircle2, Info, XCircle, Copy, Check } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Info, XCircle, Copy, Check, X } from 'lucide-react';
 import type { OptionHelpItem, ToastItem } from '../../types';
 import { cn, copyToClipboard } from '../../lib/utils';
 import { HelpTip } from './Popover';
@@ -191,6 +191,108 @@ export function FormField({
   );
 }
 
+function ToastCard({
+  item,
+  onDismiss,
+  closeButtonRef,
+}: {
+  item: ToastItem;
+  onDismiss: (id: string, fromUser?: boolean) => void;
+  closeButtonRef: (el: HTMLButtonElement | null) => void;
+}) {
+  const [paused, setPaused] = React.useState(false);
+  const timerRef = React.useRef<number | null>(null);
+  const duration = item.durationMs ?? 2800;
+
+  React.useEffect(() => {
+    if (paused) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+      return;
+    }
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      onDismiss(item.id, false);
+    }, duration);
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [duration, item.id, onDismiss, paused]);
+
+  const toneCls =
+    item.tone === 'success'
+      ? 'border-success/45'
+      : item.tone === 'warning'
+      ? 'border-warning/45'
+      : item.tone === 'danger'
+      ? 'border-danger/45'
+      : 'border-border-strong';
+  const Icon =
+    item.tone === 'success'
+      ? CheckCircle2
+      : item.tone === 'warning'
+      ? AlertTriangle
+      : item.tone === 'danger'
+      ? XCircle
+      : Info;
+  const iconCls =
+    item.tone === 'success'
+      ? 'text-success'
+      : item.tone === 'warning'
+      ? 'text-warning'
+      : item.tone === 'danger'
+      ? 'text-danger'
+      : 'text-primary';
+
+  return (
+    <div
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocusCapture={() => setPaused(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setPaused(false);
+        }
+      }}
+      className={cn(
+        'popover-shadow animate-drawer-up pointer-events-auto flex max-w-[min(390px,calc(100vw-2rem))] items-start gap-2 rounded-[8px] border bg-elevated px-3 py-2 text-[12.5px] text-fg',
+        toneCls
+      )}
+    >
+      <Icon className={cn('mt-0.5 h-4 w-4 shrink-0', iconCls)} strokeWidth={1.75} />
+      <div className="min-w-0 flex-1 break-words font-medium leading-snug">
+        {item.message}
+        {item.action && (
+          <button
+            type="button"
+            onClick={() => {
+              item.action?.onClick();
+              onDismiss(item.id, true);
+            }}
+            className="ml-2 inline-flex items-center rounded-[4px] border border-border-strong bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-hover cursor-pointer align-middle"
+          >
+            {item.action.label}
+          </button>
+        )}
+      </div>
+      <button
+        ref={closeButtonRef}
+        type="button"
+        aria-label="关闭提示"
+        onClick={() => onDismiss(item.id, true)}
+        className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-[4px] text-fg-muted hover:bg-hover hover:text-fg cursor-pointer"
+      >
+        <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+      </button>
+    </div>
+  );
+}
+
 export function ToastStack({
   items,
   onDismiss,
@@ -198,52 +300,98 @@ export function ToastStack({
   items: ToastItem[];
   onDismiss: (id: string) => void;
 }) {
-  if (!items.length) return null;
-  return (
-    <div
-      aria-live="polite"
-      className="pointer-events-none fixed bottom-9 right-4 z-[60] flex flex-col gap-2"
-    >
-      {items.map((t) => {
-        const toneCls =
-          t.tone === 'success'
-            ? 'border-success/45'
-            : t.tone === 'warning'
-            ? 'border-warning/45'
-            : t.tone === 'danger'
-            ? 'border-danger/45'
-            : 'border-border-strong';
-        const Icon =
-          t.tone === 'success'
-            ? CheckCircle2
-            : t.tone === 'warning'
-            ? AlertTriangle
-            : t.tone === 'danger'
-            ? XCircle
-            : Info;
-        const iconCls =
-          t.tone === 'success'
-            ? 'text-success'
-            : t.tone === 'warning'
-            ? 'text-warning'
-            : t.tone === 'danger'
-            ? 'text-danger'
-            : 'text-primary';
+  const hostRef = React.useRef<HTMLDivElement | null>(null);
+  const closeRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
+  const lastAnnouncedIdRef = React.useRef<string | null>(null);
+  const [liveText, setLiveText] = React.useState('');
+  const supportsPopover = React.useMemo(
+    () => typeof HTMLElement !== 'undefined' && 'popover' in HTMLElement.prototype,
+    []
+  );
 
-        return (
-          <div
-            key={t.id}
-            onClick={() => onDismiss(t.id)}
-            className={cn(
-              'popover-shadow animate-drawer-up pointer-events-auto flex max-w-[380px] items-center gap-2 rounded-[8px] border bg-elevated px-3 py-2 text-[12.5px] font-medium text-fg cursor-pointer',
-              toneCls
-            )}
-          >
-            <Icon className={cn('h-4 w-4 shrink-0', iconCls)} strokeWidth={1.75} />
-            <span className="min-w-0 break-words">{t.message}</span>
+  React.useEffect(() => {
+    const el = hostRef.current as (HTMLDivElement & { showPopover?: () => void; hidePopover?: () => void }) | null;
+    if (!supportsPopover || !el) return;
+    try {
+      if (items.length > 0) {
+        if (!el.matches(':popover-open')) {
+          el.showPopover?.();
+        }
+      } else if (el.matches(':popover-open')) {
+        el.hidePopover?.();
+      }
+    } catch {
+      // Ignore WebView transition edge cases when toggling manual popover
+    }
+  }, [items.length, supportsPopover]);
+
+  React.useEffect(() => {
+    const newest = items[items.length - 1];
+    if (!newest || newest.id === lastAnnouncedIdRef.current) return;
+    lastAnnouncedIdRef.current = newest.id;
+    const announcement = newest.action ? `${newest.message}，有可用操作` : newest.message;
+    const docWithNotify = document as Document & { ariaNotify?: (msg: string) => void };
+    if (typeof docWithNotify.ariaNotify === 'function') {
+      try {
+        docWithNotify.ariaNotify(announcement);
+        return;
+      } catch {
+        // Fallback to ARIA live region below
+      }
+    }
+    setLiveText('');
+    const raf = window.requestAnimationFrame(() => setLiveText(announcement));
+    return () => window.cancelAnimationFrame(raf);
+  }, [items]);
+
+  const handleDismiss = React.useCallback(
+    (id: string, fromUser = false) => {
+      if (fromUser) {
+        const idx = items.findIndex((it) => it.id === id);
+        const curBtn = closeRefs.current[id];
+        const hadFocus = Boolean(curBtn && curBtn.closest('div')?.contains(document.activeElement));
+        if (hadFocus) {
+          const nextItem = items[idx + 1] ?? items[idx - 1];
+          if (nextItem) {
+            window.requestAnimationFrame(() => {
+              closeRefs.current[nextItem.id]?.focus();
+            });
+          }
+        }
+      }
+      onDismiss(id);
+    },
+    [items, onDismiss]
+  );
+
+  return (
+    <div role="region" aria-label="通知提示">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveText}
+      </div>
+      <div
+        ref={hostRef}
+        {...(supportsPopover ? ({ popover: 'manual' } as Record<string, string>) : {})}
+        className={cn(
+          'pointer-events-none fixed inset-auto bottom-9 right-4 z-[60] m-0 max-w-[calc(100vw-2rem)] overflow-visible border-0 bg-transparent p-0',
+          !supportsPopover && items.length === 0 && 'hidden'
+        )}
+      >
+        {items.length > 0 && (
+          <div className="flex flex-col items-end gap-2">
+            {items.map((t) => (
+              <ToastCard
+                key={t.id}
+                item={t}
+                onDismiss={handleDismiss}
+                closeButtonRef={(el) => {
+                  closeRefs.current[t.id] = el;
+                }}
+              />
+            ))}
           </div>
-        );
-      })}
+        )}
+      </div>
     </div>
   );
 }
