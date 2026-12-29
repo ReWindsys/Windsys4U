@@ -370,6 +370,8 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
     )?;
 
     let deploy_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DeployOpt.ps1"|1"#;
+    let deploy_firstlogon_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DeployOpt.ps1" -Phase FirstLogon|1"#;
+    let desktop_pretis_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DesktopOpt.ps1" -Phase PreTis|1"#;
     let desktop_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DesktopOpt.ps1"|1"#;
 
     Ok(format!(
@@ -385,11 +387,13 @@ Task1=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
 Task1={deploy_ps}\r\n\
 [FirstLogon]\r\n\
 Task1=C|taskkill /f /im msedge.exe\r\n\
+Task2={deploy_firstlogon_ps}\r\n\
 [FirstDesktop]\r\n\
 Task1=C|taskkill /f /im msedge.exe\r\n\
-Task2=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
-Task3={desktop_ps}\r\n\
-Task4=C|RunDll32.exe USER32.DLL,UpdatePerUserSystemParameters\r\n\
+Task2={desktop_pretis_ps}\r\n\
+Task3=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
+Task4={desktop_ps}\r\n\
+Task5=C|RunDll32.exe USER32.DLL,UpdatePerUserSystemParameters\r\n\
 [OOBE_BG]\r\n\
 OOBE_BG=1\r\n\
 BlackTheme={oobe_bg_black}\r\n\
@@ -417,9 +421,10 @@ UpdateRun=1\r\n\
 U_Task1=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
 U_Task2={deploy_ps}\r\n\
 UpdateDeskRun=1\r\n\
-D_Task1=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
-D_Task2={desktop_ps}\r\n\
-D_Task3=C|RunDll32.exe USER32.DLL,UpdatePerUserSystemParameters\r\n\
+D_Task1={desktop_pretis_ps}\r\n\
+D_Task2=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
+D_Task3={desktop_ps}\r\n\
+D_Task4=C|RunDll32.exe USER32.DLL,UpdatePerUserSystemParameters\r\n\
 Pack=1\r\n\
 ByeDel=1\r\n\
 [DriveLetter]\r\n\
@@ -440,20 +445,64 @@ LogonRunasAdmin=0\r\n"
     ))
 }
 
+pub fn resolve_tweak_bool(st: &Value, tweaks_catalog: &Value, id: &str, fallback: bool) -> bool {
+    if let Some(b) = st.get(id).and_then(Value::as_bool) {
+        return b;
+    }
+    if let Some(tweaks) = tweaks_catalog.get("tweaks").and_then(Value::as_array) {
+        if let Some(entry) = tweaks.iter().find(|t| get_str(t, &["id"]) == id) {
+            return get_bool(entry, &["defaultValue"], fallback);
+        }
+    }
+    fallback
+}
+
+pub fn resolve_tweak_str<'a>(
+    st: &'a Value,
+    tweaks_catalog: &'a Value,
+    id: &str,
+    fallback: &'a str,
+) -> &'a str {
+    if let Some(s) = st.get(id).and_then(Value::as_str) {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+            return trimmed;
+        }
+    }
+    if let Some(tweaks) = tweaks_catalog.get("tweaks").and_then(Value::as_array) {
+        if let Some(entry) = tweaks.iter().find(|t| get_str(t, &["id"]) == id) {
+            let def = get_str(entry, &["defaultValue"]).trim();
+            if !def.is_empty() {
+                return def;
+            }
+        }
+    }
+    fallback
+}
+
 pub fn render_wtdr_sysopt(profile: &Value) -> String {
-    render_wtdr_sysopt_with_wallpaper(profile, None)
+    render_wtdr_sysopt_with_catalog(profile, &Value::Null, None)
 }
 
 pub fn render_wtdr_sysopt_with_wallpaper(
     profile: &Value,
     wallpaper_override: Option<&str>,
 ) -> String {
-    let disable_wd = if get_str(profile, &["securityAndTweaks", "defender"]) == "disabled" {
+    render_wtdr_sysopt_with_catalog(profile, &Value::Null, wallpaper_override)
+}
+
+pub fn render_wtdr_sysopt_with_catalog(
+    profile: &Value,
+    tweaks_catalog: &Value,
+    wallpaper_override: Option<&str>,
+) -> String {
+    let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
+    let disable_wd = if resolve_tweak_str(st, tweaks_catalog, "defender", "enabled") == "disabled" {
         "1"
     } else {
         "0"
     };
-    let off_hiber = if get_bool(profile, &["securityAndTweaks", "disableHibernate"], false) {
+    let off_hiber = if resolve_tweak_bool(st, tweaks_catalog, "disableHibernate", false) {
         "1"
     } else {
         "0"
@@ -843,17 +892,16 @@ pub fn render_tis_config(profile: &Value, tweaks_catalog: &Value) -> String {
     );
     rules.insert(
         "Security/DisableSecurityCenterNotifications".into(),
-        get_str(st, &["defender"]) == "disabled",
+        resolve_tweak_str(st, tweaks_catalog, "defender", "enabled") == "disabled",
     );
-    rules.insert(
-        "Security/DisableSmartScreen".into(),
-        get_str(st, &["smartScreen"]) == "disabled",
-    );
+    // SmartScreen, ExecuteRiskWarn, AutoRun, AdsAndTips, NewShortcutNoSuffix, HighQualityWallpaper,
+    // NumLockOnLogin, and DisableHibernate are managed directly by OfflineRegistry / ModernOpt scripts.
+    rules.insert("Security/DisableSmartScreen".into(), false);
     // Firewall profiles are managed exclusively by OfflineRegistry & Apply-DeployOpt.ps1 (keeps mpssvc running)
     rules.insert("Security/Network_DisableFireWall".into(), false);
     rules.insert(
         "Service/DisableDiagTrackService".into(),
-        get_bool(st, &["disableTelemetry"], false),
+        resolve_tweak_bool(st, tweaks_catalog, "disableTelemetry", true),
     );
     rules.insert("OOBE/SetPersonalDataExportIsShow".into(), false);
 
@@ -872,6 +920,7 @@ pub fn render_tis_config(profile: &Value, tweaks_catalog: &Value) -> String {
 
 pub fn render_modernopt_config_json(
     profile: &Value,
+    tweaks_catalog: &Value,
     target_release_version: &str,
     resolved_code: &str,
     resolved_version: &str,
@@ -879,9 +928,21 @@ pub fn render_modernopt_config_json(
     let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
     let trv_prof = get_str(profile, &["likeLtsc", "targetReleaseVersion"]);
     let trv = if trv_prof.trim().is_empty() {
-        target_release_version
+        target_release_version.trim().to_ascii_uppercase()
     } else {
-        trv_prof
+        trv_prof.trim().to_ascii_uppercase()
+    };
+    let eea_country_raw = get_str(profile, &["eeaRegion", "country"]);
+    let (_, eea_country_code) = crate::offline_reg::get_eea_geo_info(eea_country_raw);
+    let eea_country = eea_country_code.to_string();
+    let sudo_mode_raw = get_str(profile, &["features", "builtinSudoMode"]).trim();
+    let sudo_mode = match sudo_mode_raw.to_ascii_lowercase().as_str() {
+        "off" => "off",
+        "newwindow" => "newWindow",
+        "disableinput" => "disableInput",
+        "inline" => "inline",
+        "" => "inline",
+        _ => sudo_mode_raw,
     };
     let empty_vars = HashMap::new();
     let meta_code = if resolved_code.trim().is_empty() {
@@ -895,6 +956,68 @@ pub fn render_modernopt_config_json(
         resolved_version.to_string()
     };
     let build_date = Local::now().format("%Y-%m-%d").to_string();
+
+    let mut tweaks_map = serde_json::Map::new();
+    for (k, fb) in [
+        ("defender", "enabled"),
+        ("firewall", "disabled_profiles"),
+        ("smartScreen", "disabled"),
+        ("powerPlan", "auto"),
+        ("taskbarAlign", "default"),
+        ("taskbarSearchMode", "iconOnly"),
+        ("taskbarCombine", "default"),
+    ] {
+        tweaks_map.insert(
+            k.to_string(),
+            Value::String(resolve_tweak_str(st, tweaks_catalog, k, fb).to_string()),
+        );
+    }
+    for (k, fb) in [
+        ("disableExecuteRiskWarn", true),
+        ("disableAutoRun", true),
+        ("disableCopilot", true),
+        ("disableRecall", true),
+        ("disableWidgetsPolicy", true),
+        ("disablePersonalDataExportNotice", true),
+        ("disableOneDriveAutoInstall", true),
+        ("disableSearchBoxSuggestions", true),
+        ("disableAppAiFeatures", false),
+        ("disablePhoneLinkInStart", false),
+        ("disableSettingsHomeAndAds", false),
+        ("disableReservedStorage", false),
+        ("disableHibernate", false),
+        ("disableStartupDelay", true),
+        ("disableGameDvr", false),
+        ("disableFastStartup", false),
+        ("disableModernStandbyNet", false),
+        ("disableWer", true),
+        ("disableTelemetry", true),
+        ("disableAdsAndTips", true),
+        ("disablePrivacyExperience", true),
+        ("disableSiufFeedback", true),
+        ("runOOSU10", false),
+        ("newShortcutNoSuffix", true),
+        ("hideQuickAccessRecent", true),
+        ("enableClassicContextMenu", false),
+        ("highQualityWallpaper", true),
+        ("disableCommDucking", true),
+        ("numLockOnLogin", true),
+        ("enableLongPaths", true),
+        ("disableStickyKeys", true),
+        ("disableMouseAcceleration", false),
+        ("hideExplorerGallery", false),
+        ("hideDuplicateRemovableDrives", true),
+        ("enableClipboardHistory", false),
+        ("hideTaskView", false),
+        ("enableTaskbarEndTask", true),
+        ("disableDeliveryOptimization", true),
+        ("excludeDriverUpdates", false),
+    ] {
+        tweaks_map.insert(
+            k.to_string(),
+            Value::Bool(resolve_tweak_bool(st, tweaks_catalog, k, fb)),
+        );
+    }
 
     let obj = json!({
         "meta": {
@@ -911,11 +1034,11 @@ pub fn render_modernopt_config_json(
         },
         "features": {
             "removeRecall": get_bool(profile, &["features", "removeRecall"], false),
-            "builtinSudoMode": get_str(profile, &["features", "builtinSudoMode"])
+            "builtinSudoMode": sudo_mode
         },
         "eeaRegion": {
             "enabled": get_bool(profile, &["eeaRegion", "enabled"], false),
-            "country": get_str(profile, &["eeaRegion", "country"]),
+            "country": eea_country,
             "syncUserGeo": get_bool(profile, &["eeaRegion", "syncUserGeo"], false),
             "uninstallEdge": get_bool(profile, &["eeaRegion", "uninstallEdge"], false)
         },
@@ -923,30 +1046,7 @@ pub fn render_modernopt_config_json(
             "pauseFeatureUpdates": get_bool(profile, &["likeLtsc", "pauseFeatureUpdates"], false),
             "targetReleaseVersion": trv
         },
-        "tweaks": {
-            "defender": get_str(st, &["defender"]),
-            "firewall": get_str(st, &["firewall"]),
-            "smartScreen": get_str(st, &["smartScreen"]),
-            "powerPlan": get_str(st, &["powerPlan"]),
-            "disableCopilot": get_bool(st, &["disableCopilot"], false),
-            "disableRecall": get_bool(st, &["disableRecall"], false),
-            "disableWidgetsPolicy": get_bool(st, &["disableWidgetsPolicy"], false),
-            "disablePersonalDataExportNotice": get_bool(st, &["disablePersonalDataExportNotice"], false),
-            "disableReservedStorage": get_bool(st, &["disableReservedStorage"], false),
-            "disableStartupDelay": get_bool(st, &["disableStartupDelay"], false),
-            "disableWer": get_bool(st, &["disableWer"], false),
-            "disableTelemetry": get_bool(st, &["disableTelemetry"], false),
-            "disableAdsAndTips": get_bool(st, &["disableAdsAndTips"], false),
-            "disablePrivacyExperience": get_bool(st, &["disablePrivacyExperience"], false),
-            "disableSiufFeedback": get_bool(st, &["disableSiufFeedback"], false),
-            "runOOSU10": get_bool(st, &["runOOSU10"], false),
-            "hideQuickAccessRecent": get_bool(st, &["hideQuickAccessRecent"], true),
-            "enableClassicContextMenu": get_bool(st, &["enableClassicContextMenu"], false),
-            "disableCommDucking": get_bool(st, &["disableCommDucking"], false),
-            "taskbarAlign": get_str(st, &["taskbarAlign"]),
-            "taskbarSearchMode": get_str(st, &["taskbarSearchMode"]),
-            "hideTaskView": get_bool(st, &["hideTaskView"], false)
-        }
+        "tweaks": Value::Object(tweaks_map)
     });
     serde_json::to_string_pretty(&obj)
         .map(|s| format!("{s}\r\n"))
@@ -974,6 +1074,22 @@ pub fn validate_volume_key(key: &str) -> Result<(), String> {
 }
 
 #[allow(clippy::too_many_arguments)]
+pub fn render_oobe_xml(geo_id: u32) -> Result<String, String> {
+    let xml = format!(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n\
+<FirstExperience>\r\n\
+  <oobe>\r\n\
+    <defaults>\r\n\
+      <location>{geo_id}</location>\r\n\
+    </defaults>\r\n\
+  </oobe>\r\n\
+</FirstExperience>\r\n"
+    );
+    validate_xml_well_formed(&xml)
+        .map_err(|e| format!("Generated Oobe.xml is invalid XML: {e}"))?;
+    Ok(xml)
+}
+
 pub fn render_workflow_artifacts(
     stage_dir: &Path,
     profile: &Value,
@@ -1010,7 +1126,7 @@ pub fn render_workflow_artifacts(
     // 2. WTDR_SysOpt.ini (UTF-8 NoBOM)
     write_text_utf8_nobom(
         &common_dir.join(r"Windsys_Setup\WTDR\WTDR_SysOpt.ini"),
-        &render_wtdr_sysopt(profile),
+        &render_wtdr_sysopt_with_catalog(profile, tweaks_catalog, None),
     )?;
 
     // 3. WTDR.Pack\Pack_Config.ini (GBK / CP936!)
@@ -1027,11 +1143,34 @@ pub fn render_workflow_artifacts(
     )?;
 
     // 5. ModernOpt\config.json (UTF-8 NoBOM)
-    let modern_json = render_modernopt_config_json(profile, target_release_version, &code, &ver)?;
+    let modern_json = render_modernopt_config_json(
+        profile,
+        tweaks_catalog,
+        target_release_version,
+        &code,
+        &ver,
+    )?;
     write_text_utf8_nobom(
         &common_dir.join(r"Windsys_Setup\ModernOpt\config.json"),
         &modern_json,
     )?;
+
+    // 5b. Oobe.xml pre-selected location when EEA & syncUserGeo are enabled (UTF-8 NoBOM)
+    if get_bool(profile, &["eeaRegion", "enabled"], false)
+        && get_bool(profile, &["eeaRegion", "syncUserGeo"], false)
+    {
+        let (geo_id, _) =
+            crate::offline_reg::get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
+        let oobe_xml = render_oobe_xml(geo_id)?;
+        write_text_utf8_nobom(
+            &common_dir.join(r"Windows\System32\Oobe\Info\Oobe.xml"),
+            &oobe_xml,
+        )?;
+        write_text_utf8_nobom(
+            &common_dir.join(r"Windows\System32\Oobe\Info\default\Oobe.xml"),
+            &oobe_xml,
+        )?;
+    }
 
     // 6. Per-volume unattend.xml & WTDR_Config.ini (UTF-8 NoBOM)
     let mut vol_results = Vec::new();
@@ -1174,7 +1313,7 @@ mod tests {
         assert!(!wtdr.contains("OutDate.exe"));
         assert!(!wtdr.contains("R|powershell.exe|"));
         assert!(wtdr.contains(r"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|"));
-        assert!(wtdr.contains("D_Task2="));
+        assert!(wtdr.contains("D_Task4="));
         let deploying_sec = wtdr
             .split("[Deploying]\r\n")
             .nth(1)
@@ -1189,6 +1328,36 @@ mod tests {
             .unwrap_or("");
         assert!(deployok_sec.contains(r"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|"));
         assert!(deployok_sec.contains("Apply-DeployOpt.ps1"));
+        let firstlogon_sec = wtdr
+            .split("[FirstLogon]\r\n")
+            .nth(1)
+            .and_then(|s| s.split("[FirstDesktop]\r\n").next())
+            .unwrap_or("");
+        assert!(firstlogon_sec.contains("-Phase FirstLogon"));
+        let firstdesk_sec = wtdr
+            .split("[FirstDesktop]\r\n")
+            .nth(1)
+            .and_then(|s| s.split("[OOBE_BG]\r\n").next())
+            .unwrap_or("");
+        let pos_pretis = firstdesk_sec.find("-Phase PreTis").unwrap();
+        let pos_tis = firstdesk_sec.find("tis.exe").unwrap();
+        let pos_main = firstdesk_sec.find("Task4=").unwrap();
+        let pos_rundll = firstdesk_sec.find("RunDll32.exe").unwrap();
+        assert!(pos_pretis < pos_tis && pos_tis < pos_main && pos_main < pos_rundll);
+        let osupd_sec = wtdr
+            .split("[OSUpdate]\r\n")
+            .nth(1)
+            .and_then(|s| s.split("[DriveLetter]\r\n").next())
+            .unwrap_or("");
+        let od1 = osupd_sec.find("D_Task1=").unwrap();
+        let od2 = osupd_sec.find("D_Task2=").unwrap();
+        let od3 = osupd_sec.find("D_Task3=").unwrap();
+        let od4 = osupd_sec.find("D_Task4=").unwrap();
+        assert!(od1 < od2 && od2 < od3 && od3 < od4);
+        assert!(osupd_sec[od1..od2].contains("-Phase PreTis"));
+        assert!(osupd_sec[od2..od3].contains("tis.exe"));
+        assert!(osupd_sec[od3..od4].contains("Apply-DesktopOpt.ps1"));
+        assert!(osupd_sec[od4..].contains("RunDll32.exe"));
 
         let tcat = json!({
             "forcedDisabledTisKeys": ["Optimize/DeleteScheduledDefrag", "Security/DisableSpectreMeltdownPatch"],
@@ -1197,6 +1366,78 @@ mod tests {
         let tis = render_tis_config(&prof, &tcat);
         assert!(tis.contains("[Optimize/DeleteScheduledDefrag]\r\napply=0"));
         assert!(tis.contains("[Security/Network_DisableFireWall]\r\napply=0"));
+        assert!(tis.contains("[Security/DisableSmartScreen]\r\napply=0"));
+    }
+
+    #[test]
+    fn real_catalog_quarantines_buggy_rules_and_fills_partial_snapshot_defaults() {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join(r"..\..");
+        let real_tcat = crate::profiles::read_yaml_as_json(
+            &repo_root.join(r"catalog\tweaks-catalog.yaml"),
+        )
+        .unwrap();
+        let empty_prof = json!({
+            "meta": { "code": "Min", "version": "261229" },
+            "likeLtsc": { "pauseFeatureUpdates": true, "targetReleaseVersion": "26h2" },
+            "eeaRegion": { "enabled": true, "country": "de" },
+            "securityAndTweaks": {}
+        });
+        let tis = render_tis_config(&empty_prof, &real_tcat);
+        for quarantined in [
+            "Security/DisableSmartScreen",
+            "Security/DisableExecuteRiskWarn",
+            "Security/DisbaleAutoRun",
+            "Shell/DismPP_DisableWinSomePromotionTips",
+            "Shell/Explorer/DismPP_NewShortcutNotAddNotes",
+            "Shell/DismPP_SetWallpaperHighQuality",
+            "Settings/DismPP_EnableKeypad",
+            "Optimize/DisableHibernate",
+        ] {
+            assert!(
+                tis.contains(&format!("[{quarantined}]\r\napply=0\r\napplyDefaultUser=0")),
+                "Expected quarantined rule {quarantined} disabled in tis config"
+            );
+        }
+        let mo_raw =
+            render_modernopt_config_json(&empty_prof, &real_tcat, "25h2", "Min", "261229")
+                .unwrap();
+        let mo: Value = serde_json::from_str(&mo_raw).unwrap();
+        assert_eq!(mo["likeLtsc"]["targetReleaseVersion"], "26H2");
+        assert_eq!(mo["eeaRegion"]["country"], "DE");
+        assert_eq!(mo["features"]["builtinSudoMode"], "inline");
+        assert_eq!(mo["tweaks"]["defender"], "enabled");
+        assert_eq!(mo["tweaks"]["firewall"], "disabled_profiles");
+        assert_eq!(mo["tweaks"]["smartScreen"], "disabled");
+        assert_eq!(mo["tweaks"]["disableExecuteRiskWarn"], true);
+        assert_eq!(mo["tweaks"]["disableAutoRun"], true);
+        assert_eq!(mo["tweaks"]["disableHibernate"], false);
+        assert_eq!(mo["tweaks"]["disableOneDriveAutoInstall"], true);
+        assert_eq!(mo["tweaks"]["disableSearchBoxSuggestions"], true);
+        assert_eq!(mo["tweaks"]["newShortcutNoSuffix"], true);
+        assert_eq!(mo["tweaks"]["highQualityWallpaper"], true);
+        assert_eq!(mo["tweaks"]["numLockOnLogin"], true);
+        assert_eq!(mo["tweaks"]["disableAdsAndTips"], true);
+        assert_eq!(mo["tweaks"]["disableCommDucking"], true);
+        assert_eq!(mo["tweaks"]["disableReservedStorage"], false);
+        assert_eq!(mo["tweaks"]["disableStartupDelay"], true);
+        assert_eq!(mo["tweaks"]["disableWer"], true);
+        assert_eq!(mo["tweaks"]["taskbarCombine"], "default");
+        assert_eq!(mo["tweaks"]["enableTaskbarEndTask"], true);
+        assert_eq!(mo["tweaks"]["disableAppAiFeatures"], false);
+        assert_eq!(mo["tweaks"]["disablePhoneLinkInStart"], false);
+        assert_eq!(mo["tweaks"]["disableSettingsHomeAndAds"], false);
+        assert_eq!(mo["tweaks"]["disableGameDvr"], false);
+        assert_eq!(mo["tweaks"]["disableFastStartup"], false);
+        assert_eq!(mo["tweaks"]["disableModernStandbyNet"], false);
+        assert_eq!(mo["tweaks"]["enableLongPaths"], true);
+        assert_eq!(mo["tweaks"]["disableStickyKeys"], true);
+        assert_eq!(mo["tweaks"]["disableMouseAcceleration"], false);
+        assert_eq!(mo["tweaks"]["hideExplorerGallery"], false);
+        assert_eq!(mo["tweaks"]["hideDuplicateRemovableDrives"], true);
+        assert_eq!(mo["tweaks"]["enableClipboardHistory"], false);
+        assert_eq!(mo["tweaks"]["disableDeliveryOptimization"], true);
+        assert_eq!(mo["tweaks"]["excludeDriverUpdates"], false);
+        assert!(mo["tweaks"].get("disableBackgroundApps").is_none());
     }
 
     #[test]
@@ -1287,5 +1528,46 @@ mod tests {
         let mut bad_rt = prof.clone();
         bad_rt["packs"]["customPacks"][0]["runTiming"] = json!("bogus");
         assert!(render_pack_config(&bad_rt, &pcat, Path::new("nonexistent"), false).is_err());
+    }
+
+    #[test]
+    fn renders_oobe_xml_only_when_eea_sync_geo_enabled() {
+        let pcat = json!({ "packs": [] });
+        let tcat = json!({ "forcedDisabledTisKeys": [], "tweaks": [] });
+        let base_dir = std::env::temp_dir().join(format!("ws_oobe_xml_{}", std::process::id()));
+        let vars = HashMap::new();
+
+        let make_prof = |enabled: bool, sync: bool, country: &str| {
+            json!({
+                "meta": { "code": "T", "version": "261230", "website": "", "registeredOrganization": "W", "registeredOwner": "U", "timeZone": "China Standard Time", "workgroup": "WORKGROUP" },
+                "eeaRegion": { "enabled": enabled, "country": country, "syncUserGeo": sync, "uninstallEdge": false },
+                "deployUi": { "hostname": { "enabled": false, "mode": 3, "name": "W11" } },
+                "packs": {},
+                "volumes": [{ "key": "NewAccount", "inherit": false, "enableAdminUser": false, "skipOobe": false, "nameTemplate": "N", "descTemplate": "N" }]
+            })
+        };
+
+        let s_on = base_dir.join("on");
+        let prof_on = make_prof(true, true, "se");
+        render_workflow_artifacts(&s_on, &prof_on, &tcat, &pcat, Path::new("nonexistent"), &vars, "26H2", false).unwrap();
+        let o1 = s_on.join(r"common\Windows\System32\Oobe\Info\Oobe.xml");
+        let o2 = s_on.join(r"common\Windows\System32\Oobe\Info\default\Oobe.xml");
+        assert!(o1.is_file());
+        assert!(o2.is_file());
+        let txt = fs::read_to_string(&o1).unwrap();
+        assert!(!txt.starts_with('\u{feff}'));
+        assert!(validate_xml_well_formed(&txt).is_ok());
+        assert!(txt.contains("<location>221</location>"));
+        assert_eq!(fs::read_to_string(&o2).unwrap(), txt);
+
+        let s_off_en = base_dir.join("off_en");
+        render_workflow_artifacts(&s_off_en, &make_prof(false, true, "se"), &tcat, &pcat, Path::new("nonexistent"), &vars, "26H2", false).unwrap();
+        assert!(!s_off_en.join(r"common\Windows\System32\Oobe\Info\Oobe.xml").exists());
+
+        let s_off_sync = base_dir.join("off_sync");
+        render_workflow_artifacts(&s_off_sync, &make_prof(true, false, "se"), &tcat, &pcat, Path::new("nonexistent"), &vars, "26H2", false).unwrap();
+        assert!(!s_off_sync.join(r"common\Windows\System32\Oobe\Info\Oobe.xml").exists());
+
+        let _ = fs::remove_dir_all(&base_dir);
     }
 }

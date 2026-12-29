@@ -90,6 +90,9 @@ securityAndTweaks:
   disablePersonalDataExportNotice: true
   disableOneDriveAutoInstall: true
   disableSearchBoxSuggestions: true
+  disableAppAiFeatures: false
+  disablePhoneLinkInStart: false
+  disableSettingsHomeAndAds: false
   disableExecuteRiskWarn: true
   disableRemoteRegistry: true
   disableAutoRun: true
@@ -99,6 +102,9 @@ securityAndTweaks:
   disableWer: true
   disableHibernate: false
   disableStartupDelay: true
+  disableGameDvr: false
+  disableFastStartup: false
+  disableModernStandbyNet: false
   disableTelemetry: true
   disableAdsAndTips: true
   disablePrivacyExperience: true
@@ -121,9 +127,17 @@ securityAndTweaks:
   enableDeveloperMode: false
   disableOfflineFilesMenu: true
   disableSharingMenu: true
+  enableLongPaths: true
+  disableStickyKeys: true
+  disableMouseAcceleration: false
+  hideExplorerGallery: false
+  hideDuplicateRemovableDrives: true
+  enableClipboardHistory: false
   taskbarAlign: default
   taskbarSearchMode: iconOnly
   hideTaskView: false
+  taskbarCombine: default
+  enableTaskbarEndTask: true
   msPinyinDefaultEng: true
   msPinyinAutoCorrection: true
   msPinyinFuzzyInput: false
@@ -132,6 +146,8 @@ securityAndTweaks:
   wuAutoInstallMinor: true
   wuNoAutoRebootLoggedOn: true
   wuSkipMsrt: true
+  disableDeliveryOptimization: true
+  excludeDriverUpdates: false
 
 packs:
   vcredist:

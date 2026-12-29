@@ -165,6 +165,7 @@ pub struct BuildProgressTracker {
     pub stages: Vec<StageDef>,
     stage_map: HashMap<String, usize>,
     current_key: String,
+    current_stage_percent: f64,
     overall_percent: f64,
     smoothed_eta_sec: f64,
     last_emit_ms: u128,
@@ -239,6 +240,7 @@ impl BuildProgressTracker {
             stages,
             stage_map,
             current_key: String::new(),
+            current_stage_percent: 0.0,
             overall_percent: 0.0,
             smoothed_eta_sec: -1.0,
             last_emit_ms: 0,
@@ -296,15 +298,20 @@ impl BuildProgressTracker {
             return;
         };
         let stage = self.stages[idx].clone();
-        let pct = stage_percent.clamp(0.0, 100.0);
         let stage_changed = self.current_key != stage_key;
         if stage_changed {
             self.current_key = stage_key.to_string();
+            self.current_stage_percent = 0.0;
             self.stage_started = Instant::now();
             self.smoothed_eta_sec = -1.0;
         }
 
-        let overall = (stage.start_pct + stage.weight_pct * (pct / 100.0)).clamp(0.0, 99.9);
+        let pct = stage_percent
+            .clamp(0.0, 100.0)
+            .max(self.current_stage_percent);
+        let overall = (stage.start_pct + stage.weight_pct * (pct / 100.0))
+            .clamp(0.0, 99.9)
+            .max(self.overall_percent);
         let now_ms = self.started.elapsed().as_millis();
         let pct_delta = (overall - self.last_pct_emit).abs();
         if !force && !stage_changed && (now_ms.saturating_sub(self.last_emit_ms)) < 350 && pct_delta < 1.0 {
@@ -336,6 +343,7 @@ impl BuildProgressTracker {
             }
         }
 
+        self.current_stage_percent = pct;
         self.overall_percent = overall;
         self.last_emit_ms = now_ms;
         self.last_pct_emit = overall;
@@ -369,6 +377,23 @@ impl BuildProgressTracker {
         };
         self.write_state(&snap);
         on_event(BuildEvent::Progress { snapshot: snap });
+    }
+
+    pub fn reset_stage<F>(&mut self, stage_key: &str, detail: &str, on_event: &mut F)
+    where
+        F: FnMut(BuildEvent),
+    {
+        let Some(&idx) = self.stage_map.get(stage_key) else {
+            return;
+        };
+        let stage = self.stages[idx].clone();
+        self.current_key = stage_key.to_string();
+        self.current_stage_percent = 0.0;
+        self.overall_percent = stage.start_pct.clamp(0.0, 99.9);
+        self.last_pct_emit = -10.0;
+        self.stage_started = Instant::now();
+        self.smoothed_eta_sec = -1.0;
+        self.update(stage_key, 0.0, detail, true, on_event);
     }
 
     pub fn complete<F>(
@@ -481,6 +506,42 @@ pub fn run_tracked_command<F>(
 where
     F: FnMut(BuildEvent),
 {
+    run_tracked_command_with_phases(
+        exe,
+        args,
+        stdin_bytes,
+        tracker,
+        stage_key,
+        sub_start_pct,
+        sub_end_pct,
+        label,
+        &[],
+        &[],
+        echo_output,
+        cancel,
+        on_event,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_tracked_command_with_phases<F>(
+    exe: &Path,
+    args: &[String],
+    stdin_bytes: Option<&[u8]>,
+    tracker: Option<&mut BuildProgressTracker>,
+    stage_key: &str,
+    sub_start_pct: f64,
+    sub_end_pct: f64,
+    label: &str,
+    phase_splits: &[f64],
+    phase_labels: &[&str],
+    echo_output: bool,
+    cancel: &Arc<AtomicBool>,
+    on_event: &mut F,
+) -> Result<TrackedCmdOutput, String>
+where
+    F: FnMut(BuildEvent),
+{
     if cancel.load(Ordering::Relaxed) {
         return Ok(TrackedCmdOutput {
             exit_code: -1,
@@ -573,6 +634,18 @@ where
     let mut stdout_tail: Vec<String> = Vec::new();
     let mut cancelled = false;
     let mut tracker_opt = tracker;
+    let mut bounds: Vec<f64> = Vec::with_capacity(phase_splits.len() + 2);
+    bounds.push(0.0);
+    let mut prev_bound = 0.0f64;
+    for &s in phase_splits {
+        let clamped = s.clamp(prev_bound, 1.0);
+        bounds.push(clamped);
+        prev_bound = clamped;
+    }
+    bounds.push(1.0);
+    let mut phase_idx: usize = 0;
+    let mut phase_max_raw_pct: f64 = 0.0;
+    let mut cmd_max_mapped_pct: f64 = sub_start_pct;
 
     loop {
         if cancel.load(Ordering::Relaxed) && !cancelled {
@@ -594,14 +667,34 @@ where
                     continue;
                 }
                 if let Some(pct) = parse_tool_progress_percent(trimmed) {
+                    if !phase_splits.is_empty()
+                        && phase_idx + 1 < bounds.len() - 1
+                        && phase_max_raw_pct >= 20.0
+                        && pct + 15.0 < phase_max_raw_pct
+                    {
+                        phase_idx += 1;
+                        phase_max_raw_pct = pct;
+                    } else {
+                        phase_max_raw_pct = phase_max_raw_pct.max(pct);
+                    }
                     if let Some(trk) = tracker_opt.as_deref_mut() {
                         if !stage_key.is_empty() {
-                            let mapped =
-                                sub_start_pct + (sub_end_pct - sub_start_pct) * (pct / 100.0);
-                            let det = if label.trim().is_empty() {
+                            let p0 = bounds[phase_idx];
+                            let p1 = bounds[phase_idx + 1];
+                            let frac = (p0 + (p1 - p0) * (pct / 100.0)).clamp(0.0, 1.0);
+                            let raw_mapped =
+                                sub_start_pct + (sub_end_pct - sub_start_pct) * frac;
+                            let mapped = raw_mapped.max(cmd_max_mapped_pct);
+                            cmd_max_mapped_pct = mapped;
+                            let effective_label = phase_labels
+                                .get(phase_idx)
+                                .copied()
+                                .filter(|s| !s.trim().is_empty())
+                                .unwrap_or(label);
+                            let det = if effective_label.trim().is_empty() {
                                 trimmed.to_string()
                             } else {
-                                format!("{label} {trimmed}")
+                                format!("{effective_label} {trimmed}")
                             };
                             trk.update(stage_key, mapped, &det, false, on_event);
                         }
@@ -822,5 +915,115 @@ mod tests {
         assert!(max_stage_pct >= 49.9, "expected stderr progress >= 50%, got {max_stage_pct}");
         assert!(out.stdout_tail.contains("Error 123"));
         assert!(out.failure_detail().contains("Error 123"));
+    }
+
+    #[test]
+    fn prevents_regression_on_monotonic_update_and_allows_explicit_reset() {
+        let tmp = std::env::temp_dir().join(format!("ws_prog_mono_{}.json", std::process::id()));
+        let prof = json!({ "output": { "iso": true, "esd": false, "optimizeWim": false, "compress": "none" } });
+        let mut trk = BuildProgressTracker::new(
+            "pro-standard",
+            r"D:\WindsysForYou\output",
+            tmp.clone(),
+            true,
+            &prof,
+            false,
+            None,
+        );
+        let mut snaps = Vec::new();
+        trk.update("commit", 60.0, "step 1", true, &mut |ev| {
+            if let BuildEvent::Progress { snapshot } = ev {
+                snaps.push(snapshot);
+            }
+        });
+        trk.update("commit", 15.0, "regressed", true, &mut |ev| {
+            if let BuildEvent::Progress { snapshot } = ev {
+                snaps.push(snapshot);
+            }
+        });
+        assert_eq!(snaps.len(), 2);
+        assert!((snaps[0].stage_percent - 60.0).abs() < 0.05);
+        assert!(
+            (snaps[1].stage_percent - 60.0).abs() < 0.05,
+            "expected monotonic clamp at 60%, got {}",
+            snaps[1].stage_percent
+        );
+        assert!(snaps[1].overall_percent >= snaps[0].overall_percent);
+
+        trk.reset_stage("commit", "retry", &mut |ev| {
+            if let BuildEvent::Progress { snapshot } = ev {
+                snaps.push(snapshot);
+            }
+        });
+        assert_eq!(snaps[2].stage_percent, 0.0);
+        assert!(snaps[2].overall_percent < snaps[0].overall_percent);
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn splits_two_phase_command_progress_monotonically() {
+        let tmp = std::env::temp_dir().join(format!("ws_prog_2ph_{}.json", std::process::id()));
+        let prof = json!({ "output": { "iso": true, "esd": false, "optimizeWim": false, "compress": "none" } });
+        let mut trk = BuildProgressTracker::new(
+            "pro-standard",
+            r"D:\WindsysForYou\output",
+            tmp.clone(),
+            true,
+            &prof,
+            false,
+            None,
+        );
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut snaps = Vec::new();
+        let out = run_tracked_command_with_phases(
+            Path::new("cmd.exe"),
+            &[
+                "/C".into(),
+                "echo 10% complete & echo 50% complete & echo 100% complete & echo 5% complete & echo 60% complete & echo 100% complete".into(),
+            ],
+            None,
+            Some(&mut trk),
+            "commit",
+            0.0,
+            100.0,
+            "DISM 提交并卸载",
+            &[0.75],
+            &["DISM 保存映像", "DISM 卸载映像"],
+            false,
+            &cancel,
+            &mut |ev| {
+                if let BuildEvent::Progress { snapshot } = ev {
+                    snaps.push(snapshot);
+                }
+            },
+        )
+        .unwrap();
+        let _ = fs::remove_file(&tmp);
+        assert_eq!(out.exit_code, 0);
+        assert!(!snaps.is_empty());
+        for w in snaps.windows(2) {
+            assert!(
+                w[1].stage_percent + 0.001 >= w[0].stage_percent,
+                "stage_percent regressed: {} -> {}",
+                w[0].stage_percent,
+                w[1].stage_percent
+            );
+            assert!(
+                w[1].overall_percent + 0.001 >= w[0].overall_percent,
+                "overall_percent regressed: {} -> {}",
+                w[0].overall_percent,
+                w[1].overall_percent
+            );
+        }
+        assert!(
+            snaps.iter().any(|s| s.detail.contains("DISM 保存映像") && s.stage_percent <= 75.0),
+            "expected phase 0 snapshot in 0..=75%, got {snaps:?}"
+        );
+        assert!(
+            snaps.iter().any(|s| s.detail.contains("DISM 卸载映像") && s.stage_percent >= 75.0),
+            "expected phase 1 snapshot in 75..=100%, got {snaps:?}"
+        );
+        assert!(snaps.last().unwrap().stage_percent >= 99.9);
     }
 }

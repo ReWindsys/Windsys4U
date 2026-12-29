@@ -10,12 +10,12 @@ use crate::offline_reg::{
 };
 use crate::profiles::{read_yaml_as_json, resolve_profile_path};
 use crate::progress::{
-    compute_output_stage_plan, run_tracked_command, BuildEvent, BuildProgressOutput,
-    BuildProgressTracker, OutputStagePlan,
+    compute_output_stage_plan, run_tracked_command, run_tracked_command_with_phases, BuildEvent,
+    BuildProgressOutput, BuildProgressTracker, OutputStagePlan,
 };
 use crate::template::{
     extract_pack_names_from_config_text, get_bool, get_i64, get_str, new_profile_snapshot_yaml,
-    render_modernopt_config_json, render_workflow_artifacts, render_wtdr_sysopt_with_wallpaper,
+    render_modernopt_config_json, render_workflow_artifacts, render_wtdr_sysopt_with_catalog,
 };
 use crate::toolbox_builder::copy_dir_recursive;
 use crate::tools::{find_workflow_tools, is_current_process_admin, silent_command, WorkflowTools};
@@ -620,7 +620,7 @@ impl DismMountGuard {
             "/Commit".into(),
         ];
 
-        let r = run_tracked_command(
+        let r = run_tracked_command_with_phases(
             &self.dism_path,
             &commit_args,
             None,
@@ -629,6 +629,8 @@ impl DismMountGuard {
             sub_start,
             sub_end,
             "DISM 提交并卸载",
+            &[0.75],
+            &["DISM 保存映像", "DISM 卸载映像"],
             false,
             cancel,
             on_event,
@@ -831,6 +833,7 @@ fn is_recall_feature_enabled(dism: &Path, mount_dir: &Path) -> bool {
     text.lines().any(|l| {
         let t = l.trim();
         t.eq_ignore_ascii_case("State : Enabled")
+            || t.eq_ignore_ascii_case("State : Enable Pending")
     })
 }
 
@@ -1695,18 +1698,25 @@ where
     }
     if get_bool(profile, &["likeLtsc", "pauseFeatureUpdates"], false)
         && get_str(profile, &["likeLtsc", "targetReleaseVersion"]).trim().is_empty()
-        && !off_ver.display_version.is_empty()
     {
-        let updated_json = render_modernopt_config_json(
-            profile,
-            &off_ver.display_version,
-            &rendered.code,
-            &rendered.version,
-        )?;
-        write_text_utf8_nobom(
-            &rendered.common_dir.join(r"Windsys_Setup\ModernOpt\config.json"),
-            &updated_json,
-        )?;
+        if !off_ver.display_version.is_empty() {
+            let updated_json = render_modernopt_config_json(
+                profile,
+                tweaks_catalog,
+                &off_ver.display_version,
+                &rendered.code,
+                &rendered.version,
+            )?;
+            write_text_utf8_nobom(
+                &rendered.common_dir.join(r"Windsys_Setup\ModernOpt\config.json"),
+                &updated_json,
+            )?;
+        } else {
+            log_err(
+                on_event,
+                "  WARN: likeLtsc.pauseFeatureUpdates 已开启但未能从源镜像读取 DisplayVersion，且未手动指定 targetReleaseVersion。",
+            );
+        }
     }
 
     // Stage 3: Remove Appx, Recall & inject drivers
@@ -1768,16 +1778,32 @@ where
         && is_recall_feature_enabled(dism, &mount_dir)
     {
         log_out(on_event, "  >> Disabling Windows optional feature: Recall");
-        let _ = silent_command(dism)
+        match silent_command(dism)
             .args([
                 &format!("/Image:{}", strip_win_verbatim_prefix(&mount_dir)),
                 "/Disable-Feature",
                 "/FeatureName:Recall",
                 "/NoRestart",
             ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+        {
+            Ok(out) if !out.status.success() => {
+                log_err(
+                    on_event,
+                    &format!(
+                        "  WARN: DISM /Disable-Feature Recall exited {:?}: {}",
+                        out.status.code(),
+                        crate::encoding::decode_text_auto(&out.stderr).trim()
+                    ),
+                );
+            }
+            Err(e) => {
+                log_err(on_event, &format!("  WARN: Failed invoking DISM Recall disable: {e}"));
+            }
+            _ => {}
+        }
     }
 
     if get_bool(profile, &["drivers", "injectToInstallWim"], false) {
@@ -1945,7 +1971,7 @@ where
     }
     copy_dir_recursive(&rendered.common_dir, &mount_dir)?;
     if wallpaper_missing {
-        let fallback_sysopt = render_wtdr_sysopt_with_wallpaper(profile, Some(""));
+        let fallback_sysopt = render_wtdr_sysopt_with_catalog(profile, tweaks_catalog, Some(""));
         write_text_utf8_nobom(&wtdr_dest.join("WTDR_SysOpt.ini"), &fallback_sysopt)?;
     }
 
@@ -1958,7 +1984,7 @@ where
     }
 
     tracker.update("inject", 60.0, "正在写入离线注册表策略...", true, on_event);
-    apply_offline_registry_tweaks(&mount_dir, profile, &off_ver.display_version)?;
+    apply_offline_registry_tweaks(&mount_dir, profile, tweaks_catalog, &off_ver.display_version)?;
     tracker.update("inject", 100.0, "组件与离线策略注入完成", true, on_event);
 
     // Stage 5: Commit Volume 1 and build subsequent volumes (honoring inherit: true/false)
@@ -2478,7 +2504,7 @@ where
                                 "  WARN: wimlib ESD compression failed with exit 2 (WIMLIB_ERR_DECOMPRESSION) at threads={current_threads}: 中间 WIM 存在损坏压缩块，降线程重试无效，直接回退原生 DISM /Compress:recovery..."
                             ),
                         );
-                        tracker.update("esd", 0.0, "检测到 WIM 损坏块，直接回退原生 DISM...", true, on_event);
+                        tracker.reset_stage("esd", "检测到 WIM 损坏块，直接回退原生 DISM...", on_event);
                         invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
                         break;
                     }
@@ -2494,11 +2520,9 @@ where
                             on_event,
                             &format!("  >> Retrying wimlib ESD compression with safe threads={next_threads}..."),
                         );
-                        tracker.update(
+                        tracker.reset_stage(
                             "esd",
-                            0.0,
                             &format!("wimlib 异常，降级为 {next_threads} 线程重试..."),
-                            true,
                             on_event,
                         );
                         current_threads = next_threads;
@@ -2510,7 +2534,7 @@ where
                                 r_solid.exit_code
                             ),
                         );
-                        tracker.update("esd", 0.0, "回退至原生 DISM /Compress:recovery...", true, on_event);
+                        tracker.reset_stage("esd", "回退至原生 DISM /Compress:recovery...", on_event);
                         invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
                         break;
                     }
@@ -2811,11 +2835,14 @@ pub fn run_elevated_self_test(
 
         for args in [
             vec!["add".into(), format!(r"{hk_base}\SYS\ControlSet001\Control"), "/f".into()],
+            vec!["add".into(), format!(r"{hk_base}\SYS\Select"), "/v".into(), "Default".into(), "/t".into(), "REG_DWORD".into(), "/d".into(), "1".into(), "/f".into()],
             vec!["add".into(), format!(r"{hk_base}\SYS\Setup"), "/f".into()],
             vec!["save".into(), format!(r"{hk_base}\SYS"), strip_win_verbatim_prefix(&src_dir.join(r"Windows\System32\config\SYSTEM")), "/y".into()],
             vec!["add".into(), format!(r"{hk_base}\SW\Microsoft\Windows NT\CurrentVersion"), "/v".into(), "DisplayVersion".into(), "/t".into(), "REG_SZ".into(), "/d".into(), "26H2".into(), "/f".into()],
             vec!["add".into(), format!(r"{hk_base}\SW\Microsoft\Windows NT\CurrentVersion"), "/v".into(), "CurrentBuild".into(), "/t".into(), "REG_SZ".into(), "/d".into(), "26300".into(), "/f".into()],
             vec!["save".into(), format!(r"{hk_base}\SW"), strip_win_verbatim_prefix(&src_dir.join(r"Windows\System32\config\SOFTWARE")), "/y".into()],
+            vec!["add".into(), format!(r"{hk_base}\DEF\Control Panel\Keyboard"), "/f".into()],
+            vec!["save".into(), format!(r"{hk_base}\DEF"), strip_win_verbatim_prefix(&src_dir.join(r"Windows\System32\config\DEFAULT")), "/y".into()],
             vec!["add".into(), format!(r"{hk_base}\USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "/f".into()],
             vec!["save".into(), format!(r"{hk_base}\USER"), strip_win_verbatim_prefix(&src_dir.join(r"Users\Default\NTUSER.DAT")), "/y".into()],
         ] {
@@ -2866,8 +2893,11 @@ pub fn run_elevated_self_test(
             &format!("{}/{}", off_ver.display_version, off_ver.current_build),
         );
 
-        let ltsc = read_yaml_as_json(&repo_root.join(r"profiles\pro-ltsc-like.yaml"))?;
-        apply_offline_registry_tweaks(&mount_dir, &ltsc, &off_ver.display_version)?;
+        let tweaks_cat = read_yaml_as_json(&repo_root.join(r"catalog\tweaks-catalog.yaml"))?;
+        let mut ltsc = read_yaml_as_json(&repo_root.join(r"profiles\pro-ltsc-like.yaml"))?;
+        ltsc["securityAndTweaks"]["disableReservedStorage"] = serde_json::json!(true);
+        ltsc["securityAndTweaks"]["enableClassicContextMenu"] = serde_json::json!(true);
+        apply_offline_registry_tweaks(&mount_dir, &ltsc, &tweaks_cat, &off_ver.display_version)?;
         let _ = apply_boot_wim_labconfig(&mount_dir)?;
         rep.check(true, "apply_offline_registry_tweaks & apply_boot_wim_labconfig succeeded", "");
 
@@ -2883,6 +2913,7 @@ pub fn run_elevated_self_test(
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Control\BitLocker"), "PreventDeviceEncryption") == Some(1), "SYSTEM BitLocker PreventDeviceEncryption=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Setup\LabConfig"), "BypassTPMCheck") == Some(1), "SYSTEM LabConfig BypassTPMCheck=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile"), "EnableFirewall") == Some(0), "SYSTEM Firewall DomainProfile EnableFirewall=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Control\FileSystem"), "LongPathsEnabled") == Some(1), "SYSTEM FileSystem LongPathsEnabled=1", "");
             g.unload()?;
         }
         {
@@ -2892,18 +2923,49 @@ pub fn run_elevated_self_test(
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Sudo"), "Enabled") == Some(3), "SOFTWARE native sudo Enabled=3", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\WindowsAI"), "DisableAIDataAnalysis") == Some(1), "SOFTWARE Recall DisableAIDataAnalysis=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Policies\System"), "FilterAdministratorToken") == Some(1), "SOFTWARE FilterAdministratorToken=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\ReserveManager"), "ShippedWithReserves") == Some(0), "SOFTWARE ReserveManager ShippedWithReserves=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\ReserveManager"), "PassedPolicy") == Some(0), "SOFTWARE ReserveManager PassedPolicy=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Policies\Explorer"), "NoDriveTypeAutoRun") == Some(255), "SOFTWARE NoDriveTypeAutoRun=255", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Policies\Explorer"), "NoAutorun") == Some(1), "SOFTWARE NoAutorun=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\Explorer"), "NoAutoplayfornonVolume") == Some(1), "SOFTWARE NoAutoplayfornonVolume=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\Explorer"), "DisableSearchBoxSuggestions") == Some(1), "SOFTWARE DisableSearchBoxSuggestions=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\DeliveryOptimization"), "DODownloadMode") == Some(0), "SOFTWARE DeliveryOptimization DODownloadMode=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender\Real-Time Protection"), "DisableRealtimeMonitoring").is_none(), "SOFTWARE Defender DisableRealtimeMonitoring absent", "");
             let trv = read_hklm_reg_sz(&format!(r"{m}\Policies\Microsoft\Windows\WindowsUpdate"), "TargetReleaseVersionInfo").unwrap_or_default();
             rep.check(trv == "26H2", "SOFTWARE LikeLTSC TargetReleaseVersionInfo=26H2", &trv);
+            g.unload()?;
+        }
+        {
+            let g = OfflineHiveGuard::load(&mount_dir.join(r"Windows\System32\config\DEFAULT"), &format!("WF_CHK_DEF_{pid}"))?;
+            let m = g.mount_name();
+            let ik = read_hklm_reg_sz(&format!(r"{m}\Control Panel\Keyboard"), "InitialKeyboardIndicators").unwrap_or_default();
+            rep.check(ik == "2147483650", "DEFAULT InitialKeyboardIndicators=2147483650", &ik);
             g.unload()?;
         }
         {
             let g = OfflineHiveGuard::load(&mount_dir.join(r"Users\Default\NTUSER.DAT"), &format!("WF_CHK_USR_{pid}"))?;
             let m = g.mount_name();
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "HideFileExt") == Some(0), "NTUSER.DAT HideFileExt=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\CloudExperienceHost\Intent\PersonalDataExport"), "PDEShown") == Some(2), "NTUSER.DAT PDEShown=2", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"), "RotatingLockScreenEnabled") == Some(0), "NTUSER.DAT RotatingLockScreenEnabled=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Control Panel\Desktop"), "JPEGImportQuality") == Some(100), "NTUSER.DAT JPEGImportQuality=100", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers"), "DisableAutoplay") == Some(1), "NTUSER.DAT DisableAutoplay=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments"), "SaveZoneInformation") == Some(1), "NTUSER.DAT SaveZoneInformation=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings"), "TaskbarEndTask") == Some(1), "NTUSER.DAT TaskbarEndTask=1", "");
+            let sticky_flags = read_hklm_reg_sz(&format!(r"{m}\Control Panel\Accessibility\StickyKeys"), "Flags").unwrap_or_default();
+            rep.check(sticky_flags == "506", "NTUSER.DAT StickyKeys Flags=506", &sticky_flags);
+            let low_risk = read_hklm_reg_sz(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Policies\Associations"), "LowRiskFileTypes").unwrap_or_default();
+            rep.check(!low_risk.is_empty() && !low_risk.to_ascii_lowercase().contains(".vbs"), "NTUSER.DAT LowRiskFileTypes set cleanly", &low_risk);
+            let link_out = silent_command("reg.exe")
+                .args(["query", &format!(r"HKLM\{m}\Software\Microsoft\Windows\CurrentVersion\Explorer"), "/v", "Link"])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .output();
+            let link_txt = link_out.map(|o| crate::encoding::decode_text_auto(&o.stdout)).unwrap_or_default();
+            rep.check(link_txt.contains("REG_BINARY") && link_txt.contains("00000000") && !link_txt.contains("30303030"), "NTUSER.DAT Explorer\\Link is 4-byte binary 00000000", link_txt.trim());
             g.unload()?;
         }
 
-        let tweaks_cat = read_yaml_as_json(&repo_root.join(r"catalog\tweaks-catalog.yaml"))?;
         let packs_cat = read_yaml_as_json(&repo_root.join(r"catalog\packs-catalog.yaml"))?;
         let mut vars = HashMap::new();
         vars.insert("buildver".into(), "26300.0".into());

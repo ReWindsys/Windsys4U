@@ -13,7 +13,11 @@ import {
 import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
 import { copyToClipboard, formatTime, matchPackPattern } from '../../lib/utils';
-import { serializeProfileYamlPreview, validateHostname } from '../../lib/validation';
+import {
+  serializeProfileYamlPreview,
+  validateHostname,
+  validateTargetReleaseVersion,
+} from '../../lib/validation';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import { InspectorPanel } from '../../components/shell/InspectorPanel';
 import {
@@ -129,12 +133,17 @@ export function BuildStep() {
     p.deployUi.hostname.mode || 3,
     p.deployUi.hostname.name || ''
   );
+  const ltscVerCheck = validateTargetReleaseVersion(
+    p.likeLtsc.pauseFeatureUpdates,
+    p.likeLtsc.targetReleaseVersion || ''
+  );
   const canStartBuild =
     hasSource &&
     toolsOk &&
     hasEffectiveOutput &&
     missingPackLabels.length === 0 &&
-    hostCheck.valid;
+    hostCheck.valid &&
+    ltscVerCheck.valid;
 
   const checks: Array<{
     key: string;
@@ -245,6 +254,25 @@ export function BuildStep() {
         s.setActiveView('deploy');
       },
     },
+    ...(p.likeLtsc.pauseFeatureUpdates
+      ? [
+          {
+            key: 'ltscVersion',
+            label: '类 LTSC 目标版本号校验',
+            detail: ltscVerCheck.valid
+              ? ltscVerCheck.normalized
+                ? `已指定锁定版本 ${ltscVerCheck.normalized}`
+                : '留空（构建时自动探测源镜像 DisplayVersion）'
+              : ltscVerCheck.error || '版本号格式无效',
+            state: ltscVerCheck.valid ? ('ok' as const) : ('block' as const),
+            actionLabel: ltscVerCheck.valid ? undefined : '去修改',
+            onAction: () => {
+              s.setTweaksTab('modern');
+              s.setActiveView('tweaks');
+            },
+          },
+        ]
+      : []),
     {
       key: 'edge',
       label: '欧盟卸载 Edge 备用浏览器检查',
@@ -610,7 +638,7 @@ export function BuildStep() {
                 ['Recall 特性', p.features.removeRecall ? '离线禁用' : '保留'],
                 ['原生 sudo', p.features.builtinSudoMode],
                 ['欧盟 / EEA 区域', p.eeaRegion.enabled ? `${p.eeaRegion.country}（${p.eeaRegion.uninstallEdge ? '卸Edge' : '留Edge'}）` : '关闭'],
-                ['类 LTSC 锁定', p.likeLtsc.pauseFeatureUpdates ? '启用' : '关闭'],
+                ['类 LTSC 锁定', p.likeLtsc.pauseFeatureUpdates ? (ltscVerCheck.normalized ? `启用（${ltscVerCheck.normalized}）` : '启用（自动探测）') : '关闭'],
                 ['启用软件包', `${totalEnabledPacks} 个（缺 ${missingPackLabels.length} 个）`],
                 ['旁路快照', noSidecar ? '关闭' : '开启 (.profile.yaml)'],
                 ['内嵌快照', noEmbed ? '关闭' : '开启 (Windsys_Profile.yaml)'],

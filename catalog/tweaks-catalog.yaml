@@ -4,12 +4,20 @@ forcedDisabledTisKeys:
   - Optimize/EnableUltimatePerformancePowerPlan
   - Optimize/Less_AutoEndTasks_AppTimeout
   - Security/DisableSpectreMeltdownPatch
+  - Security/DisableSmartScreen
+  - Security/DisableExecuteRiskWarn
+  - Security/DisbaleAutoRun
   - Security/EnableIntelTSX
   - Security/Network_EnableOldSecureProtocols
   - Service/DisableHomeGroupService
+  - Shell/DismPP_DisableWinSomePromotionTips
+  - Shell/DismPP_SetWallpaperHighQuality
+  - Shell/Explorer/DismPP_NewShortcutNotAddNotes
   - Shell/Explorer/DismPP_Attributes_2962489612
   - Shell/DismPP_HidePeopleBar
   - Shell/DismPP_HideTaskBarCortana
+  - Settings/DismPP_EnableKeypad
+  - Optimize/DisableHibernate
   - IE/DismPP_DisbaleSuggestedSites
   - IE/DismPP_EnableFormSuggest
   - IE/DismPP_OpenInForeground_1
@@ -65,10 +73,9 @@ tweaks:
     defaultValue: disabled
   - id: disableExecuteRiskWarn
     group: security
-    target: tis
-    tisKey: Security/DisableExecuteRiskWarn
+    target: offline_reg
     name: 关闭打开程序的安全警告
-    description: 运行从网络下载的 exe 时不再弹出区域安全确认框。
+    description: 通过 LowRiskFileTypes 与 SaveZoneInformation=1 解除常见安装包与脚本的区域安全确认框。
     risk: caution
     type: bool
     defaultValue: true
@@ -83,10 +90,9 @@ tweaks:
     defaultValue: true
   - id: disableAutoRun
     group: security
-    target: tis
-    tisKey: Security/DisbaleAutoRun
+    target: offline_reg
     name: 禁止 U 盘和光驱自动播放
-    description: 防止自动运行恶意程序。
+    description: 通过 CurrentVersion\Policies\Explorer 与 DisableAutoplay 防止自动运行恶意程序。
     risk: safe
     type: bool
     defaultValue: true
@@ -121,7 +127,7 @@ tweaks:
     detail:
       what: 同时写入 WindowsAI 组策略 DisableAIDataAnalysis=1 与 AllowRecallEnablement=0，阻止 Recall 对屏幕内容做 AI 快照索引。
       recommended: 强烈建议开启。
-      notes: 与 Tab 2 的“离线禁用 Recall 可选特性”配合实现双重彻底禁用，不影响系统其他功能。
+      notes: 与「2. 现代特性与硬件跳过」中的“离线禁用 Recall 可选特性”配合实现双重彻底禁用，不影响系统其他功能。
     risk: safe
     type: bool
     defaultValue: true
@@ -140,7 +146,7 @@ tweaks:
     name: 屏蔽“你的数据将在所在国家/地区之外处理”提示
     description: 解决微软 KB5028723 更新后首次登录弹出的跨境数据提示窗。
     detail:
-      what: 预先写入 PersonalDataExportedNoticeShown=1，抑制 KB5028723 补丁引入的全屏数据跨境合规弹窗。
+      what: 预先写入 PDEShown=2（CloudExperienceHost\Intent\PersonalDataExport）与 PersonalDataExportedNoticeShown=1，抑制 KB5028723 补丁引入的数据跨境合规弹窗。
       recommended: 中国大陆用户建议开启。
       notes: 仅屏蔽一次性提示，不改变任何账号同步或隐私设置。
     risk: safe
@@ -164,6 +170,30 @@ tweaks:
     risk: safe
     type: bool
     defaultValue: true
+  - id: disableAppAiFeatures
+    group: win11_modern
+    target: deploy_ps1
+    name: 禁用记事本与画图内置 AI 功能
+    description: 通过组策略关闭记事本 AI 与画图 Cocreator、生成式填充、消除及抠图功能。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: disablePhoneLinkInStart
+    group: win11_modern
+    target: desktop_ps1
+    name: 隐藏开始菜单手机连接侧栏
+    description: 关闭开始菜单右侧的 YourPhone 伴随面板。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: disableSettingsHomeAndAds
+    group: win11_modern
+    target: deploy_ps1
+    name: 隐藏“设置”主页与 M365 推广横幅
+    description: 隐藏设置首页并禁用账户状态广告内容。
+    risk: safe
+    type: bool
+    defaultValue: false
 
   # --- 性能与电源 ---
   - id: powerPlan
@@ -211,8 +241,7 @@ tweaks:
     defaultValue: true
   - id: disableHibernate
     group: performance
-    target: tis
-    tisKey: Optimize/DisableHibernate
+    target: deploy_ps1
     name: 关闭系统休眠 (删除 hiberfil.sys)
     description: 台式机可节省数 GB 至数十 GB 系统盘空间；笔记本若需休眠请勿开启。
     risk: caution
@@ -226,6 +255,34 @@ tweaks:
     risk: safe
     type: bool
     defaultValue: true
+  - id: disableGameDvr
+    group: performance
+    target: deploy_ps1
+    name: 禁用 Game DVR 游戏后台录制
+    description: 关闭游戏录屏与后台捕获，降低游戏与桌面常驻开销。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: disableFastStartup
+    group: performance
+    target: offline_reg
+    name: 关闭快速启动（混合关机）
+    description: 写入 HiberbootEnabled=0，避免双系统分区锁定或驱动状态残留。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: disableModernStandbyNet
+    group: performance
+    target: deploy_ps1
+    name: 现代待机 (S0ix) 睡眠期间断开网络
+    description: 关闭 S0ix 睡眠时的 AC/DC 联网待机，减少笔记本休眠掉电与发热。
+    detail:
+      what: 将电源策略 f15576e8-98b7-4186-b944-eafa664402d9 的 ACSettingIndex 与 DCSettingIndex 置为 0。
+      recommended: 现代待机笔记本可按需开启；需要睡眠接收远程推送的设备请保持关闭。
+      notes: 仅影响支持 S0ix 的现代待机平台，对传统 S3 台式机无副作用。
+    risk: caution
+    type: bool
+    defaultValue: false
 
   # --- 隐私与去广告 ---
   - id: disableTelemetry
@@ -242,8 +299,7 @@ tweaks:
     defaultValue: true
   - id: disableAdsAndTips
     group: privacy
-    target: tis
-    tisKey: Shell/DismPP_DisableWinSomePromotionTips
+    target: desktop_ps1
     name: 关闭开始菜单推广、应用推荐与技巧提示
     description: 屏蔽 ContentDeliveryManager 广告推送与锁屏推广。
     risk: safe
@@ -268,10 +324,10 @@ tweaks:
   - id: runOOSU10
     group: privacy
     target: deploy_ps1
-    name: 部署后额外调用 OOSU10++ 静音应用隐私配置
-    description: 可选使用 runtime/privacy/OOSU10.exe + ooshutup10.cfg。
+    name: 部署与首次桌面阶段先应用 OOSU10++ 隐私配置
+    description: 使用 runtime/privacy/OOSU10.exe + ooshutup10.cfg，在 TIS 与 ModernOpt 之前执行，确保本页勾选始终优先。
     detail:
-      what: 在 ModernOpt 策略之外额外调用 O&O ShutUp10++ 静音导入随附的 ooshutup10.cfg 配置文件。
+      what: 在系统部署期与首次进桌面的提权阶段先运行 O&O ShutUp10++ 导入 ooshutup10.cfg，随后重申 ModernOpt HKLM 策略并应用 HKCU 调优，避免 OOSU10 反向覆盖 SmartScreen 等本页配置。
       recommended: 仅在进阶隐私加固场景开启；常规使用 ModernOpt 内置策略已足够。
       notes: 过高强度的规则可能会影响语音输入、剪贴板云同步或商店应用推送。
     risk: caution
@@ -326,10 +382,9 @@ tweaks:
     defaultValue: false
   - id: newShortcutNoSuffix
     group: explorer
-    target: tis
-    tisKey: Shell/Explorer/DismPP_NewShortcutNotAddNotes
+    target: desktop_ps1
     name: 创建快捷方式时不添加“- 快捷方式”后缀
-    description: 保持桌面命名整洁。
+    description: 写入 4 字节二进制 Link=00000000，保持桌面命名整洁。
     risk: safe
     type: bool
     defaultValue: true
@@ -370,8 +425,7 @@ tweaks:
     defaultValue: true
   - id: highQualityWallpaper
     group: explorer
-    target: tis
-    tisKey: Shell/DismPP_SetWallpaperHighQuality
+    target: desktop_ps1
     name: 桌面壁纸禁用 JPEG 二次压缩 (高质量)
     description: 将 JPEGImportQuality 提升至 100%。
     risk: safe
@@ -396,10 +450,9 @@ tweaks:
     defaultValue: false
   - id: numLockOnLogin
     group: explorer
-    target: tis
-    tisKey: Settings/DismPP_EnableKeypad
+    target: offline_reg
     name: 登录界面默认开启小键盘 (NumLock)
-    description: 方便台式机数字键盘输入 PIN/密码。
+    description: 同时写入 .DEFAULT 与默认用户配置文件，方便台式机数字键盘输入 PIN/密码。
     risk: safe
     type: bool
     defaultValue: true
@@ -430,6 +483,54 @@ tweaks:
     risk: safe
     type: bool
     defaultValue: true
+  - id: enableLongPaths
+    group: explorer
+    target: offline_reg
+    name: 启用 NTFS 长路径支持 (> 260 字符)
+    description: 写入 LongPathsEnabled=1，减少开发构建、Git 与深层解压报错。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableStickyKeys
+    group: explorer
+    target: desktop_ps1
+    name: 禁用连按 5 次 Shift 粘滞键弹窗
+    description: 将 StickyKeys\Flags 设为 506，保留系统辅助功能可用但不再误弹提示。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: disableMouseAcceleration
+    group: explorer
+    target: desktop_ps1
+    name: 关闭鼠标加速（提高指针精确度）
+    description: 将 MouseSpeed/Threshold1/Threshold2 设为 0，实现 1:1 原始指针位移。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: hideExplorerGallery
+    group: explorer
+    target: desktop_ps1
+    name: 隐藏资源管理器侧栏“图库”入口
+    description: 将图库 CLSID 的 System.IsPinnedToNameSpaceTree 设为 0。
+    risk: safe
+    type: bool
+    defaultValue: false
+  - id: hideDuplicateRemovableDrives
+    group: explorer
+    target: offline_reg
+    name: 隐藏侧栏重复的可移动磁盘图标
+    description: 移除 64 位与 WOW6432Node 下的 DelegateFolders 重复节点，仅在“此电脑”中保留。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: enableClipboardHistory
+    group: explorer
+    target: desktop_ps1
+    name: 开启本地剪贴板历史记录 (Win + V)
+    description: 仅启用本机多条剪贴板历史，不开启跨设备云同步。
+    risk: safe
+    type: bool
+    defaultValue: false
 
   # --- 任务栏 ---
   - id: taskbarAlign
@@ -458,6 +559,23 @@ tweaks:
     risk: safe
     type: bool
     defaultValue: false
+  - id: taskbarCombine
+    group: taskbar
+    target: desktop_ps1
+    name: 合并任务栏按钮方式
+    description: 同步控制主任务栏与多显示器副任务栏的按钮合并及标签显示方式。
+    risk: safe
+    type: enum
+    options: [default, always, whenFull, never]
+    defaultValue: default
+  - id: enableTaskbarEndTask
+    group: taskbar
+    target: desktop_ps1
+    name: 任务栏右键菜单启用“结束任务”
+    description: 写入 TaskbarEndTask=1，无需打开任务管理器即可右键强退卡死窗口。
+    risk: safe
+    type: bool
+    defaultValue: true
 
   # --- 输入法 ---
   - id: msPinyinDefaultEng
@@ -534,3 +652,23 @@ tweaks:
     risk: safe
     type: bool
     defaultValue: true
+  - id: disableDeliveryOptimization
+    group: updates
+    target: deploy_ps1
+    name: 关闭更新传递优化 P2P 上传（保留 HTTP）
+    description: 写入 DODownloadMode=0，仅从微软直连下载，绝不禁用 DoSvc 以保护商店与 WinGet。
+    risk: safe
+    type: bool
+    defaultValue: true
+  - id: excludeDriverUpdates
+    group: updates
+    target: deploy_ps1
+    name: Windows 更新不自动推送硬件驱动
+    description: 防止 Windows Update 用旧版通用驱动覆盖手动安装的显卡或芯片组驱动。
+    detail:
+      what: 写入 ExcludeWUDriversInQualityUpdate=1，在质量更新中跳过自动驱动替换。
+      recommended: 手动维护显卡/声卡/芯片组驱动的台式机或游戏本可按需开启。
+      notes: 开启后仍可在设备管理器或厂商工具中手动安装/更新驱动。
+    risk: caution
+    type: bool
+    defaultValue: false

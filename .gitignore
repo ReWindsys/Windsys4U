@@ -52,6 +52,7 @@ apps/*/src-tauri/gen/schemas/
 # OS metadata & logs
 *.log
 *.pdb
+*.bak
 Thumbs.db
 Desktop.ini
 .DS_Store
@@ -62,5 +63,6 @@ Desktop.ini
 
 # Keep user custom profile branches local; track built-in presets & docs
 profiles/*.yaml
+profiles/*.yml
 !profiles/pro-standard.yaml
 !profiles/pro-ltsc-like.yaml

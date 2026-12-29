@@ -1,7 +1,12 @@
 import * as React from 'react';
-import { Copy, RotateCcw, ShieldAlert } from 'lucide-react';
+import { Copy, RotateCcw, SearchX, ShieldAlert } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { cn, copyToClipboard } from '../../lib/utils';
+import {
+  EEA_COUNTRIES,
+  formatEeaCountryLabel,
+  validateTargetReleaseVersion,
+} from '../../lib/validation';
 import type { TweakItem } from '../../types';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import { InspectorPanel } from '../../components/shell/InspectorPanel';
@@ -15,6 +20,7 @@ import {
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
+  EmptyState,
   FormField,
   HelpTip,
   Input,
@@ -23,7 +29,10 @@ import {
   SegmentedTabsTrigger,
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
+  SelectLabel,
+  SelectSeparator,
   SelectTrigger,
   SelectValue,
   Switch,
@@ -42,13 +51,61 @@ const GROUP_NAMES: Record<string, string> = {
   updates: 'Windows 更新',
 };
 
+const ENUM_OPTION_LABELS: Record<string, Record<string, string>> = {
+  defender: {
+    enabled: '保持开启（推荐）',
+    disabled: '策略禁用',
+  },
+  firewall: {
+    enabled: '全部开启',
+    disabled_profiles: '关闭配置档（保留服务）',
+  },
+  smartScreen: {
+    enabled: '开启筛选',
+    disabled: '关闭拦截',
+  },
+  powerPlan: {
+    auto: '智能自动（推荐）',
+    ultimate: '强制卓越性能',
+    balanced: '保持平衡',
+  },
+  taskbarAlign: {
+    default: '系统默认（居中）',
+    center: '居中对齐',
+    left: '经典左对齐',
+  },
+  taskbarSearchMode: {
+    iconOnly: '仅显示图标',
+    hide: '完全隐藏',
+    iconAndLabel: '图标和标签',
+    bar: '完整搜索框',
+  },
+  taskbarCombine: {
+    default: '系统默认（始终合并）',
+    always: '始终合并并隐藏标签',
+    whenFull: '任务栏已满时合并',
+    never: '从不合并',
+  },
+};
+
+function formatEnumOption(tweakId: string, opt: string): string {
+  return ENUM_OPTION_LABELS[tweakId]?.[opt] || opt;
+}
+
 export function TweaksStep() {
   const s = useStudio();
   const p = s.profileData;
   const tweaks = s.catalog?.tweaks.tweaks || [];
   const [search, setSearch] = React.useState('');
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [openGroups, setOpenGroups] = React.useState<Record<string, boolean>>(() =>
+    Object.keys(GROUP_NAMES).reduce<Record<string, boolean>>((acc, k) => {
+      acc[k] = true;
+      return acc;
+    }, {})
+  );
   const searchRef = React.useRef<HTMLInputElement>(null);
+  const rowRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
 
   React.useEffect(() => {
     if (!selectedId && tweaks.length > 0 && s.tweaksTab === 'list') {
@@ -67,26 +124,56 @@ export function TweaksStep() {
     );
   }, [search, tweaks]);
 
+  const visibleFiltered = React.useMemo(() => {
+    const ordered: TweakItem[] = [];
+    for (const gKey of Object.keys(GROUP_NAMES)) {
+      if (openGroups[gKey] === false) continue;
+      for (const item of flatFiltered) {
+        if (item.group === gKey) ordered.push(item);
+      }
+    }
+    return ordered;
+  }, [flatFiltered, openGroups]);
+
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (s.activeView !== 'tweaks' || s.tweaksTab !== 'list') return;
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName || '';
+      const role = target?.getAttribute('role') || '';
+      const isEditable =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+      const isInteractiveControl =
+        tag === 'BUTTON' ||
+        tag === 'A' ||
+        role === 'switch' ||
+        role === 'combobox' ||
+        role === 'menuitem' ||
+        role === 'option';
+      if (isEditable) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
         e.preventDefault();
         searchRef.current?.focus();
         return;
       }
-      if (!flatFiltered.length) return;
-      const idx = flatFiltered.findIndex((x) => x.id === selectedId);
+      if (isInteractiveControl && e.key === ' ') return;
+      if (!visibleFiltered.length) return;
+      const idx = visibleFiltered.findIndex((x) => x.id === selectedId);
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setSelectedId(flatFiltered[Math.min(flatFiltered.length - 1, idx + 1)].id);
+        const nextItem = visibleFiltered[Math.min(visibleFiltered.length - 1, idx + 1)];
+        setSelectedId(nextItem.id);
+        rowRefs.current[nextItem.id]?.scrollIntoView({ block: 'nearest' });
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setSelectedId(flatFiltered[Math.max(0, idx <= 0 ? 0 : idx - 1)].id);
+        const prevItem = visibleFiltered[Math.max(0, idx <= 0 ? 0 : idx - 1)];
+        setSelectedId(prevItem.id);
+        rowRefs.current[prevItem.id]?.scrollIntoView({ block: 'nearest' });
       } else if (e.key === ' ' && selectedId && p) {
-        const cur = flatFiltered.find((x) => x.id === selectedId);
+        const cur = visibleFiltered.find((x) => x.id === selectedId);
         if (cur && cur.type === 'bool') {
           e.preventDefault();
           const prevVal =
@@ -101,13 +188,17 @@ export function TweaksStep() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [flatFiltered, p, s, selectedId]);
+  }, [p, s, selectedId, visibleFiltered]);
 
   if (!p) return null;
 
   const h = (id: string) => s.helpFor(id);
   const chromeEnabled = Boolean((p.packs['chrome'] as { enabled?: boolean } | undefined)?.enabled);
   const showEdgeWarn = p.eeaRegion.enabled && p.eeaRegion.uninstallEdge && !chromeEnabled;
+  const ltscVerCheck = validateTargetReleaseVersion(
+    p.likeLtsc.pauseFeatureUpdates,
+    p.likeLtsc.targetReleaseVersion || ''
+  );
 
   const selectedTweak: TweakItem | null = tweaks.find((x) => x.id === selectedId) || null;
   const st = p.securityAndTweaks;
@@ -141,7 +232,7 @@ export function TweaksStep() {
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Main pane */}
-        <div className={cn('min-w-0 flex-1 overflow-y-auto', isListTab ? '' : 'p-5')}>
+        <div className={cn('min-w-0 flex-1', isListTab ? 'overflow-hidden' : 'overflow-y-auto p-5')}>
           {/* Sub-tab 1: Modern features & hardware bypass */}
           <TabsContent value="modern" className="animate-view-enter mx-auto flex max-w-[920px] flex-col gap-4 focus:outline-none">
             <section className="rounded-[8px] border border-border bg-surface p-4">
@@ -161,12 +252,30 @@ export function TweaksStep() {
                     </SelectContent>
                   </Select>
                 </FormField>
-                <FormField label="类 LTSC 锁定版本号（留空自动探测）" htmlFor="ltscVer" help={h('likeLtscTargetVer')}>
+                <FormField
+                  label="类 LTSC 锁定版本号（留空自动探测）"
+                  htmlFor="ltscVer"
+                  help={h('likeLtscTargetVer')}
+                  error={ltscVerCheck.valid ? undefined : ltscVerCheck.error}
+                  description={
+                    !p.likeLtsc.pauseFeatureUpdates
+                      ? '开启下方「类 LTSC：锁定当前大版本」后生效'
+                      : undefined
+                  }
+                >
                   <Input
                     id="ltscVer"
+                    disabled={!p.likeLtsc.pauseFeatureUpdates}
+                    aria-invalid={!ltscVerCheck.valid}
                     value={p.likeLtsc.targetReleaseVersion || ''}
                     placeholder="如 25H2 / 26H2"
-                    onChange={(e) => s.mutateProfile((d) => { d.likeLtsc.targetReleaseVersion = e.target.value.trim(); })}
+                    onChange={(e) => s.mutateProfile((d) => { d.likeLtsc.targetReleaseVersion = e.target.value; })}
+                    onBlur={(e) => {
+                      const norm = e.target.value.trim().toUpperCase();
+                      if (norm !== (p.likeLtsc.targetReleaseVersion || '')) {
+                        s.mutateProfile((d) => { d.likeLtsc.targetReleaseVersion = norm; });
+                      }
+                    }}
                   />
                 </FormField>
               </div>
@@ -292,21 +401,34 @@ export function TweaksStep() {
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-4 px-4 py-3">
+              <div
+                className={cn(
+                  'flex items-center justify-between gap-4 px-4 py-3',
+                  !p.eeaRegion.enabled && 'opacity-60'
+                )}
+              >
                 <div>
                   <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
                     <span>同步默认 / 当前用户区域为欧盟</span>
                     <HelpTip help={h('eeaSyncGeo')} />
                   </div>
-                  <div className="text-[11.5px] text-fg-secondary">显示语言与时区不受影响</div>
+                  <div className="text-[11.5px] text-fg-secondary">
+                    同步 OOBE 地区预选与用户区域，显示语言与时区不受影响
+                  </div>
                 </div>
                 <Switch
+                  disabled={!p.eeaRegion.enabled}
                   checked={p.eeaRegion.syncUserGeo}
                   onCheckedChange={(v) => s.mutateProfile((d) => { d.eeaRegion.syncUserGeo = v; })}
                 />
               </div>
 
-              <div className="flex items-center justify-between gap-4 px-4 py-3">
+              <div
+                className={cn(
+                  'flex items-center justify-between gap-4 px-4 py-3',
+                  !p.eeaRegion.enabled && 'opacity-60'
+                )}
+              >
                 <div>
                   <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
                     <span>部署后卸载 Edge 本体</span>
@@ -318,22 +440,38 @@ export function TweaksStep() {
                   </div>
                 </div>
                 <Switch
+                  disabled={!p.eeaRegion.enabled}
                   checked={p.eeaRegion.uninstallEdge}
                   onCheckedChange={(v) => s.mutateProfile((d) => { d.eeaRegion.uninstallEdge = v; })}
                 />
               </div>
 
-              <div className="px-4 py-3">
-                <FormField label="目标欧盟国家 (GeoID)" help={h('eeaCountry')} className="max-w-[320px]">
+              <div className={cn('px-4 py-3', !p.eeaRegion.enabled && 'opacity-60')}>
+                <FormField label="目标 EEA 国家 / 地区 (GeoID)" help={h('eeaCountry')} className="max-w-[380px]">
                   <Select
+                    disabled={!p.eeaRegion.enabled}
                     value={p.eeaRegion.country}
                     onValueChange={(v) => s.mutateProfile((d) => { d.eeaRegion.country = v; })}
                   >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="IE">爱尔兰 Ireland (GeoID 68)</SelectItem>
-                      <SelectItem value="DE">德国 Germany (GeoID 94)</SelectItem>
-                      <SelectItem value="FR">法国 France (GeoID 84)</SelectItem>
+                      <SelectGroup>
+                        <SelectLabel>欧盟成员国（27 国）</SelectLabel>
+                        {EEA_COUNTRIES.filter((c) => c.group === 'eu').map((c) => (
+                          <SelectItem key={c.code} value={c.code}>
+                            {formatEeaCountryLabel(c.code)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                      <SelectSeparator />
+                      <SelectGroup>
+                        <SelectLabel>EEA 非欧盟成员国（3 国）</SelectLabel>
+                        {EEA_COUNTRIES.filter((c) => c.group === 'efta').map((c) => (
+                          <SelectItem key={c.code} value={c.code}>
+                            {formatEeaCountryLabel(c.code)}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
                     </SelectContent>
                   </Select>
                 </FormField>
@@ -342,8 +480,8 @@ export function TweaksStep() {
           </TabsContent>
 
           {/* Sub-tab 3: Dense Master-Detail Tweaks List */}
-          <TabsContent value="list" className="animate-view-enter flex h-full flex-col focus:outline-none">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-border bg-surface px-3.5 py-2">
+          <TabsContent value="list" className="animate-view-enter flex h-full min-h-0 flex-col focus:outline-none">
+            <div className="flex shrink-0 items-center justify-between gap-3 border-b border-border bg-surface px-3.5 py-2">
               <div className="flex min-w-0 items-center gap-2 text-[12px] text-fg-secondary">
                 <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-success" strokeWidth={1.75} />
                 <span className="truncate">
@@ -359,129 +497,161 @@ export function TweaksStep() {
               />
             </div>
 
-            <div className="flex-1 overflow-y-auto">
-              {Object.entries(GROUP_NAMES).map(([gKey, gTitle]) => {
-                const items = flatFiltered.filter((t) => t.group === gKey);
-                if (!items.length) return null;
-                return (
-                  <CollapsibleGroup key={gKey} title={gTitle} count={items.length} defaultOpen>
-                    <div className="divide-y divide-border/70">
-                      {items.map((t) => {
-                        const isSel = selectedId === t.id;
-                        const boolVal =
-                          st[t.id] !== undefined ? Boolean(st[t.id]) : Boolean(t.defaultValue);
-                        const strVal =
-                          st[t.id] !== undefined ? String(st[t.id]) : String(t.defaultValue);
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
+              {flatFiltered.length === 0 ? (
+                <div className="p-6">
+                  <EmptyState
+                    icon={<SearchX className="h-8 w-8" strokeWidth={1.5} />}
+                    title="未找到匹配的调优项"
+                    description={`当前关键词「${search.trim()}」没有命中任何调优规则。`}
+                    action={
+                      <Button size="sm" variant="secondary" onClick={() => setSearch('')}>
+                        清空搜索条件
+                      </Button>
+                    }
+                  />
+                </div>
+              ) : (
+                Object.entries(GROUP_NAMES).map(([gKey, gTitle]) => {
+                  const items = flatFiltered.filter((t) => t.group === gKey);
+                  if (!items.length) return null;
+                  return (
+                    <CollapsibleGroup
+                      key={gKey}
+                      title={gTitle}
+                      count={items.length}
+                      open={openGroups[gKey] !== false}
+                      onOpenChange={(nextOpen) =>
+                        setOpenGroups((prev) => ({ ...prev, [gKey]: nextOpen }))
+                      }
+                    >
+                      <div className="divide-y divide-border/70">
+                        {items.map((t) => {
+                          const isSel = selectedId === t.id;
+                          const boolVal =
+                            st[t.id] !== undefined ? Boolean(st[t.id]) : Boolean(t.defaultValue);
+                          const strVal =
+                            st[t.id] !== undefined ? String(st[t.id]) : String(t.defaultValue);
 
-                        return (
-                          <ContextMenu key={t.id}>
-                            <ContextMenuTrigger asChild>
-                              <div
-                                role="row"
-                                aria-selected={isSel}
-                                onClick={() => setSelectedId(t.id)}
-                                className={cn(
-                                  'relative flex min-h-[38px] cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 transition-colors duration-100',
-                                  isSel
-                                    ? 'bg-selected'
-                                    : 'hover:bg-hover/60'
-                                )}
-                              >
-                                {isSel && (
-                                  <span className="absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full bg-primary" />
-                                )}
-                                <div className="flex min-w-0 flex-1 items-center gap-2">
-                                  <span className="truncate text-[12.5px] font-medium text-fg">
-                                    {t.name}
-                                  </span>
-                                  {riskBadge(t.risk)}
-                                </div>
+                          return (
+                            <ContextMenu key={t.id}>
+                              <ContextMenuTrigger asChild>
                                 <div
-                                  className="flex shrink-0 items-center gap-2"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {t.type === 'enum' ? (
-                                    <Select
-                                      value={strVal}
-                                      onValueChange={(v) =>
-                                        s.mutateProfile((d) => {
-                                          d.securityAndTweaks[t.id] = v;
-                                        })
-                                      }
-                                    >
-                                      <SelectTrigger className="h-7 w-[148px] text-[12px]">
-                                        <SelectValue />
-                                      </SelectTrigger>
-                                      <SelectContent>
-                                        {(t.options || []).map((opt) => (
-                                          <SelectItem key={opt} value={opt}>
-                                            {opt}
-                                          </SelectItem>
-                                        ))}
-                                      </SelectContent>
-                                    </Select>
-                                  ) : (
-                                    <Switch
-                                      checked={boolVal}
-                                      aria-label={t.name}
-                                      onCheckedChange={(v) =>
-                                        s.mutateProfile((d) => {
-                                          d.securityAndTweaks[t.id] = v;
-                                        })
-                                      }
-                                    />
+                                  ref={(el) => {
+                                    rowRefs.current[t.id] = el;
+                                  }}
+                                  role="row"
+                                  aria-selected={isSel}
+                                  onClick={() => setSelectedId(t.id)}
+                                  className={cn(
+                                    'relative flex min-h-[38px] cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 transition-colors duration-100',
+                                    isSel ? 'bg-selected' : 'hover:bg-hover/60'
                                   )}
+                                >
+                                  {isSel && (
+                                    <span className="absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full bg-primary" />
+                                  )}
+                                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                                    <span className="truncate text-[12.5px] font-medium text-fg">
+                                      {t.name}
+                                    </span>
+                                    {riskBadge(t.risk)}
+                                  </div>
+                                  <div
+                                    className="flex shrink-0 items-center gap-2"
+                                    onClick={(e) => {
+                                      setSelectedId(t.id);
+                                      e.stopPropagation();
+                                    }}
+                                  >
+                                    {t.type === 'enum' ? (
+                                      <Select
+                                        value={strVal}
+                                        onOpenChange={(open) => {
+                                          if (open) setSelectedId(t.id);
+                                        }}
+                                        onValueChange={(v) => {
+                                          setSelectedId(t.id);
+                                          s.mutateProfile((d) => {
+                                            d.securityAndTweaks[t.id] = v;
+                                          });
+                                        }}
+                                      >
+                                        <SelectTrigger className="h-7 w-[186px] text-[12px]">
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                        <SelectContent>
+                                          {(t.options || []).map((opt) => (
+                                            <SelectItem key={opt} value={opt}>
+                                              {formatEnumOption(t.id, opt)}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectContent>
+                                      </Select>
+                                    ) : (
+                                      <Switch
+                                        checked={boolVal}
+                                        aria-label={t.name}
+                                        onCheckedChange={(v) => {
+                                          setSelectedId(t.id);
+                                          s.mutateProfile((d) => {
+                                            d.securityAndTweaks[t.id] = v;
+                                          });
+                                        }}
+                                      />
+                                    )}
+                                  </div>
                                 </div>
-                              </div>
-                            </ContextMenuTrigger>
-                            <ContextMenuContent>
-                              {t.type === 'bool' && (
+                              </ContextMenuTrigger>
+                              <ContextMenuContent>
+                                {t.type === 'bool' && (
+                                  <ContextMenuItem
+                                    onSelect={() =>
+                                      s.mutateProfile((d) => {
+                                        d.securityAndTweaks[t.id] = !boolVal;
+                                      })
+                                    }
+                                  >
+                                    切换为「{boolVal ? '关闭' : '开启'}」
+                                  </ContextMenuItem>
+                                )}
                                 <ContextMenuItem
                                   onSelect={() =>
                                     s.mutateProfile((d) => {
-                                      d.securityAndTweaks[t.id] = !boolVal;
+                                      d.securityAndTweaks[t.id] = t.defaultValue;
                                     })
                                   }
                                 >
-                                  切换为「{boolVal ? '关闭' : '开启'}」
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  恢复默认值 ({t.type === 'enum' ? formatEnumOption(t.id, String(t.defaultValue)) : String(t.defaultValue)})
                                 </ContextMenuItem>
-                              )}
-                              <ContextMenuItem
-                                onSelect={() =>
-                                  s.mutateProfile((d) => {
-                                    d.securityAndTweaks[t.id] = t.defaultValue;
-                                  })
-                                }
-                              >
-                                <RotateCcw className="h-3.5 w-3.5" />
-                                恢复默认值 ({String(t.defaultValue)})
-                              </ContextMenuItem>
-                              <ContextMenuSeparator />
-                              <ContextMenuItem
-                                onSelect={async () => {
-                                  await copyToClipboard(t.id);
-                                  s.notify(`已复制规则 ID: ${t.id}`, 'success');
-                                }}
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                                复制规则 ID
-                              </ContextMenuItem>
-                              <ContextMenuItem
-                                onSelect={() => {
-                                  setSelectedId(t.id);
-                                  s.setInspectorOpen(true);
-                                }}
-                              >
-                                在详情面板中查看
-                              </ContextMenuItem>
-                            </ContextMenuContent>
-                          </ContextMenu>
-                        );
-                      })}
-                    </div>
-                  </CollapsibleGroup>
-                );
-              })}
+                                <ContextMenuSeparator />
+                                <ContextMenuItem
+                                  onSelect={async () => {
+                                    await copyToClipboard(t.id);
+                                    s.notify(`已复制规则 ID: ${t.id}`, 'success');
+                                  }}
+                                >
+                                  <Copy className="h-3.5 w-3.5" />
+                                  复制规则 ID
+                                </ContextMenuItem>
+                                <ContextMenuItem
+                                  onSelect={() => {
+                                    setSelectedId(t.id);
+                                    s.setInspectorOpen(true);
+                                  }}
+                                >
+                                  在详情面板中查看
+                                </ContextMenuItem>
+                              </ContextMenuContent>
+                            </ContextMenu>
+                          );
+                        })}
+                      </div>
+                    </CollapsibleGroup>
+                  );
+                })
+              )}
             </div>
           </TabsContent>
         </div>
@@ -542,7 +712,12 @@ export function TweaksStep() {
                     执行目标：<code className="text-fg-secondary">{selectedTweak.target}</code>
                   </div>
                   <div>
-                    默认值：<code className="text-fg-secondary">{String(selectedTweak.defaultValue)}</code>
+                    默认值：
+                    <code className="text-fg-secondary">
+                      {selectedTweak.type === 'enum'
+                        ? formatEnumOption(selectedTweak.id, String(selectedTweak.defaultValue))
+                        : String(selectedTweak.defaultValue)}
+                    </code>
                   </div>
                 </div>
 

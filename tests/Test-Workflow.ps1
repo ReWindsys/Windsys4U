@@ -378,19 +378,77 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
     $wtdrCfgPath = Join-Path $stage 'volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini'
     $wtdrCfgText = [System.IO.File]::ReadAllText($wtdrCfgPath, [System.Text.Encoding]::UTF8)
     Assert-True ($wtdrCfgText -notmatch '(?i)R\|powershell\.exe\|' -and $wtdrCfgText -match '(?i)R\|%SystemDrive%\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe\|') "$prof WTDR_Config.ini uses full powershell.exe path"
+    Assert-True ($wtdrCfgText -match '(?s)\[FirstLogon\].*?-Phase FirstLogon.*?\[FirstDesktop\]') "$prof WTDR_Config.ini [FirstLogon] runs -Phase FirstLogon"
+    Assert-True ($wtdrCfgText -match '(?s)\[FirstDesktop\].*?Task2=.*?-Phase PreTis.*?Task3=.*?tis\.exe.*?Task4=.*?Apply-DesktopOpt\.ps1.*?Task5=.*?RunDll32\.exe.*?\[OOBE_BG\]') "$prof WTDR_Config.ini [FirstDesktop] order is PreTis -> tis -> Main -> RunDll32"
+    Assert-True ($wtdrCfgText -match '(?s)\[OSUpdate\].*?D_Task1=.*?-Phase PreTis.*?D_Task2=.*?tis\.exe.*?D_Task3=.*?Apply-DesktopOpt\.ps1.*?D_Task4=.*?RunDll32\.exe') "$prof WTDR_Config.ini [OSUpdate] order is PreTis -> tis -> Main -> RunDll32"
 
     $tisText = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\tis\config.ini'), [System.Text.Encoding]::UTF8)
-    foreach ($bannedRule in @('Optimize/DeleteScheduledDefrag', 'Optimize/Less_AutoEndTasks_AppTimeout', 'Security/DisableSpectreMeltdownPatch', 'Security/Network_EnableOldSecureProtocols', 'Security/Network_DisableFireWall')) {
+    foreach ($bannedRule in @(
+        'Optimize/DeleteScheduledDefrag',
+        'Optimize/Less_AutoEndTasks_AppTimeout',
+        'Optimize/DisableHibernate',
+        'Security/DisableSpectreMeltdownPatch',
+        'Security/Network_EnableOldSecureProtocols',
+        'Security/Network_DisableFireWall',
+        'Security/DisableSmartScreen',
+        'Security/DisableExecuteRiskWarn',
+        'Security/DisbaleAutoRun',
+        'Shell/DismPP_DisableWinSomePromotionTips',
+        'Shell/Explorer/DismPP_NewShortcutNotAddNotes',
+        'Shell/DismPP_SetWallpaperHighQuality',
+        'Settings/DismPP_EnableKeypad'
+    )) {
         Assert-True ($tisText -match "(?s)\[$([regex]::Escape($bannedRule))\].*?apply=0") "$prof TIS disables rule: $bannedRule"
     }
 
     $moJson = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\ModernOpt\config.json'), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     Assert-True ($moJson.meta.version -notmatch '\$\{date\(') "$prof ModernOpt meta.version expanded"
     Assert-True ($moJson.tweaks.defender -eq 'enabled' -and $moJson.tweaks.firewall -eq 'disabled_profiles' -and $moJson.features.builtinSudoMode -eq 'inline') "$prof ModernOpt core defaults preserved"
+    Assert-True (
+        $null -ne $moJson.tweaks.PSObject.Properties['disableExecuteRiskWarn'] -and
+        $null -ne $moJson.tweaks.PSObject.Properties['disableAutoRun'] -and
+        $null -ne $moJson.tweaks.PSObject.Properties['disableHibernate'] -and
+        $null -ne $moJson.tweaks.PSObject.Properties['disableOneDriveAutoInstall'] -and
+        $null -ne $moJson.tweaks.PSObject.Properties['disableSearchBoxSuggestions'] -and
+        $null -ne $moJson.tweaks.PSObject.Properties['newShortcutNoSuffix'] -and
+        $null -ne $moJson.tweaks.PSObject.Properties['highQualityWallpaper'] -and
+        $null -ne $moJson.tweaks.PSObject.Properties['numLockOnLogin']
+    ) "$prof ModernOpt includes all 8 newly-routed tweak keys"
+    Assert-True (
+        $moJson.tweaks.taskbarCombine -eq 'default' -and
+        $moJson.tweaks.enableTaskbarEndTask -eq $true -and
+        $moJson.tweaks.disableAppAiFeatures -eq $false -and
+        $moJson.tweaks.disablePhoneLinkInStart -eq $false -and
+        $moJson.tweaks.disableSettingsHomeAndAds -eq $false -and
+        $moJson.tweaks.disableGameDvr -eq $false -and
+        $moJson.tweaks.disableFastStartup -eq $false -and
+        $moJson.tweaks.disableModernStandbyNet -eq $false -and
+        $moJson.tweaks.enableLongPaths -eq $true -and
+        $moJson.tweaks.disableStickyKeys -eq $true -and
+        $moJson.tweaks.disableMouseAcceleration -eq $false -and
+        $moJson.tweaks.hideExplorerGallery -eq $false -and
+        $moJson.tweaks.hideDuplicateRemovableDrives -eq $true -and
+        $moJson.tweaks.enableClipboardHistory -eq $false -and
+        $moJson.tweaks.disableDeliveryOptimization -eq $true -and
+        $moJson.tweaks.excludeDriverUpdates -eq $false -and
+        ($null -eq $moJson.tweaks.PSObject.Properties['disableBackgroundApps'])
+    ) "$prof ModernOpt includes all 16 new tweak keys (and excludes disableBackgroundApps)"
     if ($prof -eq 'pro-ltsc-like') {
         Assert-True ($moJson.likeLtsc.pauseFeatureUpdates -eq $true) 'pro-ltsc-like has pauseFeatureUpdates=true'
     }
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage 'common\Windows\System32\Oobe\Info\Oobe.xml'))) "$prof baseline DryRun does not emit Oobe.xml"
 }
+
+# 7b. 30-country EEA GeoID & Oobe.xml / Default NTUSER.DAT reinforcement check
+$eeaDeployTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1'), [System.Text.Encoding]::UTF8)
+$eeaDeskTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1'), [System.Text.Encoding]::UTF8)
+$eeaRustTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg.rs'), [System.Text.Encoding]::UTF8)
+$eeaTsTxt     = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\lib\validation.ts'), [System.Text.Encoding]::UTF8)
+foreach ($sample in @('AT', 'NL', 'SE', 'IS', 'LI', 'NO')) {
+    Assert-True ($eeaDeployTxt -match "'$sample'\s*=" -and $eeaDeskTxt -match "'$sample'\s*=" -and $eeaRustTxt -match """$sample""" -and $eeaTsTxt -match "code:\s*'$sample'") "EEA country $sample synced across deploy/desktop/rust/studio"
+}
+Assert-True ($eeaDeployTxt -match "'SE'\s*=\s*@\{\s*Id\s*=\s*221" -and $eeaDeskTxt -match "'SE'\s*=\s*@\{\s*Nation\s*=\s*'221'" -and $eeaRustTxt -match '\("SE",\s*221\)' -and $eeaTsTxt -match "code:\s*'SE',\s*geoId:\s*221") 'EEA Sweden GeoID is 221 across all layers'
+Assert-True ($eeaDeployTxt -match 'Oobe\.xml' -and $eeaDeployTxt -match 'WFY_DEFUSER_GEO' -and $eeaDeployTxt -match 'NTUSER\.DAT') 'Apply-DeployOpt.ps1 writes Oobe.xml and re-syncs Default NTUSER.DAT pre-OOBE'
 
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow

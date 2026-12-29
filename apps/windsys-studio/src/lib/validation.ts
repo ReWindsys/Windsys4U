@@ -104,6 +104,30 @@ export function validateHostname(
   };
 }
 
+export interface TargetReleaseValidationResult {
+  valid: boolean;
+  normalized: string;
+  error?: string;
+}
+
+export function validateTargetReleaseVersion(
+  enabled: boolean,
+  rawVersion: string
+): TargetReleaseValidationResult {
+  const normalized = (rawVersion || '').trim().toUpperCase();
+  if (!enabled || !normalized) {
+    return { valid: true, normalized };
+  }
+  if (!/^\d{2}H[12]$/.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      error: `版本号「${rawVersion.trim()}」格式无效，请填入如 24H2 / 25H2 / 26H2，或留空以自动探测源镜像版本。`,
+    };
+  }
+  return { valid: true, normalized };
+}
+
 function getCompactDate(): string {
   const now = new Date();
   const yy = String(now.getFullYear()).slice(-2);
@@ -202,6 +226,60 @@ const DEFAULT_VOLUME: VolumeItem = {
   descTemplate: 'Windows 11 Pro (${code}_${buildver})',
 };
 
+export interface EeaCountryMeta {
+  code: string;
+  geoId: number;
+  zhName: string;
+  enName: string;
+  group: 'eu' | 'efta';
+}
+
+export const EEA_COUNTRIES: readonly EeaCountryMeta[] = [
+  // EU 27 (sorted by ISO code)
+  { code: 'AT', geoId: 14, zhName: '奥地利', enName: 'Austria', group: 'eu' },
+  { code: 'BE', geoId: 21, zhName: '比利时', enName: 'Belgium', group: 'eu' },
+  { code: 'BG', geoId: 35, zhName: '保加利亚', enName: 'Bulgaria', group: 'eu' },
+  { code: 'CY', geoId: 59, zhName: '塞浦路斯', enName: 'Cyprus', group: 'eu' },
+  { code: 'CZ', geoId: 75, zhName: '捷克', enName: 'Czechia', group: 'eu' },
+  { code: 'DE', geoId: 94, zhName: '德国', enName: 'Germany', group: 'eu' },
+  { code: 'DK', geoId: 61, zhName: '丹麦', enName: 'Denmark', group: 'eu' },
+  { code: 'EE', geoId: 70, zhName: '爱沙尼亚', enName: 'Estonia', group: 'eu' },
+  { code: 'ES', geoId: 217, zhName: '西班牙', enName: 'Spain', group: 'eu' },
+  { code: 'FI', geoId: 77, zhName: '芬兰', enName: 'Finland', group: 'eu' },
+  { code: 'FR', geoId: 84, zhName: '法国', enName: 'France', group: 'eu' },
+  { code: 'GR', geoId: 98, zhName: '希腊', enName: 'Greece', group: 'eu' },
+  { code: 'HR', geoId: 108, zhName: '克罗地亚', enName: 'Croatia', group: 'eu' },
+  { code: 'HU', geoId: 109, zhName: '匈牙利', enName: 'Hungary', group: 'eu' },
+  { code: 'IE', geoId: 68, zhName: '爱尔兰', enName: 'Ireland', group: 'eu' },
+  { code: 'IT', geoId: 118, zhName: '意大利', enName: 'Italy', group: 'eu' },
+  { code: 'LT', geoId: 141, zhName: '立陶宛', enName: 'Lithuania', group: 'eu' },
+  { code: 'LU', geoId: 147, zhName: '卢森堡', enName: 'Luxembourg', group: 'eu' },
+  { code: 'LV', geoId: 140, zhName: '拉脱维亚', enName: 'Latvia', group: 'eu' },
+  { code: 'MT', geoId: 163, zhName: '马耳他', enName: 'Malta', group: 'eu' },
+  { code: 'NL', geoId: 176, zhName: '荷兰', enName: 'Netherlands', group: 'eu' },
+  { code: 'PL', geoId: 191, zhName: '波兰', enName: 'Poland', group: 'eu' },
+  { code: 'PT', geoId: 193, zhName: '葡萄牙', enName: 'Portugal', group: 'eu' },
+  { code: 'RO', geoId: 200, zhName: '罗马尼亚', enName: 'Romania', group: 'eu' },
+  { code: 'SE', geoId: 221, zhName: '瑞典', enName: 'Sweden', group: 'eu' },
+  { code: 'SI', geoId: 212, zhName: '斯洛文尼亚', enName: 'Slovenia', group: 'eu' },
+  { code: 'SK', geoId: 143, zhName: '斯洛伐克', enName: 'Slovakia', group: 'eu' },
+  // EFTA-EEA 3
+  { code: 'IS', geoId: 110, zhName: '冰岛', enName: 'Iceland', group: 'efta' },
+  { code: 'LI', geoId: 145, zhName: '列支敦士登', enName: 'Liechtenstein', group: 'efta' },
+  { code: 'NO', geoId: 177, zhName: '挪威', enName: 'Norway', group: 'efta' },
+];
+
+export const EEA_COUNTRY_CODES: ReadonlySet<string> = new Set(EEA_COUNTRIES.map((c) => c.code));
+
+export function formatEeaCountryLabel(code: string): string {
+  const norm = String(code || '').trim().toUpperCase();
+  const entry =
+    EEA_COUNTRIES.find((c) => c.code === norm) ??
+    EEA_COUNTRIES.find((c) => c.code === 'IE') ??
+    EEA_COUNTRIES[0];
+  return `${entry.zhName} ${entry.enName} · ${entry.code} (GeoID ${entry.geoId})`;
+}
+
 const DEFAULT_PROFILE_DATA: ProfileData = {
   meta: {
     code: 'Standard',
@@ -229,7 +307,7 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
   eeaRegion: {
     enabled: false,
     country: 'IE',
-    syncUserGeo: true,
+    syncUserGeo: false,
     uninstallEdge: false,
   },
   likeLtsc: {
@@ -367,12 +445,27 @@ export function mergeProfileWithDefaults(
       : [],
   };
 
+  const rawFeatures = pickObj(base.features, raw.features);
+  const sudoLower = String(rawFeatures.builtinSudoMode || 'inline').trim().toLowerCase();
+  const normalizedSudo =
+    sudoLower === 'off'
+      ? 'off'
+      : sudoLower === 'newwindow'
+      ? 'newWindow'
+      : sudoLower === 'disableinput'
+      ? 'disableInput'
+      : 'inline';
+
+  const rawEea = pickObj(base.eeaRegion, raw.eeaRegion);
+  const countryUpper = String(rawEea.country || 'IE').trim().toUpperCase();
+  const normalizedCountry = EEA_COUNTRY_CODES.has(countryUpper) ? countryUpper : 'IE';
+
   return {
     meta: pickObj(base.meta, raw.meta),
     source: pickObj(base.source, raw.source),
     bypass: pickObj(base.bypass, raw.bypass),
-    features: pickObj(base.features, raw.features),
-    eeaRegion: pickObj(base.eeaRegion, raw.eeaRegion),
+    features: { ...rawFeatures, builtinSudoMode: normalizedSudo },
+    eeaRegion: { ...rawEea, country: normalizedCountry },
     likeLtsc: pickObj(base.likeLtsc, raw.likeLtsc),
     appx: mergedAppx,
     deployUi: {

@@ -1,4 +1,4 @@
-use crate::template::{get_bool, get_str};
+use crate::template::{get_bool, get_str, resolve_tweak_bool, resolve_tweak_str};
 use crate::tools::silent_command;
 use serde_json::Value;
 use std::path::Path;
@@ -161,9 +161,86 @@ pub fn set_offline_reg_value(
     Ok(())
 }
 
+fn is_access_denied_reg_err(err: &str) -> bool {
+    let lower = err.to_lowercase();
+    const PATTERNS: &[&str] = &[
+        "access is denied",
+        "zugriff verweigert",
+        "accès refusé",
+        "acceso denegado",
+        "отказано в доступе",
+        "拒绝访问",
+        "存取被拒",
+        "アクセスが拒否",
+        "액세스가 거부",
+    ];
+    PATTERNS.iter().any(|p| lower.contains(p))
+}
+
+pub fn set_offline_reg_value_soft(
+    key_path: &str,
+    name: &str,
+    reg_type: &str,
+    value: &str,
+    mount_name: &str,
+    note: &str,
+) -> Result<(), String> {
+    match set_offline_reg_value(key_path, name, reg_type, value) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let hive_intact = !mount_name.is_empty() && hklm_subkey_exists(mount_name);
+            if is_access_denied_reg_err(&err) || (hive_intact && err.contains("exit Some(1)")) {
+                println!(
+                    "  INFO: Host UCPD blocked offline write to {name} ({note}); online policy/fallback will handle it."
+                );
+                Ok(())
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
+pub fn set_offline_reg_default_value(
+    key_path: &str,
+    reg_type: &str,
+    value: &str,
+) -> Result<(), String> {
+    let out = silent_command("reg.exe")
+        .args(["add", key_path, "/ve", "/t", reg_type, "/d", value, "/f"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Failed spawning reg.exe add /ve: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "reg add /ve failed for {key_path} (exit {:?}): {}",
+            out.status.code(),
+            crate::encoding::decode_text_auto(&out.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+pub fn resolve_offline_control_set(mount_name: &str) -> String {
+    let sel_key = format!(r"{mount_name}\Select");
+    match read_hklm_reg_dword(&sel_key, "Default") {
+        Some(n) if n > 0 => format!("ControlSet{n:03}"),
+        _ => "ControlSet001".to_string(),
+    }
+}
+
 pub fn remove_offline_reg_value(key_path: &str, name: &str) {
     let _ = silent_command("reg.exe")
         .args(["delete", key_path, "/v", name, "/f"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+pub fn remove_offline_reg_key(key_path: &str) {
+    let _ = silent_command("reg.exe")
+        .args(["delete", key_path, "/f"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status();
@@ -285,12 +362,49 @@ pub fn get_offline_windows_display_version(mount_path: &Path) -> Result<OfflineW
     Ok(ver)
 }
 
+pub const EEA_COUNTRIES: &[(&str, u32)] = &[
+    // EU 27
+    ("AT", 14),
+    ("BE", 21),
+    ("BG", 35),
+    ("CY", 59),
+    ("CZ", 75),
+    ("DE", 94),
+    ("DK", 61),
+    ("EE", 70),
+    ("ES", 217),
+    ("FI", 77),
+    ("FR", 84),
+    ("GR", 98),
+    ("HR", 108),
+    ("HU", 109),
+    ("IE", 68),
+    ("IT", 118),
+    ("LT", 141),
+    ("LU", 147),
+    ("LV", 140),
+    ("MT", 163),
+    ("NL", 176),
+    ("PL", 191),
+    ("PT", 193),
+    ("RO", 200),
+    ("SE", 221),
+    ("SI", 212),
+    ("SK", 143),
+    // EFTA-EEA 3
+    ("IS", 110),
+    ("LI", 145),
+    ("NO", 177),
+];
+
 pub fn get_eea_geo_info(country_code: &str) -> (u32, &'static str) {
-    match country_code.trim().to_ascii_uppercase().as_str() {
-        "DE" => (94, "DE"),
-        "FR" => (84, "FR"),
-        _ => (68, "IE"),
+    let norm = country_code.trim().to_ascii_uppercase();
+    for &(code, geo_id) in EEA_COUNTRIES {
+        if code == norm {
+            return (geo_id, code);
+        }
     }
+    (68, "IE")
 }
 
 pub fn apply_boot_wim_labconfig(boot_mount_path: &Path) -> Result<bool, String> {
@@ -316,17 +430,86 @@ pub fn apply_boot_wim_labconfig(boot_mount_path: &Path) -> Result<bool, String> 
 pub fn apply_offline_registry_tweaks(
     mount_path: &Path,
     profile: &Value,
+    tweaks_catalog: &Value,
     detected_display_version: &str,
 ) -> Result<(), String> {
     let pid = std::process::id();
     let sys_hive = mount_path.join(r"Windows\System32\config\SYSTEM");
     let sw_hive = mount_path.join(r"Windows\System32\config\SOFTWARE");
+    let default_hive = mount_path.join(r"Windows\System32\config\DEFAULT");
     let ntuser_hive = mount_path.join(r"Users\Default\NTUSER.DAT");
+    let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
+
+    let defender_mode = resolve_tweak_str(st, tweaks_catalog, "defender", "enabled");
+    let firewall_mode = resolve_tweak_str(st, tweaks_catalog, "firewall", "disabled_profiles");
+    let smart_screen_mode = resolve_tweak_str(st, tweaks_catalog, "smartScreen", "disabled");
+    let taskbar_align = resolve_tweak_str(st, tweaks_catalog, "taskbarAlign", "default");
+    let search_mode = resolve_tweak_str(st, tweaks_catalog, "taskbarSearchMode", "iconOnly");
+
+    let disable_exec_risk = resolve_tweak_bool(st, tweaks_catalog, "disableExecuteRiskWarn", true);
+    let disable_autorun = resolve_tweak_bool(st, tweaks_catalog, "disableAutoRun", true);
+    let filter_admin_token = resolve_tweak_bool(st, tweaks_catalog, "filterAdminToken", true);
+    let disable_copilot = resolve_tweak_bool(st, tweaks_catalog, "disableCopilot", true);
+    let disable_recall = resolve_tweak_bool(st, tweaks_catalog, "disableRecall", true);
+    let disable_widgets = resolve_tweak_bool(st, tweaks_catalog, "disableWidgetsPolicy", true);
+    let disable_pde =
+        resolve_tweak_bool(st, tweaks_catalog, "disablePersonalDataExportNotice", true);
+    let disable_onedrive =
+        resolve_tweak_bool(st, tweaks_catalog, "disableOneDriveAutoInstall", true);
+    let disable_search_sug =
+        resolve_tweak_bool(st, tweaks_catalog, "disableSearchBoxSuggestions", true);
+    let disable_reserved_storage =
+        resolve_tweak_bool(st, tweaks_catalog, "disableReservedStorage", false);
+    let disable_startup_delay =
+        resolve_tweak_bool(st, tweaks_catalog, "disableStartupDelay", true);
+    let disable_wer = resolve_tweak_bool(st, tweaks_catalog, "disableWer", true);
+    let disable_ads = resolve_tweak_bool(st, tweaks_catalog, "disableAdsAndTips", true);
+    let disable_privacy_exp =
+        resolve_tweak_bool(st, tweaks_catalog, "disablePrivacyExperience", true);
+    let disable_siuf = resolve_tweak_bool(st, tweaks_catalog, "disableSiufFeedback", true);
+    let show_file_ext = resolve_tweak_bool(st, tweaks_catalog, "showFileExt", true);
+    let hide_recent = resolve_tweak_bool(st, tweaks_catalog, "hideQuickAccessRecent", true);
+    let new_shortcut_no_suffix =
+        resolve_tweak_bool(st, tweaks_catalog, "newShortcutNoSuffix", true);
+    let classic_ctx_menu =
+        resolve_tweak_bool(st, tweaks_catalog, "enableClassicContextMenu", false);
+    let hq_wallpaper = resolve_tweak_bool(st, tweaks_catalog, "highQualityWallpaper", true);
+    let disable_comm_ducking =
+        resolve_tweak_bool(st, tweaks_catalog, "disableCommDucking", true);
+    let numlock_on_login = resolve_tweak_bool(st, tweaks_catalog, "numLockOnLogin", true);
+    let hide_task_view = resolve_tweak_bool(st, tweaks_catalog, "hideTaskView", false);
+    let taskbar_combine = resolve_tweak_str(st, tweaks_catalog, "taskbarCombine", "default");
+    let taskbar_end_task = resolve_tweak_bool(st, tweaks_catalog, "enableTaskbarEndTask", true);
+    let disable_app_ai = resolve_tweak_bool(st, tweaks_catalog, "disableAppAiFeatures", false);
+    let disable_phone_link =
+        resolve_tweak_bool(st, tweaks_catalog, "disablePhoneLinkInStart", false);
+    let disable_settings_home =
+        resolve_tweak_bool(st, tweaks_catalog, "disableSettingsHomeAndAds", false);
+    let disable_game_dvr = resolve_tweak_bool(st, tweaks_catalog, "disableGameDvr", false);
+    let disable_fast_startup = resolve_tweak_bool(st, tweaks_catalog, "disableFastStartup", false);
+    let disable_s0_net =
+        resolve_tweak_bool(st, tweaks_catalog, "disableModernStandbyNet", false);
+    let enable_long_paths = resolve_tweak_bool(st, tweaks_catalog, "enableLongPaths", true);
+    let disable_sticky_keys = resolve_tweak_bool(st, tweaks_catalog, "disableStickyKeys", true);
+    let disable_mouse_accel =
+        resolve_tweak_bool(st, tweaks_catalog, "disableMouseAcceleration", false);
+    let hide_gallery = resolve_tweak_bool(st, tweaks_catalog, "hideExplorerGallery", false);
+    let hide_dup_removable =
+        resolve_tweak_bool(st, tweaks_catalog, "hideDuplicateRemovableDrives", true);
+    let enable_clip_hist = resolve_tweak_bool(st, tweaks_catalog, "enableClipboardHistory", false);
+    let disable_delivery_opt =
+        resolve_tweak_bool(st, tweaks_catalog, "disableDeliveryOptimization", true);
+    let exclude_driver_updates =
+        resolve_tweak_bool(st, tweaks_catalog, "excludeDriverUpdates", false);
+    let eea_enabled = get_bool(profile, &["eeaRegion", "enabled"], false);
+    let eea_sync_geo = get_bool(profile, &["eeaRegion", "syncUserGeo"], false);
+    let (eea_nation, eea_name) = get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
 
     // 1. SYSTEM Hive
     {
         let guard = OfflineHiveGuard::load(&sys_hive, &format!("WF_SYS_{pid}"))?;
         let rk = guard.reg_key();
+        let cs = resolve_offline_control_set(guard.mount_name());
 
         if get_bool(profile, &["deployUi", "wtdrTakeover"], false) {
             set_offline_reg_value(
@@ -338,7 +521,7 @@ pub fn apply_offline_registry_tweaks(
         }
         if get_bool(profile, &["bypass", "preventBitLockerAutoEncrypt"], false) {
             set_offline_reg_value(
-                &format!(r"{rk}\ControlSet001\Control\BitLocker"),
+                &format!(r"{rk}\{cs}\Control\BitLocker"),
                 "PreventDeviceEncryption",
                 "REG_DWORD",
                 "1",
@@ -362,16 +545,39 @@ pub fn apply_offline_registry_tweaks(
                 "1",
             )?;
         }
-        if get_str(profile, &["securityAndTweaks", "firewall"]) == "disabled_profiles" {
-            // Keep mpssvc running; only disable firewall profiles
+        // Keep mpssvc running; only toggle firewall profiles
+        let fw_val = if firewall_mode == "disabled_profiles" {
+            Some("0")
+        } else if firewall_mode == "enabled" {
+            Some("1")
+        } else {
+            None
+        };
+        if let Some(fv) = fw_val {
             for prof in ["DomainProfile", "StandardProfile", "PublicProfile"] {
                 set_offline_reg_value(
-                    &format!(r"{rk}\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\{prof}"),
+                    &format!(r"{rk}\{cs}\Services\SharedAccess\Parameters\FirewallPolicy\{prof}"),
                     "EnableFirewall",
                     "REG_DWORD",
-                    "0",
+                    fv,
                 )?;
             }
+        }
+        if disable_fast_startup {
+            set_offline_reg_value(
+                &format!(r"{rk}\{cs}\Control\Session Manager\Power"),
+                "HiberbootEnabled",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if enable_long_paths {
+            set_offline_reg_value(
+                &format!(r"{rk}\{cs}\Control\FileSystem"),
+                "LongPathsEnabled",
+                "REG_DWORD",
+                "1",
+            )?;
         }
         guard.unload()?;
     }
@@ -390,10 +596,11 @@ pub fn apply_offline_registry_tweaks(
             )?;
         }
 
-        let sudo_val = match get_str(profile, &["features", "builtinSudoMode"]) {
+        let sudo_raw = get_str(profile, &["features", "builtinSudoMode"]).trim();
+        let sudo_val = match sudo_raw.to_ascii_lowercase().as_str() {
             "off" => Some("0"),
-            "newWindow" => Some("1"),
-            "disableInput" => Some("2"),
+            "newwindow" => Some("1"),
+            "disableinput" => Some("2"),
             "inline" => Some("3"),
             _ => None,
         };
@@ -407,18 +614,18 @@ pub fn apply_offline_registry_tweaks(
         }
 
         // EEA / EU DMA Region (pure registry, NEVER modifies IntegratedServicesRegionPolicySet.json)
-        if get_bool(profile, &["eeaRegion", "enabled"], false) {
-            let (nation, _) = get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
-            set_offline_reg_value(
+        if eea_enabled {
+            set_offline_reg_value_soft(
                 &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion"),
                 "DeviceRegion",
                 "REG_DWORD",
-                &nation.to_string(),
+                &eea_nation.to_string(),
+                guard.mount_name(),
+                "EEA DeviceRegion",
             )?;
         }
 
-        let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
-        if get_str(st, &["defender"]) == "disabled" {
+        if defender_mode == "disabled" {
             set_offline_reg_value(
                 &format!(r"{rk}\Policies\Microsoft\Windows Defender"),
                 "DisableAntiSpyware",
@@ -436,9 +643,13 @@ pub fn apply_offline_registry_tweaks(
                 &format!(r"{rk}\Policies\Microsoft\Windows Defender"),
                 "DisableAntiSpyware",
             );
+            remove_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows Defender\Real-Time Protection"),
+                "DisableRealtimeMonitoring",
+            );
         }
 
-        if get_str(st, &["smartScreen"]) == "disabled" {
+        if smart_screen_mode == "disabled" {
             set_offline_reg_value(
                 &format!(r"{rk}\Policies\Microsoft\Windows\System"),
                 "EnableSmartScreen",
@@ -451,9 +662,30 @@ pub fn apply_offline_registry_tweaks(
                 "REG_SZ",
                 "Off",
             )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Edge"),
+                "SmartScreenEnabled",
+                "REG_DWORD",
+                "0",
+            )?;
+        } else if smart_screen_mode == "enabled" {
+            remove_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\System"),
+                "EnableSmartScreen",
+            );
+            remove_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Edge"),
+                "SmartScreenEnabled",
+            );
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Explorer"),
+                "SmartScreenEnabled",
+                "REG_SZ",
+                "Warn",
+            )?;
         }
 
-        if get_bool(st, &["filterAdminToken"], false) {
+        if filter_admin_token {
             set_offline_reg_value(
                 &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Policies\System"),
                 "FilterAdministratorToken",
@@ -461,7 +693,7 @@ pub fn apply_offline_registry_tweaks(
                 "1",
             )?;
         }
-        if get_bool(st, &["disableCopilot"], false) {
+        if disable_copilot {
             set_offline_reg_value(
                 &format!(r"{rk}\Policies\Microsoft\Windows\WindowsCopilot"),
                 "TurnOffWindowsCopilot",
@@ -469,7 +701,7 @@ pub fn apply_offline_registry_tweaks(
                 "1",
             )?;
         }
-        if get_bool(st, &["disableRecall"], false) {
+        if disable_recall {
             set_offline_reg_value(
                 &format!(r"{rk}\Policies\Microsoft\Windows\WindowsAI"),
                 "DisableAIDataAnalysis",
@@ -483,15 +715,17 @@ pub fn apply_offline_registry_tweaks(
                 "0",
             )?;
         }
-        if get_bool(st, &["disableWidgetsPolicy"], false) {
-            set_offline_reg_value(
+        if disable_widgets {
+            set_offline_reg_value_soft(
                 &format!(r"{rk}\Policies\Microsoft\Dsh"),
                 "AllowNewsAndInterests",
                 "REG_DWORD",
                 "0",
+                guard.mount_name(),
+                "Widgets machine policy",
             )?;
         }
-        if get_bool(st, &["disablePrivacyExperience"], false) {
+        if disable_privacy_exp {
             set_offline_reg_value(
                 &format!(r"{rk}\Policies\Microsoft\Windows\OOBE"),
                 "DisablePrivacyExperience",
@@ -499,10 +733,132 @@ pub fn apply_offline_registry_tweaks(
                 "1",
             )?;
         }
-        if get_bool(st, &["disablePersonalDataExportNotice"], false) {
+        if disable_pde {
             set_offline_reg_value(
                 &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Policies\DataCollection"),
                 "PersonalDataExportedNoticeShown",
+                "REG_DWORD",
+                "1",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\OOBE"),
+                "DisableVoice",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_reserved_storage {
+            let rm_key = format!(r"{rk}\Microsoft\Windows\CurrentVersion\ReserveManager");
+            set_offline_reg_value(&rm_key, "ShippedWithReserves", "REG_DWORD", "0")?;
+            set_offline_reg_value(&rm_key, "PassedPolicy", "REG_DWORD", "0")?;
+        }
+        if disable_autorun {
+            let pol_exp = format!(r"{rk}\Microsoft\Windows\CurrentVersion\Policies\Explorer");
+            set_offline_reg_value(&pol_exp, "NoDriveTypeAutoRun", "REG_DWORD", "255")?;
+            set_offline_reg_value(&pol_exp, "NoAutorun", "REG_DWORD", "1")?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\Explorer"),
+                "NoAutoplayfornonVolume",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_search_sug {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\Explorer"),
+                "DisableSearchBoxSuggestions",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_startup_delay {
+            let ser = format!(r"{rk}\Microsoft\Windows\CurrentVersion\Explorer\Serialize");
+            set_offline_reg_value(&ser, "StartupDelayInMSec", "REG_DWORD", "0")?;
+            set_offline_reg_value(&ser, "WaitForIdleState", "REG_DWORD", "0")?;
+        }
+        if disable_wer {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\Windows Error Reporting"),
+                "Disabled",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_siuf {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Siuf\Rules"),
+                "NumberOfSIUFInPeriod",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_app_ai {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\WindowsNotepad"),
+                "DisableAIFeatures",
+                "REG_DWORD",
+                "1",
+            )?;
+            let paint_key = format!(r"{rk}\Microsoft\Windows\CurrentVersion\Policies\Paint");
+            for val in [
+                "DisableCocreator",
+                "DisableGenerativeFill",
+                "DisableImageCreator",
+                "DisableGenerativeErase",
+                "DisableRemoveBackground",
+            ] {
+                set_offline_reg_value(&paint_key, val, "REG_DWORD", "1")?;
+            }
+        }
+        if disable_settings_home {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\CloudContent"),
+                "DisableConsumerAccountStateContent",
+                "REG_DWORD",
+                "1",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Policies\Explorer"),
+                "SettingsPageVisibility",
+                "REG_SZ",
+                "hide:home",
+            )?;
+        }
+        if disable_game_dvr {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\GameDVR"),
+                "AllowGameDVR",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_s0_net {
+            let pwr_key = format!(
+                r"{rk}\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9"
+            );
+            set_offline_reg_value(&pwr_key, "ACSettingIndex", "REG_DWORD", "0")?;
+            set_offline_reg_value(&pwr_key, "DCSettingIndex", "REG_DWORD", "0")?;
+        }
+        if hide_dup_removable {
+            remove_offline_reg_key(&format!(
+                r"{rk}\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}}"
+            ));
+            remove_offline_reg_key(&format!(
+                r"{rk}\WOW6432Node\Microsoft\Windows\CurrentVersion\Explorer\Desktop\NameSpace\DelegateFolders\{{F5FB2C77-0E2F-4A16-A381-3E560C68BC83}}"
+            ));
+        }
+        if disable_delivery_opt {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\DeliveryOptimization"),
+                "DODownloadMode",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if exclude_driver_updates {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\WindowsUpdate"),
+                "ExcludeWUDriversInQualityUpdate",
                 "REG_DWORD",
                 "1",
             )?;
@@ -511,36 +867,177 @@ pub fn apply_offline_registry_tweaks(
         if get_bool(profile, &["likeLtsc", "pauseFeatureUpdates"], false) {
             let trv_prof = get_str(profile, &["likeLtsc", "targetReleaseVersion"]);
             let trv = if trv_prof.trim().is_empty() {
-                detected_display_version
+                detected_display_version.trim().to_ascii_uppercase()
             } else {
-                trv_prof
+                trv_prof.trim().to_ascii_uppercase()
             };
-            if !trv.trim().is_empty() {
+            if !trv.is_empty() {
                 let wu = format!(r"{rk}\Policies\Microsoft\Windows\WindowsUpdate");
                 set_offline_reg_value(&wu, "TargetReleaseVersion", "REG_DWORD", "1")?;
                 set_offline_reg_value(&wu, "ProductVersion", "REG_SZ", "Windows 11")?;
-                set_offline_reg_value(&wu, "TargetReleaseVersionInfo", "REG_SZ", trv)?;
+                set_offline_reg_value(&wu, "TargetReleaseVersionInfo", "REG_SZ", &trv)?;
             }
         }
         guard.unload()?;
     }
 
-    // 3. Default User NTUSER.DAT Hive
+    // 3. System DEFAULT Hive (HKU\.DEFAULT - Lock/Login screen)
+    if default_hive.is_file() {
+        let guard = OfflineHiveGuard::load(&default_hive, &format!("WF_DEFAULT_{pid}"))?;
+        let rk = guard.reg_key();
+
+        if numlock_on_login {
+            set_offline_reg_value(
+                &format!(r"{rk}\Control Panel\Keyboard"),
+                "InitialKeyboardIndicators",
+                "REG_SZ",
+                "2147483650",
+            )?;
+        }
+        if get_bool(profile, &["bypass", "hideUnsupportedHardwareWatermark"], false) {
+            set_offline_reg_value(
+                &format!(r"{rk}\Control Panel\UnsupportedHardwareNotificationCache"),
+                "SV2",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if eea_enabled && eea_sync_geo {
+            let geo_key = format!(r"{rk}\Control Panel\International\Geo");
+            set_offline_reg_value(&geo_key, "Nation", "REG_SZ", &eea_nation.to_string())?;
+            set_offline_reg_value(&geo_key, "Name", "REG_SZ", eea_name)?;
+        }
+        guard.unload()?;
+    }
+
+    // 4. Default User NTUSER.DAT Hive
     if ntuser_hive.is_file() {
         let guard = OfflineHiveGuard::load(&ntuser_hive, &format!("WF_DEFUSER_{pid}"))?;
         let rk = guard.reg_key();
 
-        if get_bool(
-            profile,
-            &["securityAndTweaks", "disableOneDriveAutoInstall"],
-            false,
-        ) {
+        if disable_onedrive {
             remove_offline_reg_value(
                 &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Run"),
                 "OneDriveSetup",
             );
         }
-        if get_bool(profile, &["securityAndTweaks", "showFileExt"], false) {
+        if disable_exec_risk {
+            let assoc_key =
+                format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Policies\Associations");
+            remove_offline_reg_value(&assoc_key, "ModRiskFileTypes");
+            set_offline_reg_value(
+                &assoc_key,
+                "LowRiskFileTypes",
+                "REG_SZ",
+                ".exe;.msi;.bat;.cmd;.reg;.chm;.js;.7z;.zip",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments"),
+                "SaveZoneInformation",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_autorun {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers"),
+                "DisableAutoplay",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if smart_screen_mode == "disabled" {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\AppHost"),
+                "EnableWebContentEvaluation",
+                "REG_DWORD",
+                "0",
+            )?;
+        } else if smart_screen_mode == "enabled" {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\AppHost"),
+                "EnableWebContentEvaluation",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_copilot {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "ShowCopilotButton",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        // Machine policy HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests=0 already
+        // disables and hides taskbar widgets. Skip redundant offline NTUSER.DAT\...\TaskbarDa
+        // because host Win11 UCPD.sys blocks reg.exe writes to it even on offline hives;
+        // Apply-DesktopOpt.ps1 handles online fallback silently if ever allowed.
+        if disable_pde {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\CloudExperienceHost\Intent\PersonalDataExport"),
+                "PDEShown",
+                "REG_DWORD",
+                "2",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Privacy"),
+                "TailoredExperiencesWithDiagnosticDataEnabled",
+                "REG_DWORD",
+                "0",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Control Panel\International\User Profile"),
+                "HttpAcceptLanguageOptOut",
+                "REG_DWORD",
+                "1",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"),
+                "SubscribedContent-310093Enabled",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_startup_delay {
+            let ser = format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize");
+            set_offline_reg_value(&ser, "StartupDelayInMSec", "REG_DWORD", "0")?;
+            set_offline_reg_value(&ser, "WaitForIdleState", "REG_DWORD", "0")?;
+        }
+        if disable_ads {
+            let cdm = format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager");
+            for val_name in [
+                "SystemPaneSuggestionsEnabled",
+                "SubscribedContent-338388Enabled",
+                "SubscribedContent-338389Enabled",
+                "SubscribedContent-338393Enabled",
+                "SubscribedContent-353694Enabled",
+                "SubscribedContent-353696Enabled",
+                "SilentInstalledAppsEnabled",
+                "SoftLandingEnabled",
+                "RotatingLockScreenEnabled",
+                "RotatingLockScreenOverlayEnabled",
+                "OemPreInstalledAppsEnabled",
+                "PreInstalledAppsEnabled",
+            ] {
+                set_offline_reg_value(&cdm, val_name, "REG_DWORD", "0")?;
+            }
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "Start_IrisRecommendations",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_siuf {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Siuf\Rules"),
+                "NumberOfSIUFInPeriod",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if show_file_ext {
             set_offline_reg_value(
                 &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
                 "HideFileExt",
@@ -548,25 +1045,174 @@ pub fn apply_offline_registry_tweaks(
                 "0",
             )?;
         }
-        if get_bool(
-            profile,
-            &["securityAndTweaks", "disablePersonalDataExportNotice"],
-            false,
-        ) {
+        if hide_recent {
             set_offline_reg_value(
-                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Privacy"),
-                "TailoredExperiencesWithDiagnosticDataEnabled",
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "Start_TrackDocs",
                 "REG_DWORD",
                 "0",
             )?;
         }
-        if get_bool(profile, &["eeaRegion", "enabled"], false)
-            && get_bool(profile, &["eeaRegion", "syncUserGeo"], false)
-        {
-            let (nation, name) = get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
+        if new_shortcut_no_suffix {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer"),
+                "Link",
+                "REG_BINARY",
+                "00000000",
+            )?;
+        }
+        if classic_ctx_menu {
+            set_offline_reg_default_value(
+                &format!(r"{rk}\Software\Classes\CLSID\{{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}}\InprocServer32"),
+                "REG_SZ",
+                "",
+            )?;
+        }
+        if hq_wallpaper {
+            set_offline_reg_value(
+                &format!(r"{rk}\Control Panel\Desktop"),
+                "JPEGImportQuality",
+                "REG_DWORD",
+                "100",
+            )?;
+        }
+        if disable_comm_ducking {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Multimedia\Audio"),
+                "UserDuckingPreference",
+                "REG_DWORD",
+                "3",
+            )?;
+        }
+        if numlock_on_login {
+            set_offline_reg_value(
+                &format!(r"{rk}\Control Panel\Keyboard"),
+                "InitialKeyboardIndicators",
+                "REG_SZ",
+                "2",
+            )?;
+        }
+        if taskbar_align == "left" {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "TaskbarAl",
+                "REG_DWORD",
+                "0",
+            )?;
+        } else if taskbar_align == "center" {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "TaskbarAl",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        let sm_val = match search_mode {
+            "hide" => Some("0"),
+            "iconOnly" => Some("1"),
+            "bar" => Some("2"),
+            "iconAndLabel" => Some("3"),
+            _ => None,
+        };
+        if let Some(sv) = sm_val {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Search"),
+                "SearchboxTaskbarMode",
+                "REG_DWORD",
+                sv,
+            )?;
+        }
+        if hide_task_view {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "ShowTaskViewButton",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        let glom_val = match taskbar_combine {
+            "always" => Some("0"),
+            "whenFull" => Some("1"),
+            "never" => Some("2"),
+            _ => None,
+        };
+        if let Some(gv) = glom_val {
+            let adv = format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced");
+            set_offline_reg_value(&adv, "TaskbarGlomLevel", "REG_DWORD", gv)?;
+            set_offline_reg_value(&adv, "MMTaskbarGlomLevel", "REG_DWORD", gv)?;
+        }
+        if taskbar_end_task {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings"),
+                "TaskbarEndTask",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_phone_link {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe"),
+                "IsEnabled",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_game_dvr {
+            set_offline_reg_value(
+                &format!(r"{rk}\System\GameConfigStore"),
+                "GameDVR_Enabled",
+                "REG_DWORD",
+                "0",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\GameDVR"),
+                "AppCaptureEnabled",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_sticky_keys {
+            set_offline_reg_value(
+                &format!(r"{rk}\Control Panel\Accessibility\StickyKeys"),
+                "Flags",
+                "REG_SZ",
+                "506",
+            )?;
+        }
+        if disable_mouse_accel {
+            let mouse_key = format!(r"{rk}\Control Panel\Mouse");
+            set_offline_reg_value(&mouse_key, "MouseSpeed", "REG_SZ", "0")?;
+            set_offline_reg_value(&mouse_key, "MouseThreshold1", "REG_SZ", "0")?;
+            set_offline_reg_value(&mouse_key, "MouseThreshold2", "REG_SZ", "0")?;
+        }
+        if hide_gallery {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Classes\CLSID\{{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}}"),
+                "System.IsPinnedToNameSpaceTree",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if enable_clip_hist {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Clipboard"),
+                "EnableClipboardHistory",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_search_sug {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Policies\Microsoft\Windows\Explorer"),
+                "DisableSearchBoxSuggestions",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if eea_enabled && eea_sync_geo {
             let geo_key = format!(r"{rk}\Control Panel\International\Geo");
-            set_offline_reg_value(&geo_key, "Nation", "REG_SZ", &nation.to_string())?;
-            set_offline_reg_value(&geo_key, "Name", "REG_SZ", name)?;
+            set_offline_reg_value(&geo_key, "Nation", "REG_SZ", &eea_nation.to_string())?;
+            set_offline_reg_value(&geo_key, "Name", "REG_SZ", eea_name)?;
         }
         guard.unload()?;
     }
@@ -580,9 +1226,24 @@ mod tests {
 
     #[test]
     fn maps_eea_geo_codes_and_ignores_missing_reg_value() {
+        use std::collections::HashSet;
+        assert_eq!(EEA_COUNTRIES.len(), 30);
+        let mut codes = HashSet::new();
+        let mut geo_ids = HashSet::new();
+        for &(code, id) in EEA_COUNTRIES {
+            assert!(codes.insert(code), "duplicate EEA code: {code}");
+            assert!(geo_ids.insert(id), "duplicate EEA geoId: {id}");
+        }
+        assert_eq!(get_eea_geo_info("AT"), (14, "AT"));
         assert_eq!(get_eea_geo_info("IE"), (68, "IE"));
         assert_eq!(get_eea_geo_info("de"), (94, "DE"));
         assert_eq!(get_eea_geo_info("fr"), (84, "FR"));
+        assert_eq!(get_eea_geo_info("IS"), (110, "IS"));
+        assert_eq!(get_eea_geo_info("LI"), (145, "LI"));
+        assert_eq!(get_eea_geo_info("NO"), (177, "NO"));
+        assert_eq!(get_eea_geo_info("se"), (221, "SE"));
+        assert_eq!(get_eea_geo_info("ES"), (217, "ES"));
+        assert_eq!(get_eea_geo_info("SK"), (143, "SK"));
         assert_eq!(get_eea_geo_info("XX"), (68, "IE"));
         remove_offline_reg_value(r"HKCU\Software\__WindsysNonExistent__", "NoSuchValue");
     }
@@ -596,5 +1257,14 @@ mod tests {
         let lower = WTDR_TAKEOVER_CMDLINE.to_ascii_lowercase();
         assert!(!lower.contains(".vbs"));
         assert!(!lower.contains("cmd.exe"));
+    }
+
+    #[test]
+    fn detects_ucpd_access_denied_errors() {
+        assert!(is_access_denied_reg_err("ERROR: Access is denied."));
+        assert!(is_access_denied_reg_err("错误: 拒绝访问。"));
+        assert!(is_access_denied_reg_err("錯誤: 存取被拒。"));
+        assert!(is_access_denied_reg_err("エラー: アクセスが拒否されました。"));
+        assert!(!is_access_denied_reg_err("ERROR: Invalid syntax."));
     }
 }

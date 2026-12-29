@@ -11,6 +11,8 @@ export function CollapsibleGroup({
   title,
   count,
   defaultOpen = true,
+  open: controlledOpen,
+  onOpenChange,
   extra,
   children,
   className,
@@ -18,11 +20,18 @@ export function CollapsibleGroup({
   title: string;
   count?: number;
   defaultOpen?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   extra?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
 }) {
-  const [open, setOpen] = React.useState(defaultOpen);
+  const [internalOpen, setInternalOpen] = React.useState(defaultOpen);
+  const open = controlledOpen !== undefined ? controlledOpen : internalOpen;
+  const setOpen = (next: boolean) => {
+    if (controlledOpen === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  };
   return (
     <Collapsible open={open} onOpenChange={setOpen} className={cn('min-w-0 shrink-0', className)}>
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-subtle border-y border-border first:border-t-0">
