@@ -9,6 +9,8 @@ import type {
   PackRunTiming,
   ProfileData,
   ProfileListItem,
+  ProxyDiagnostics,
+  ProxyMode,
   SoftwareUpdateItem,
   StudioPrefs,
   TaskDoneEvent,
@@ -36,6 +38,8 @@ export const studioApi = {
     invoke<void>('send_desktop_notification', { title, body }),
   openExternalUrl: (url: string) =>
     invoke<void>('open_external_url', { url }),
+  detectProxyStatus: (args?: { mode?: ProxyMode; manualProxy?: string }) =>
+    invoke<ProxyDiagnostics>('detect_proxy_status', args ?? {}),
   checkSoftwareUpdates: (args: {
     scope: 'Packs' | 'Toolbox' | 'All';
     only?: string[];

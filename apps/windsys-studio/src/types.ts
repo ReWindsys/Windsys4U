@@ -383,6 +383,30 @@ export interface ProfileListItem {
   baseProfile?: string | null;
 }
 
+export type ProxyMode = 'auto' | 'manual' | 'direct';
+
+export interface ResolvedProxy {
+  mode: ProxyMode;
+  url: string | null;
+  source: 'manual' | 'windows_system' | 'windows_pac' | 'env' | 'direct';
+  detail: string;
+}
+
+export interface LocalProxyCandidate {
+  url: string;
+  port: number;
+  label: string;
+}
+
+export interface ProxyDiagnostics {
+  effective: ResolvedProxy;
+  systemProxyEnabled: boolean;
+  systemProxyRaw: string;
+  pacUrl: string;
+  envProxy: string | null;
+  localCandidates: LocalProxyCandidate[];
+}
+
 export interface StudioPrefs {
   theme: ThemeMode;
   lastWorkspace: string | null;
@@ -390,6 +414,7 @@ export interface StudioPrefs {
   sidebarCollapsed: boolean;
   inspectorOpen: boolean;
   notificationsEnabled: boolean;
+  proxyMode: ProxyMode;
   defaultProxy: string;
   saveProfileSidecar: boolean;
   embedProfileInImage: boolean;

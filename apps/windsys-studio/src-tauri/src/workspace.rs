@@ -17,6 +17,7 @@ pub struct StudioPrefs {
     pub sidebar_collapsed: bool,
     pub inspector_open: bool,
     pub notifications_enabled: bool,
+    pub proxy_mode: String, // "auto" | "manual" | "direct"
     pub default_proxy: String,
     pub save_profile_sidecar: bool,
     pub embed_profile_in_image: bool,
@@ -36,6 +37,7 @@ impl Default for StudioPrefs {
             sidebar_collapsed: false,
             inspector_open: true,
             notifications_enabled: true,
+            proxy_mode: "auto".into(),
             default_proxy: String::new(),
             save_profile_sidecar: true,
             embed_profile_in_image: true,
@@ -55,6 +57,25 @@ pub fn prefs_file_path() -> Option<PathBuf> {
         .map(|base| base.join("WindsysStudio").join("studio-prefs.json"))
 }
 
+fn parse_prefs_json(raw: &str) -> StudioPrefs {
+    let trimmed = raw.trim_start_matches('\u{feff}');
+    let val = serde_json::from_str::<serde_json::Value>(trimmed).ok();
+    let has_proxy_mode = val
+        .as_ref()
+        .and_then(|v| v.as_object())
+        .is_some_and(|obj| obj.contains_key("proxyMode"));
+    let mut prefs = val
+        .and_then(|v| serde_json::from_value::<StudioPrefs>(v).ok())
+        .unwrap_or_default();
+    if !has_proxy_mode && !prefs.default_proxy.trim().is_empty() {
+        prefs.proxy_mode = "manual".into();
+    }
+    if !matches!(prefs.proxy_mode.as_str(), "auto" | "manual" | "direct") {
+        prefs.proxy_mode = "auto".into();
+    }
+    prefs
+}
+
 pub fn load_prefs_from_disk() -> StudioPrefs {
     let Some(path) = prefs_file_path() else {
         return StudioPrefs::default();
@@ -62,7 +83,7 @@ pub fn load_prefs_from_disk() -> StudioPrefs {
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return StudioPrefs::default();
     };
-    serde_json::from_str::<StudioPrefs>(raw.trim_start_matches('\u{feff}')).unwrap_or_default()
+    parse_prefs_json(&raw)
 }
 
 pub fn save_prefs_to_disk(prefs: &StudioPrefs) -> Result<(), String> {
@@ -222,5 +243,25 @@ mod tests {
         delete_profile_in_dir(&root, &renamed).unwrap();
         assert!(!rpath.exists());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn migrates_legacy_prefs_proxy_mode_cleanly() {
+        let p_empty = parse_prefs_json(r#"{"defaultProxy":""}"#);
+        assert_eq!(p_empty.proxy_mode, "auto");
+
+        let p_legacy = parse_prefs_json(r#"{"defaultProxy":"http://127.0.0.1:7890"}"#);
+        assert_eq!(p_legacy.proxy_mode, "manual");
+        assert_eq!(p_legacy.default_proxy, "http://127.0.0.1:7890");
+
+        let p_explicit =
+            parse_prefs_json(r#"{"proxyMode":"auto","defaultProxy":"http://127.0.0.1:7890"}"#);
+        assert_eq!(p_explicit.proxy_mode, "auto");
+
+        let p_direct = parse_prefs_json(r#"{"proxyMode":"direct"}"#);
+        assert_eq!(p_direct.proxy_mode, "direct");
+
+        let p_invalid = parse_prefs_json(r#"{"proxyMode":"unknown"}"#);
+        assert_eq!(p_invalid.proxy_mode, "auto");
     }
 }

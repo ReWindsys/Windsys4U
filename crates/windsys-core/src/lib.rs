@@ -7,6 +7,7 @@ pub mod pack_builder;
 pub mod pack_manager;
 pub mod profiles;
 pub mod progress;
+pub mod proxy;
 pub mod scanner;
 pub mod template;
 pub mod toolbox_builder;

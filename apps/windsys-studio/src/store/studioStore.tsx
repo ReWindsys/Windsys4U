@@ -48,6 +48,7 @@ export const DEFAULT_PREFS: StudioPrefs = {
   sidebarCollapsed: false,
   inspectorOpen: true,
   notificationsEnabled: true,
+  proxyMode: 'auto',
   defaultProxy: '',
   saveProfileSidecar: true,
   embedProfileInImage: true,
@@ -185,6 +186,7 @@ export interface StudioContextValue {
   setOutputDir: (d: string) => void;
   proxyOverride: string;
   setProxyOverride: (p: string) => void;
+  effectiveProxyArg: string | undefined;
   uacHandoff: UacHandoffState | null;
   setUacHandoff: (s: UacHandoffState | null) => void;
 
@@ -1405,6 +1407,24 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     [notify]
   );
 
+  const resolveEffectiveProxyArg = React.useCallback((): string | undefined => {
+    const mode = prefsRef.current.proxyMode || 'auto';
+    if (mode === 'direct') return 'direct';
+    if (mode === 'manual') {
+      return proxyOverride.trim() || prefsRef.current.defaultProxy.trim() || undefined;
+    }
+    return 'auto';
+  }, [proxyOverride]);
+
+  const effectiveProxyArg = React.useMemo(() => {
+    const mode = prefs.proxyMode || 'auto';
+    if (mode === 'direct') return 'direct';
+    if (mode === 'manual') {
+      return proxyOverride.trim() || prefs.defaultProxy.trim() || undefined;
+    }
+    return 'auto';
+  }, [prefs.defaultProxy, prefs.proxyMode, proxyOverride]);
+
   const checkUpdates = React.useCallback(
     async (scope: 'packs' | 'toolbox' | 'all', only?: string[]) => {
       if (!isTauri) return;
@@ -1430,10 +1450,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       }
       setCheckingUpdates(scope);
       const apiScope = scope === 'packs' ? 'Packs' : scope === 'toolbox' ? 'Toolbox' : 'All';
-      const proxy = proxyOverride.trim() || prefsRef.current.defaultProxy.trim() || undefined;
+      const proxy = resolveEffectiveProxyArg();
       await runWorkflowTask('check_updates', proxy, only, apiScope, enabledPacks);
     },
-    [isTauri, proxyOverride, runWorkflowTask, saveToolboxSelection]
+    [isTauri, resolveEffectiveProxyArg, runWorkflowTask, saveToolboxSelection]
   );
 
   const setUpdateCenterOpen = React.useCallback((open: boolean) => {
@@ -1489,7 +1509,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         await studioApi.runWorkflowTask({
           taskId,
           action,
-          proxy: proxyOverride.trim() || prefsRef.current.defaultProxy.trim() || undefined,
+          proxy: resolveEffectiveProxyArg(),
           only: ids,
         });
       } catch (err) {
@@ -1515,7 +1535,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         notify(`更新启动失败：${msg}`, 'danger');
       }
     },
-    [notify, proxyOverride]
+    [notify, resolveEffectiveProxyArg]
   );
   startNextUpdateBatchRef.current = startUpdateCenterBatch;
 
@@ -1922,6 +1942,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       setOutputDir,
       proxyOverride,
       setProxyOverride,
+      effectiveProxyArg,
       uacHandoff,
       setUacHandoff,
       toasts,
@@ -2006,6 +2027,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       openEmbeddedSnapshot,
       outputDir,
       proxyOverride,
+      effectiveProxyArg,
       uacHandoff,
       toasts,
       notify,

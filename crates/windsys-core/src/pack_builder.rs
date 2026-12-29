@@ -94,20 +94,30 @@ pub struct GitHubReleaseAsset {
     pub size: u64,
 }
 
-pub fn build_http_client(proxy: Option<&str>, timeout_sec: u64) -> Result<Client, String> {
+pub fn build_http_client_with_info(
+    proxy: Option<&str>,
+    timeout_sec: u64,
+) -> Result<(Client, crate::proxy::ResolvedProxy), String> {
+    let resolved = crate::proxy::resolve_effective_proxy(proxy)?;
     let mut builder = Client::builder()
         .user_agent(USER_AGENT)
         .timeout(Duration::from_secs(timeout_sec.max(5)))
         .connect_timeout(Duration::from_secs(15))
         .read_timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::limited(10));
-    if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
-        let px = Proxy::all(p).map_err(|e| format!("Invalid proxy '{p}': {e}"))?;
+        .redirect(reqwest::redirect::Policy::limited(10))
+        .no_proxy();
+    if let Some(ref u) = resolved.url {
+        let px = Proxy::all(u).map_err(|e| format!("Invalid proxy '{u}': {e}"))?;
         builder = builder.proxy(px);
     }
-    builder
+    let client = builder
         .build()
-        .map_err(|e| format!("Failed building HTTP client: {e}"))
+        .map_err(|e| format!("Failed building HTTP client: {e}"))?;
+    Ok((client, resolved))
+}
+
+pub fn build_http_client(proxy: Option<&str>, timeout_sec: u64) -> Result<Client, String> {
+    build_http_client_with_info(proxy, timeout_sec).map(|(c, _)| c)
 }
 
 pub fn is_downloaded_file_not_html(path: &Path) -> bool {
@@ -259,8 +269,12 @@ pub async fn http_download_file(
             "-o",
         ])
         .arg(&tmp_part);
-        if let Some(p) = proxy.map(str::trim).filter(|s| !s.is_empty()) {
-            cmd.args(["-x", p]);
+        if let Ok(resolved) = crate::proxy::resolve_effective_proxy(proxy) {
+            if let Some(ref u) = resolved.url {
+                cmd.args(["-x", u]);
+            } else if resolved.mode == "direct" {
+                cmd.args(["--noproxy", "*"]);
+            }
         }
         cmd.arg(url).stdout(Stdio::null()).stderr(Stdio::null());
         if let Ok(mut child) = cmd.spawn() {

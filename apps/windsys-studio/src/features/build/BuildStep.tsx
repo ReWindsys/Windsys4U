@@ -106,7 +106,7 @@ export function BuildStep() {
   const toolsDownloading = s.tasks.some(
     (t) => t.status === 'running' && (t.kind === 'update_tools' || t.kind === 'update_all')
   );
-  const proxy = s.proxyOverride.trim() || s.prefs.defaultProxy.trim() || undefined;
+  const proxy = s.effectiveProxyArg;
   const chromeOn = Boolean((p.packs['chrome'] as { enabled?: boolean } | undefined)?.enabled);
   const edgeWarn = p.eeaRegion.enabled && p.eeaRegion.uninstallEdge && !chromeOn;
   const hasSource = Boolean(s.sourceImagePath.trim());

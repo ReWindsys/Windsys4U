@@ -1800,7 +1800,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "windsys-cli"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "clap",
  "serde_json",
@@ -1810,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "windsys-core"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "chrono",
  "encoding_rs",
@@ -1831,7 +1831,7 @@ dependencies = [
 
 [[package]]
 name = "windsys-deploy"
-version = "1.1.6"
+version = "1.1.7"
 dependencies = [
  "windows-sys 0.59.0",
 ]

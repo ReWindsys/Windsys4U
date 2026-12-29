@@ -691,13 +691,13 @@ export function SoftwareStep() {
   const rebuildToolbox = async () => {
     const ok = await s.saveToolboxSelection();
     if (!ok) return;
-    await s.runWorkflowTask('rebuild_toolbox', s.proxyOverride || s.prefs.defaultProxy);
+    await s.runWorkflowTask('rebuild_toolbox', s.effectiveProxyArg);
   };
 
   const updateToolboxOnline = async (only?: string[]) => {
     const ok = await s.saveToolboxSelection();
     if (!ok) return;
-    await s.runWorkflowTask('update_toolbox', s.proxyOverride || s.prefs.defaultProxy, only);
+    await s.runWorkflowTask('update_toolbox', s.effectiveProxyArg, only);
   };
 
   const selectedPack = selectedPackId ? packs.find((x) => x.id === selectedPackId) || null : null;
@@ -706,7 +706,7 @@ export function SoftwareStep() {
     : null;
   const selectedTool = tools.find((x) => x.id === selectedToolId) || null;
   const isPacksTab = s.softwareTab === 'packs';
-  const proxy = s.proxyOverride || s.prefs.defaultProxy;
+  const proxy = s.effectiveProxyArg;
 
   const renderPackBadge = (pk: PackItem, hit?: { name: string; sizeMb: number }) => {
     const st = getPackStatus(pk.id);

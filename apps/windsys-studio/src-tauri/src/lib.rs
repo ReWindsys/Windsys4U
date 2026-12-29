@@ -298,6 +298,25 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn detect_proxy_status(
+    mode: Option<String>,
+    manual_proxy: Option<String>,
+) -> Result<windsys_core::proxy::ProxyDiagnostics, String> {
+    let arg = match mode.as_deref().map(str::trim) {
+        Some("direct") => Some("direct".to_string()),
+        Some("manual") => manual_proxy
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        _ => Some("auto".to_string()),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        windsys_core::proxy::inspect_proxy_diagnostics(arg.as_deref())
+    })
+    .await
+    .map_err(|e| format!("代理检测线程异常: {e}"))
+}
+
+#[tauri::command]
 async fn check_software_updates(
     scope: String,
     only: Option<Vec<String>>,
@@ -1222,7 +1241,8 @@ pub fn run() {
             cancel_workflow_task,
             scan_source_image_appx,
             launch_elevated_build,
-            read_build_progress
+            read_build_progress,
+            detect_proxy_status
         ])
         .run(tauri::generate_context!())
         .expect("error while running Windsys Studio");

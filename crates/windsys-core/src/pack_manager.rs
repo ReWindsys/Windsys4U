@@ -6,10 +6,10 @@ use crate::importer::{
     flatten_single_wrapper_dir, inspect_software_import_source, sanitize_cmd_token,
 };
 use crate::pack_builder::{
-    build_http_client, extract_archive_7z, http_download_file, http_get_text, is_cancelled,
-    is_downloaded_file_not_html, new_wtdr_pack, race_cancel, resolve_core_pack_output_name,
-    resolve_github_release_asset, resolve_scraped_download_url, wait_until_cancelled,
-    CANCELLED_ERR_MSG,
+    build_http_client_with_info, extract_archive_7z, http_download_file, http_get_text,
+    is_cancelled, is_downloaded_file_not_html, new_wtdr_pack, race_cancel,
+    resolve_core_pack_output_name, resolve_github_release_asset, resolve_scraped_download_url,
+    wait_until_cancelled, CANCELLED_ERR_MSG,
 };
 use crate::profiles::read_yaml_as_json;
 use crate::toolbox_builder::{
@@ -608,9 +608,10 @@ where
             .filter(|s| !s.is_empty())
             .collect()
     });
-    let client = build_http_client(proxy, 20)?;
+    let (client, resolved_proxy) = build_http_client_with_info(proxy, 20)?;
 
     if emit_stream {
+        on_log("stdout", &format!("网络代理: {}", resolved_proxy.detail));
         on_log("stdout", &format!("开始检查软件更新 (范围: {safe_scope})..."));
     }
 
@@ -1274,7 +1275,13 @@ where
     fs::create_dir_all(&downloads_dir).map_err(|e| e.to_string())?;
     fs::create_dir_all(&packs_dir).map_err(|e| e.to_string())?;
 
-    let client = build_http_client(opts.proxy.as_deref(), 180)?;
+    let (client, resolved_proxy) = build_http_client_with_info(opts.proxy.as_deref(), 180)?;
+    on_log("stdout", &format!("网络代理: {}", resolved_proxy.detail));
+    let effective_proxy_str: Option<String> = resolved_proxy
+        .url
+        .clone()
+        .or_else(|| (resolved_proxy.mode == "direct").then(|| "direct".to_string()));
+    let eff_proxy = effective_proxy_str.as_deref();
     let only_set = make_only_set(&opts.only);
     let mut fail_count = 0usize;
 
@@ -1288,7 +1295,7 @@ where
                 repo_root,
                 &downloads_dir,
                 &client,
-                opts.proxy.as_deref(),
+                eff_proxy,
                 opts.force,
                 Some(cancel.as_ref()),
                 &mut on_log,
@@ -1302,7 +1309,7 @@ where
                 tools.seven_zip_path.as_deref(),
                 &downloads_dir,
                 &client,
-                opts.proxy.as_deref(),
+                eff_proxy,
                 opts.force,
                 Some(cancel.as_ref()),
                 &mut on_log,
@@ -1394,7 +1401,7 @@ where
                     &client,
                     &dl_url,
                     &dl_path,
-                    opts.proxy.as_deref(),
+                    eff_proxy,
                     180,
                     2,
                     Some(cancel.as_ref()),
@@ -1425,7 +1432,7 @@ where
                             &client,
                             &dl_url,
                             &dl_path,
-                            opts.proxy.as_deref(),
+                            eff_proxy,
                             180,
                             2,
                             Some(cancel.as_ref()),
@@ -1727,7 +1734,7 @@ where
                         &client,
                         &dl_url,
                         &dl_path,
-                        opts.proxy.as_deref(),
+                        eff_proxy,
                         120,
                         2,
                         Some(cancel.as_ref()),
@@ -1755,7 +1762,7 @@ where
                                 &client,
                                 &dl_url,
                                 &dl_path,
-                                opts.proxy.as_deref(),
+                                eff_proxy,
                                 120,
                                 2,
                                 Some(cancel.as_ref()),

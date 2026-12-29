@@ -9,10 +9,14 @@ import {
   Download,
   ExternalLink,
   Upload,
+  RefreshCw,
+  Globe,
+  SlidersHorizontal,
+  Ban,
 } from 'lucide-react';
 import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
-import type { ThemeMode } from '../../types';
+import type { ProxyDiagnostics, ProxyMode, ThemeMode } from '../../types';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import {
   AlertBanner,
@@ -27,6 +31,9 @@ import {
 export function SettingsView() {
   const s = useStudio();
   const [proxyDraft, setProxyDraft] = React.useState(s.prefs.defaultProxy || '');
+  const [proxyError, setProxyError] = React.useState('');
+  const [proxyDiag, setProxyDiag] = React.useState<ProxyDiagnostics | null>(null);
+  const [detectingProxy, setDetectingProxy] = React.useState(false);
   const proxyDraftRef = React.useRef(proxyDraft);
   proxyDraftRef.current = proxyDraft;
   const prefsProxyRef = React.useRef(s.prefs.defaultProxy || '');
@@ -35,9 +42,64 @@ export function SettingsView() {
   updatePrefsRef.current = s.updatePrefs;
   const proxyTimerRef = React.useRef<number | null>(null);
 
+  const proxyMode: ProxyMode = s.prefs.proxyMode || 'auto';
+
+  const validateManualProxyInput = React.useCallback((raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    const lower = trimmed.toLowerCase();
+    if (
+      lower.startsWith('socks4://') ||
+      lower.startsWith('socks4a://') ||
+      lower.startsWith('socks5://') ||
+      lower.startsWith('socks5h://')
+    ) {
+      return '暂不支持 SOCKS 代理，请填写 HTTP 或混合端口，例如 http://127.0.0.1:7897';
+    }
+    const withScheme = trimmed.includes('://') ? trimmed : `http://${trimmed}`;
+    try {
+      const parsed = new URL(withScheme);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return '仅支持 http:// 或 https:// 代理地址';
+      }
+      if (!parsed.hostname) {
+        return '请输入有效的代理主机名或 IP 地址';
+      }
+    } catch {
+      return '代理地址格式无效，例如 http://127.0.0.1:7897';
+    }
+    return '';
+  }, []);
+
+  const refreshProxyDiag = React.useCallback(
+    async (modeOverride?: ProxyMode, manualOverride?: string) => {
+      if (!s.isTauri) return;
+      const effMode = modeOverride ?? proxyMode;
+      const effManual = manualOverride ?? proxyDraftRef.current;
+      setDetectingProxy(true);
+      try {
+        const res = await studioApi.detectProxyStatus({
+          mode: effMode,
+          manualProxy: effManual.trim() || undefined,
+        });
+        setProxyDiag(res);
+      } catch {
+        // Non-fatal diagnostic probe failure
+      } finally {
+        setDetectingProxy(false);
+      }
+    },
+    [proxyMode, s.isTauri]
+  );
+
   React.useEffect(() => {
     setProxyDraft(s.prefs.defaultProxy || '');
   }, [s.prefs.defaultProxy]);
+
+  React.useEffect(() => {
+    refreshProxyDiag(proxyMode, s.prefs.defaultProxy || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proxyMode, s.isTauri]);
 
   React.useEffect(() => {
     return () => {
@@ -52,20 +114,53 @@ export function SettingsView() {
   }, []);
 
   const commitProxyPref = React.useCallback(
-    (v: string) => {
+    async (v: string) => {
       if (proxyTimerRef.current !== null) {
         window.clearTimeout(proxyTimerRef.current);
         proxyTimerRef.current = null;
       }
+      const err = validateManualProxyInput(v);
+      setProxyError(err);
       if (v !== s.prefs.defaultProxy) {
-        s.updatePrefs({ defaultProxy: v });
+        await s.updatePrefs({ defaultProxy: v });
       }
+      await refreshProxyDiag('manual', v);
     },
-    [s]
+    [refreshProxyDiag, s, validateManualProxyInput]
+  );
+
+  const selectProxyMode = React.useCallback(
+    async (nextMode: ProxyMode) => {
+      if (nextMode !== 'manual') {
+        setProxyError('');
+      } else {
+        setProxyError(validateManualProxyInput(proxyDraftRef.current));
+      }
+      await s.updatePrefs({ proxyMode: nextMode });
+      await refreshProxyDiag(nextMode, proxyDraftRef.current);
+    },
+    [refreshProxyDiag, s, validateManualProxyInput]
+  );
+
+  const applyCandidateProxy = React.useCallback(
+    async (url: string) => {
+      if (proxyTimerRef.current !== null) {
+        window.clearTimeout(proxyTimerRef.current);
+        proxyTimerRef.current = null;
+      }
+      setProxyError('');
+      setProxyDraft(url);
+      proxyDraftRef.current = url;
+      s.setProxyOverride(url);
+      await s.updatePrefs({ proxyMode: 'manual', defaultProxy: url });
+      await refreshProxyDiag('manual', url);
+      s.notify(`已切换至手动代理 ${url}`, 'success');
+    },
+    [refreshProxyDiag, s]
   );
 
   const tools = s.catalog?.tools;
-  const proxy = s.proxyOverride.trim() || s.prefs.defaultProxy.trim() || undefined;
+  const proxy = s.effectiveProxyArg;
   const toolsTaskRunning = s.tasks.some(
     (t) => t.status === 'running' && (t.kind === 'update_tools' || t.kind === 'update_all')
   );
@@ -420,32 +515,188 @@ export function SettingsView() {
 
           {/* Network proxy */}
           <section className="rounded-[8px] border border-border bg-surface p-4">
-            <h2 className="mb-3 text-[13px] font-semibold text-fg">网络代理默认设置</h2>
-            <FormField
-              label="默认 HTTP/HTTPS 代理（用于在线更新软件与工具箱）"
-              htmlFor="defaultProxyInput"
-              description="留空表示直连。"
-            >
-              <Input
-                id="defaultProxyInput"
-                value={proxyDraft}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setProxyDraft(v);
-                  s.setProxyOverride(v);
-                  if (proxyTimerRef.current !== null) {
-                    window.clearTimeout(proxyTimerRef.current);
-                  }
-                  proxyTimerRef.current = window.setTimeout(() => {
-                    proxyTimerRef.current = null;
-                    s.updatePrefs({ defaultProxy: v });
-                  }, 400);
-                }}
-                onBlur={() => commitProxyPref(proxyDraft)}
-                placeholder="如 http://127.0.0.1:7890"
-                className="max-w-[360px] font-mono text-[12px]"
-              />
-            </FormField>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[13px] font-semibold text-fg">网络代理</h2>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={detectingProxy}
+                onClick={() => refreshProxyDiag()}
+              >
+                {detectingProxy ? (
+                  <progress aria-label="正在检测代理" className="loading-spinner" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                重新检测
+              </Button>
+            </div>
+
+            <div className="flex flex-col gap-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-[13px] font-medium text-fg">代理模式</div>
+                  <div className="text-[11.5px] text-fg-secondary">
+                    自动检测支持 Windows 系统代理、PAC 与环境变量
+                  </div>
+                </div>
+                <fieldset className="m-0 border-0 p-0">
+                  <legend className="sr-only">网络代理模式</legend>
+                  <div className="box-border inline-flex h-[32px] items-stretch gap-[2px] rounded-[7px] border border-border bg-subtle p-[2px]">
+                    {(
+                      [
+                        { mode: 'auto', label: '自动检测', icon: Globe },
+                        { mode: 'manual', label: '手动指定', icon: SlidersHorizontal },
+                        { mode: 'direct', label: '直连', icon: Ban },
+                      ] as const
+                    ).map(({ mode, label, icon: Icon }) => {
+                      const active = proxyMode === mode;
+                      return (
+                        <label
+                          key={mode}
+                          className={`relative inline-flex h-full items-center gap-1.5 whitespace-nowrap rounded-[5px] border px-2.5 text-[12px] font-medium leading-none cursor-pointer transition-[background-color,border-color,color,box-shadow] duration-120 has-[:focus-visible]:outline-none has-[:focus-visible]:ring-1 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-primary/80 ${
+                            active
+                              ? 'border-border/90 bg-surface text-fg shadow-[0_1px_2px_rgb(0_0_0/0.14)]'
+                              : 'border-transparent text-fg-secondary hover:text-fg'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="proxyMode"
+                            value={mode}
+                            checked={active}
+                            onChange={() => selectProxyMode(mode)}
+                            className="sr-only"
+                          />
+                          <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                          {label}
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              </div>
+
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-border bg-subtle/60 px-3 py-2 text-[12px]"
+              >
+                {(() => {
+                  const eff = proxyDiag?.effective;
+                  const sourceMeta =
+                    eff?.source === 'windows_system'
+                      ? { label: 'Windows 系统代理', variant: 'success' as const }
+                      : eff?.source === 'windows_pac'
+                      ? { label: 'PAC 自动代理', variant: 'success' as const }
+                      : eff?.source === 'env'
+                      ? { label: '环境变量', variant: 'success' as const }
+                      : eff?.source === 'manual' && eff.url
+                      ? { label: '手动代理', variant: 'info' as const }
+                      : eff?.source === 'manual'
+                      ? { label: '配置无效', variant: 'danger' as const }
+                      : { label: '直连', variant: 'neutral' as const };
+                  return (
+                    <>
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
+                        {eff?.url ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-success" aria-hidden="true" />
+                        ) : eff?.source === 'manual' ? (
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" aria-hidden="true" />
+                        ) : (
+                          <Globe className="h-3.5 w-3.5 shrink-0 text-fg-muted" aria-hidden="true" />
+                        )}
+                        <span className="text-fg-secondary">当前生效：</span>
+                        <Badge variant={sourceMeta.variant}>{sourceMeta.label}</Badge>
+                        {eff?.url ? (
+                          <code className="font-mono text-[11.5px] text-fg">{eff.url}</code>
+                        ) : (
+                          <span className="text-[11.5px] text-fg-muted">
+                            {eff ? eff.detail : detectingProxy ? '正在检测…' : '等待检测'}
+                          </span>
+                        )}
+                      </div>
+                      {proxyDiag?.systemProxyRaw && !proxyDiag.systemProxyEnabled && proxyMode === 'auto' && (
+                        <span className="text-[11px] text-fg-muted">
+                          系统代理开关已关闭，曾记录 <code className="font-mono">{proxyDiag.systemProxyRaw}</code>
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+
+              {proxyMode === 'manual' && (
+                <FormField
+                  label="HTTP/HTTPS 代理地址"
+                  htmlFor="defaultProxyInput"
+                  description="示例：http://127.0.0.1:7897 或 127.0.0.1:10809，暂不支持 SOCKS 协议"
+                >
+                  <Input
+                    id="defaultProxyInput"
+                    type="text"
+                    inputMode="url"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-invalid={Boolean(proxyError)}
+                    aria-describedby="proxyInputHelp"
+                    value={proxyDraft}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setProxyDraft(v);
+                      s.setProxyOverride(v);
+                      if (proxyError) {
+                        setProxyError(validateManualProxyInput(v));
+                      }
+                      if (proxyTimerRef.current !== null) {
+                        window.clearTimeout(proxyTimerRef.current);
+                      }
+                      proxyTimerRef.current = window.setTimeout(() => {
+                        proxyTimerRef.current = null;
+                        s.updatePrefs({ defaultProxy: v });
+                      }, 400);
+                    }}
+                    onBlur={() => commitProxyPref(proxyDraft)}
+                    placeholder="http://127.0.0.1:7897"
+                    className="max-w-[360px] font-mono text-[12px]"
+                  />
+                  <div id="proxyInputHelp" className="mt-1 text-[11px]" role="status" aria-live="polite">
+                    {proxyError ? (
+                      <span className="text-danger">{proxyError}</span>
+                    ) : (
+                      <span className="text-fg-muted">留空时将回退为自动检测</span>
+                    )}
+                  </div>
+                </FormField>
+              )}
+
+              {proxyDiag &&
+                proxyDiag.localCandidates.length > 0 &&
+                (proxyMode === 'manual' || (proxyMode === 'auto' && !proxyDiag.effective.url)) && (
+                  <div className="flex flex-col gap-2 border-t border-border pt-3">
+                    <div className="text-[11.5px] text-fg-secondary">
+                      {proxyMode === 'auto'
+                        ? '检测到本机存在监听中的代理端口。可在代理软件中开启「系统代理」以自动生效，或点击下方端口填入手动代理：'
+                        : '检测到本机正在监听的常用代理端口，点击可直接填入：'}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {proxyDiag.localCandidates.map((cand) => (
+                        <button
+                          key={cand.url}
+                          type="button"
+                          onClick={() => applyCandidateProxy(cand.url)}
+                          className="inline-flex min-h-[28px] items-center gap-1.5 rounded-[6px] border border-border bg-subtle px-2.5 py-1 text-[11.5px] text-fg cursor-pointer transition-colors hover:border-border-strong hover:bg-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/80"
+                        >
+                          <code className="font-mono">{cand.url}</code>
+                          <span className="text-fg-muted">{cand.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+            </div>
           </section>
 
           {/* About */}
