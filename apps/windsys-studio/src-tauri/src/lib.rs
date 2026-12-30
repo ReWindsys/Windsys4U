@@ -2,8 +2,8 @@ mod runner;
 mod workspace;
 
 use runner::{
-    ps_quote, reveal_path_in_explorer, send_windows_toast, TaskCancelHandle, TaskDoneEvent,
-    TaskLogEvent, TaskRegistry,
+    reveal_path_in_explorer, send_windows_toast, TaskCancelHandle, TaskDoneEvent, TaskLogEvent,
+    TaskRegistry,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -107,12 +107,49 @@ fn map_theme(mode: &str) -> Option<Theme> {
     }
 }
 
+fn validate_and_parse_worker_request(
+    raw: &str,
+    expected_sha256: Option<&str>,
+    expected_root: Option<&str>,
+) -> Result<BuildRequest, String> {
+    if let Some(exp) = expected_sha256 {
+        let exp_trimmed = exp.trim();
+        if exp_trimmed.is_empty() {
+            return Err("构建请求校验摘要为空，已拒绝执行。".into());
+        }
+        let actual = windsys_core::ipc::sha256_hex(raw.as_bytes());
+        if !actual.eq_ignore_ascii_case(exp_trimmed) {
+            return Err("构建请求完整性校验失败（SHA-256 不匹配），疑似文件被篡改，已拒绝执行。".into());
+        }
+    }
+    let req: BuildRequest =
+        serde_json::from_str(raw).map_err(|e| format!("解析构建请求 JSON 失败: {e}"))?;
+    if let Some(exp_root) = expected_root.map(str::trim).filter(|s| !s.is_empty()) {
+        let norm = |p: &str| {
+            let pb = PathBuf::from(p);
+            let canon = pb.canonicalize().unwrap_or(pb);
+            strip_win_verbatim_prefix(&canon)
+                .trim_end_matches(['\\', '/'])
+                .to_ascii_lowercase()
+        };
+        if norm(&req.repo_root) != norm(exp_root) {
+            return Err(format!(
+                "构建请求工作区路径与预期不一致（拒绝提权重定向）: '{}' != '{}'",
+                req.repo_root, exp_root
+            ));
+        }
+    }
+    Ok(req)
+}
+
 /// Entrypoint when `windsys-studio.exe` is relaunched elevated via UAC:
-/// `windsys-studio.exe --elevated-build --pipe <base_name> --request <req_json_path>`
+/// `windsys-studio.exe --elevated-build --pipe <base_name> --request <req_json_path> --request-sha256 <hex> --expected-root <root>`
 pub fn run_elevated_worker_entry() -> i32 {
     let args: Vec<String> = std::env::args().collect();
     let mut pipe_name = String::new();
     let mut req_path = String::new();
+    let mut req_sha256: Option<String> = None;
+    let mut expected_root: Option<String> = None;
     let mut i = 2usize;
     while i < args.len() {
         match args[i].as_str() {
@@ -122,6 +159,14 @@ pub fn run_elevated_worker_entry() -> i32 {
             }
             "--request" if i + 1 < args.len() => {
                 req_path = args[i + 1].clone();
+                i += 2;
+            }
+            "--request-sha256" if i + 1 < args.len() => {
+                req_sha256 = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--expected-root" if i + 1 < args.len() => {
+                expected_root = Some(args[i + 1].clone());
                 i += 2;
             }
             _ => i += 1,
@@ -143,6 +188,20 @@ pub fn run_elevated_worker_entry() -> i32 {
         None
     };
 
+    if !pipe_name.is_empty() && req_sha256.as_deref().map(str::trim).unwrap_or("").is_empty() {
+        let msg = "缺少构建请求校验摘要 (--request-sha256)，拒绝提权执行。".to_string();
+        if let Some(ref c) = client {
+            c.send(&BuildEvent::Done {
+                code: 1,
+                ok: false,
+                outputs: Vec::new(),
+                error: Some(msg),
+            });
+        }
+        let _ = std::fs::remove_file(&req_file);
+        return 1;
+    }
+
     let raw = match std::fs::read_to_string(&req_file) {
         Ok(s) => s,
         Err(e) => {
@@ -159,7 +218,11 @@ pub fn run_elevated_worker_entry() -> i32 {
     };
     let _ = std::fs::remove_file(&req_file);
 
-    let req: BuildRequest = match serde_json::from_str(&raw) {
+    let req = match validate_and_parse_worker_request(
+        &raw,
+        req_sha256.as_deref(),
+        expected_root.as_deref(),
+    ) {
         Ok(r) => r,
         Err(e) => {
             if let Some(ref c) = client {
@@ -167,7 +230,7 @@ pub fn run_elevated_worker_entry() -> i32 {
                     code: 1,
                     ok: false,
                     outputs: Vec::new(),
-                    error: Some(format!("解析构建请求 JSON 失败: {e}")),
+                    error: Some(e),
                 });
             }
             return 1;
@@ -692,25 +755,14 @@ fn preview_outdate_dialog(
     let expanded_title = expand_workflow_template(&title, &tpl_vars);
     let expanded_message = expand_workflow_template(&message, &tpl_vars);
     let website_val = website.unwrap_or_default();
+    let ps_exe = windsys_core::tools::system32_powershell();
+    let script_arg = strip_win_verbatim_prefix(&script);
+    let expire_arg = expire_days.max(0).to_string();
+    let countdown_arg = countdown_seconds.max(0).to_string();
 
-    let cmd_str = format!(
-        "& {} -Preview -Mode {} -ExpireDays {} -FixedDate {} -Title {} -Message {} -ActionUrl {} -ActionButtonText {} -CountdownSeconds {} -Code {} -Version {} -Website {}",
-        ps_quote(&strip_win_verbatim_prefix(&script)),
-        ps_quote(&mode),
-        expire_days.max(0),
-        ps_quote(&fixed_date),
-        ps_quote(&expanded_title),
-        ps_quote(&expanded_message),
-        ps_quote(&action_url),
-        ps_quote(&action_button_text),
-        countdown_seconds.max(0),
-        ps_quote(&expanded_code),
-        ps_quote(&expanded_version),
-        ps_quote(&website_val),
-    );
     std::thread::spawn(move || {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("powershell.exe")
+        let _ = std::process::Command::new(ps_exe)
             .creation_flags(0x0800_0000)
             .args([
                 "-NoProfile",
@@ -718,8 +770,31 @@ fn preview_outdate_dialog(
                 "Bypass",
                 "-WindowStyle",
                 "Hidden",
-                "-Command",
-                &cmd_str,
+                "-File",
+                &script_arg,
+                "-Preview",
+                "-Mode",
+                &mode,
+                "-ExpireDays",
+                &expire_arg,
+                "-FixedDate",
+                &fixed_date,
+                "-Title",
+                &expanded_title,
+                "-Message",
+                &expanded_message,
+                "-ActionUrl",
+                &action_url,
+                "-ActionButtonText",
+                &action_button_text,
+                "-CountdownSeconds",
+                &countdown_arg,
+                "-Code",
+                &expanded_code,
+                "-Version",
+                &expanded_version,
+                "-Website",
+                &website_val,
             ])
             .status();
     });
@@ -1010,16 +1085,13 @@ fn launch_elevated_build(
         (src_clean, String::new(), String::new())
     };
 
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let run_id = format!("build-{}-{nanos}", std::process::id());
+    let run_id = windsys_core::ipc::generate_random_run_id("build");
     let tid = task_id.unwrap_or_else(|| run_id.clone());
     let resolved_out = resolve_output_dir_for_root(&output_dir, &root);
+    let canonical_root = strip_win_verbatim_prefix(&root.canonicalize().unwrap_or_else(|_| root.clone()));
 
     let req = BuildRequest {
-        repo_root: strip_win_verbatim_prefix(&root),
+        repo_root: canonical_root.clone(),
         profile: clean_profile,
         iso_path: iso_arg,
         mounted_drive: drv_arg,
@@ -1037,6 +1109,7 @@ fn launch_elevated_build(
     std::fs::create_dir_all(&req_dir).map_err(|e| e.to_string())?;
     let req_path = req_dir.join(format!("_build_req_{run_id}.json"));
     let req_json = serde_json::to_string(&req).map_err(|e| e.to_string())?;
+    let req_sha256 = windsys_core::ipc::sha256_hex(req_json.as_bytes());
     std::fs::write(&req_path, req_json.as_bytes())
         .map_err(|e| format!("写入构建请求失败: {e}"))?;
 
@@ -1056,9 +1129,11 @@ fn launch_elevated_build(
             e.to_string()
         })?;
         let worker_args = format!(
-            "--elevated-build --pipe {} --request {}",
+            "--elevated-build --pipe {} --request {} --request-sha256 {} --expected-root {}",
             quote_win32_arg(&pipe_name),
-            quote_win32_arg(&strip_win_verbatim_prefix(&req_path))
+            quote_win32_arg(&strip_win_verbatim_prefix(&req_path)),
+            quote_win32_arg(&req_sha256),
+            quote_win32_arg(&canonical_root),
         );
 
         if let Err(e) = launch_elevated_executable(&current_exe, &worker_args, &root, true) {
@@ -1324,5 +1399,39 @@ mod tests {
         );
         // Drive root output dir must NOT produce dangling trailing backslash inside quotes
         assert_eq!(quote_win32_arg(r"D:\"), r"D:\");
+    }
+
+    #[test]
+    fn worker_request_validation_blocks_tampering_and_root_redirect() {
+        let valid_req = BuildRequest {
+            repo_root: r"D:\WindsysForYou".into(),
+            profile: "pro-standard".into(),
+            iso_path: String::new(),
+            mounted_drive: String::new(),
+            wim_path: String::new(),
+            output_dir: r"D:\Out".into(),
+            work_dir: String::new(),
+            dry_run: true,
+            keep_work_dir: false,
+            no_profile_sidecar: false,
+            no_embed_profile: false,
+            run_id: Some("build-test".into()),
+        };
+        let raw = serde_json::to_string(&valid_req).unwrap();
+        let digest = windsys_core::ipc::sha256_hex(raw.as_bytes());
+
+        assert!(validate_and_parse_worker_request(&raw, Some(&digest), Some(r"D:\WindsysForYou")).is_ok());
+
+        // Tampered JSON must fail SHA-256 check
+        let tampered = raw.replace(r"D:\\WindsysForYou", r"C:\\Evil");
+        assert_ne!(tampered, raw);
+        assert!(validate_and_parse_worker_request(&tampered, Some(&digest), Some(r"D:\WindsysForYou")).is_err());
+
+        // Re-hashed JSON with redirected repo_root must still fail expected-root check
+        let evil_digest = windsys_core::ipc::sha256_hex(tampered.as_bytes());
+        assert!(validate_and_parse_worker_request(&tampered, Some(&evil_digest), Some(r"D:\WindsysForYou")).is_err());
+
+        // Empty digest rejected
+        assert!(validate_and_parse_worker_request(&raw, Some(""), None).is_err());
     }
 }

@@ -83,7 +83,19 @@ pub struct TaskDoneEvent {
 }
 
 pub fn ps_quote(val: &str) -> String {
-    format!("'{}'", val.replace('\'', "''"))
+    let mut out = String::with_capacity(val.len() + 2);
+    out.push('\'');
+    for ch in val.chars() {
+        match ch {
+            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
+                out.push(ch);
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 pub fn reveal_path_in_explorer(raw_path: &str) -> Result<(), String> {
@@ -109,25 +121,25 @@ pub fn send_windows_toast(title: &str, body: &str) {
     let t = title.to_string();
     let b = body.to_string();
     std::thread::spawn(move || {
-        let script = format!(
-            "$t = {}; $b = {}; \
-             try {{ \
-               [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
-               [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
-               $escT = [System.Security.SecurityElement]::Escape($t); \
-               $escB = [System.Security.SecurityElement]::Escape($b); \
-               $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
-               $xml.LoadXml(\"<toast><visual><binding template='ToastGeneric'><text>$escT</text><text>$escB</text></binding></visual></toast>\"); \
-               $toast = New-Object Windows.UI.Notifications.ToastNotification $xml; \
-               $appId = '{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
-               [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast); \
-             }} catch {{ }}",
-            ps_quote(&t),
-            ps_quote(&b)
+        let script = concat!(
+            "$t = [string]$env:WS_TOAST_TITLE; $b = [string]$env:WS_TOAST_BODY; ",
+            "try { ",
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; ",
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; ",
+            "$escT = [System.Security.SecurityElement]::Escape($t); ",
+            "$escB = [System.Security.SecurityElement]::Escape($b); ",
+            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; ",
+            "$xml.LoadXml(\"<toast><visual><binding template='ToastGeneric'><text>$escT</text><text>$escB</text></binding></visual></toast>\"); ",
+            "$toast = New-Object Windows.UI.Notifications.ToastNotification $xml; ",
+            "$appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; ",
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast); ",
+            "} catch { }"
         );
-        let _ = Command::new("powershell.exe")
+        let _ = Command::new(windsys_core::tools::system32_powershell())
             .creation_flags(CREATE_NO_WINDOW)
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .env("WS_TOAST_TITLE", &t)
+            .env("WS_TOAST_BODY", &b)
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
@@ -153,8 +165,10 @@ mod tests {
     }
 
     #[test]
-    fn ps_quote_wraps_and_escapes_ascii_single_quote() {
+    fn ps_quote_wraps_and_escapes_ascii_and_unicode_single_quotes() {
         assert_eq!(ps_quote("hello"), "'hello'");
         assert_eq!(ps_quote("it's"), "'it''s'");
+        assert_eq!(ps_quote("a\u{2018}b\u{2019}c"), "'a\u{2018}\u{2018}b\u{2019}\u{2019}c'");
+        assert_eq!(ps_quote("\u{201A}\u{201B}"), "'\u{201A}\u{201A}\u{201B}\u{201B}'");
     }
 }

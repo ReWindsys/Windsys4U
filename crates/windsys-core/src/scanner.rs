@@ -104,15 +104,13 @@ impl Drop for IsoMountGuard {
                 let _ = iso_path;
             }
             MountBackend::PowerShell { iso_path } => {
-                let p = strip_win_verbatim_prefix(&iso_path).replace('\'', "''");
-                let _ = silent_command("powershell.exe")
+                let p = strip_win_verbatim_prefix(&iso_path);
+                let _ = silent_command(crate::tools::system32_powershell())
+                    .env("WS_ISO_PATH", &p)
                     .args([
                         "-NoProfile",
                         "-Command",
-                        &format!(
-                            "Dismount-DiskImage -ImagePath '{}' -ErrorAction SilentlyContinue | Out-Null",
-                            p
-                        ),
+                        "Dismount-DiskImage -ImagePath $env:WS_ISO_PATH -ErrorAction SilentlyContinue | Out-Null",
                     ])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
@@ -308,23 +306,23 @@ fn mount_iso_via_vhd_api(iso_path: &Path) -> Result<IsoMountGuard, String> {
 
 fn mount_iso_via_powershell_fallback(iso_path: &Path) -> Result<IsoMountGuard, String> {
     let abs = strip_win_verbatim_prefix(iso_path);
-    let escaped = abs.replace('\'', "''");
-    let script = format!(
-        "$p = '{escaped}'; \
-         $did = $false; \
-         $img = Get-DiskImage -ImagePath $p -ErrorAction SilentlyContinue; \
-         if (-not ($img -and $img.Attached)) {{ Mount-DiskImage -ImagePath $p -PassThru | Out-Null; $did = $true }}; \
-         $dl = $null; \
-         for ($i = 0; $i -lt 16; $i++) {{ \
-           $v = Get-DiskImage -ImagePath $p -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue | Where-Object {{ $_.DriveLetter }} | Select-Object -First 1; \
-           if ($v -and $v.DriveLetter) {{ $dl = [string]$v.DriveLetter; break }}; \
-           Start-Sleep -Milliseconds 250; \
-         }}; \
-         if (-not $dl) {{ throw 'NO_DRIVE_LETTER' }}; \
-         Write-Output \"$did|$dl\""
+    let script = concat!(
+        "$p = [string]$env:WS_ISO_PATH; ",
+        "$did = $false; ",
+        "$img = Get-DiskImage -ImagePath $p -ErrorAction SilentlyContinue; ",
+        "if (-not ($img -and $img.Attached)) { Mount-DiskImage -ImagePath $p -PassThru | Out-Null; $did = $true }; ",
+        "$dl = $null; ",
+        "for ($i = 0; $i -lt 16; $i++) { ",
+        "$v = Get-DiskImage -ImagePath $p -ErrorAction SilentlyContinue | Get-Volume -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | Select-Object -First 1; ",
+        "if ($v -and $v.DriveLetter) { $dl = [string]$v.DriveLetter; break }; ",
+        "Start-Sleep -Milliseconds 250; ",
+        "}; ",
+        "if (-not $dl) { throw 'NO_DRIVE_LETTER' }; ",
+        "Write-Output \"$did|$dl\""
     );
-    let out = silent_command("powershell.exe")
-        .args(["-NoProfile", "-Command", &script])
+    let out = silent_command(crate::tools::system32_powershell())
+        .env("WS_ISO_PATH", &abs)
+        .args(["-NoProfile", "-Command", script])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()

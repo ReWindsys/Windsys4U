@@ -1959,13 +1959,15 @@ fn extract_zip_builtin(
         return extract_archive_7z(sz, zip_path, dest_dir);
     }
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
-    let zp = strip_win_verbatim_prefix(zip_path).replace('\'', "''");
-    let dp = strip_win_verbatim_prefix(dest_dir).replace('\'', "''");
-    let out = silent_command("powershell.exe")
+    let zp = strip_win_verbatim_prefix(zip_path);
+    let dp = strip_win_verbatim_prefix(dest_dir);
+    let out = silent_command(crate::tools::system32_powershell())
+        .env("WS_ZIP_SRC", &zp)
+        .env("WS_ZIP_DST", &dp)
         .args([
             "-NoProfile",
             "-Command",
-            &format!("Expand-Archive -LiteralPath '{zp}' -DestinationPath '{dp}' -Force"),
+            "Expand-Archive -LiteralPath $env:WS_ZIP_SRC -DestinationPath $env:WS_ZIP_DST -Force",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
