@@ -60,3 +60,64 @@ pub struct UpdatePacksOptions {
     pub skip_download: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum UpdateEvent {
+    CheckItem {
+        item: SoftwareUpdateItem,
+    },
+    CheckSummary {
+        total: usize,
+        updatable: usize,
+        up_to_date: usize,
+        cannot_update: usize,
+    },
+    UpdateStart {
+        kind: String,
+        id: String,
+        name: String,
+    },
+    UpdateOk {
+        kind: String,
+        id: String,
+        detail: String,
+    },
+    UpdateFail {
+        kind: String,
+        id: String,
+        error: String,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_event_serializes_tagged_snake_case_variants() {
+        let ev_start = serde_json::to_value(UpdateEvent::UpdateStart {
+            kind: "pack".into(),
+            id: "7zip".into(),
+            name: "7-Zip".into(),
+        })
+        .unwrap();
+        assert_eq!(ev_start["type"], "update_start");
+        assert_eq!(ev_start["kind"], "pack");
+        assert_eq!(ev_start["id"], "7zip");
+        assert_eq!(ev_start["name"], "7-Zip");
+
+        let ev_sum = serde_json::to_value(UpdateEvent::CheckSummary {
+            total: 10,
+            updatable: 2,
+            up_to_date: 7,
+            cannot_update: 1,
+        })
+        .unwrap();
+        assert_eq!(ev_sum["type"], "check_summary");
+        assert_eq!(ev_sum["total"], 10);
+        assert_eq!(ev_sum["updatable"], 2);
+        assert_eq!(ev_sum["up_to_date"], 7);
+        assert_eq!(ev_sum["cannot_update"], 1);
+    }
+}
+

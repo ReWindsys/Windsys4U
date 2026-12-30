@@ -82,6 +82,13 @@ pub struct TaskDoneEvent {
     pub cancelled: bool,
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUpdateEvent {
+    pub task_id: String,
+    pub event: windsys_core::pack_manager::UpdateEvent,
+}
+
 pub fn ps_quote(val: &str) -> String {
     let mut out = String::with_capacity(val.len() + 2);
     out.push('\'');
@@ -170,5 +177,23 @@ mod tests {
         assert_eq!(ps_quote("it's"), "'it''s'");
         assert_eq!(ps_quote("a\u{2018}b\u{2019}c"), "'a\u{2018}\u{2018}b\u{2019}\u{2019}c'");
         assert_eq!(ps_quote("\u{201A}\u{201B}"), "'\u{201A}\u{201A}\u{201B}\u{201B}'");
+    }
+
+    #[test]
+    fn task_update_event_serializes_camel_case_envelope() {
+        let ev = TaskUpdateEvent {
+            task_id: "update_packs-1".into(),
+            event: windsys_core::pack_manager::UpdateEvent::UpdateOk {
+                kind: "pack".into(),
+                id: "7zip".into(),
+                detail: "7Zip-2606_X64_Pack.7z".into(),
+            },
+        };
+        let v = serde_json::to_value(&ev).unwrap();
+        assert_eq!(v["taskId"], "update_packs-1");
+        assert_eq!(v["event"]["type"], "update_ok");
+        assert_eq!(v["event"]["kind"], "pack");
+        assert_eq!(v["event"]["id"], "7zip");
+        assert_eq!(v["event"]["detail"], "7Zip-2606_X64_Pack.7z");
     }
 }

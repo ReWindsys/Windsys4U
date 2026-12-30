@@ -3,7 +3,7 @@ mod workspace;
 
 use runner::{
     reveal_path_in_explorer, send_windows_toast, TaskCancelHandle, TaskDoneEvent, TaskLogEvent,
-    TaskRegistry,
+    TaskRegistry, TaskUpdateEvent,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -23,9 +23,9 @@ use windsys_core::importer::{
 #[cfg(windows)]
 use windsys_core::ipc::{launch_elevated_executable, PipeServer, WorkerPipeClient};
 use windsys_core::pack_manager::{
-    check_app_update_async, check_updates_async, import_local_tool_binary,
-    replace_core_pack_from_file, replace_toolbox_tool_from_file, run_update_packs_async,
-    AppUpdateInfo, UpdatePacksOptions, UpdateTarget,
+    check_app_update_async, check_updates_async, check_updates_with_events_async,
+    import_local_tool_binary, replace_core_pack_from_file, replace_toolbox_tool_from_file,
+    run_update_packs_with_events_async, AppUpdateInfo, UpdatePacksOptions, UpdateTarget,
 };
 use windsys_core::progress::BuildEvent;
 use windsys_core::scanner::scan_source_image_appx as core_scan_appx;
@@ -942,13 +942,22 @@ fn run_workflow_task(
                         },
                     );
                 };
+                let emit_update = |event: windsys_core::pack_manager::UpdateEvent| {
+                    let _ = app.emit(
+                        "update-event",
+                        TaskUpdateEvent {
+                            task_id: task_id.clone(),
+                            event,
+                        },
+                    );
+                };
 
                 emit_log("system", &format!("> [windsys-core] 启动原生任务: {action}"));
 
                 let res = match action.as_str() {
                     "check_updates" => {
                         let safe_scope = scope.unwrap_or_else(|| "All".into());
-                        check_updates_async(
+                        check_updates_with_events_async(
                             &root,
                             &safe_scope,
                             &only_vec,
@@ -957,6 +966,7 @@ fn run_workflow_task(
                             true,
                             Arc::clone(&cancel),
                             emit_log,
+                            emit_update,
                         )
                         .await
                         .map(|_| ())
@@ -969,7 +979,14 @@ fn run_workflow_task(
                             force: false,
                             skip_download: true,
                         };
-                        run_update_packs_async(&root, &opts, Arc::clone(&cancel), emit_log).await
+                        run_update_packs_with_events_async(
+                            &root,
+                            &opts,
+                            Arc::clone(&cancel),
+                            emit_log,
+                            emit_update,
+                        )
+                        .await
                     }
                     "update_tools" => {
                         let opts = UpdatePacksOptions {
@@ -979,7 +996,14 @@ fn run_workflow_task(
                             force: false,
                             skip_download: false,
                         };
-                        run_update_packs_async(&root, &opts, Arc::clone(&cancel), emit_log).await
+                        run_update_packs_with_events_async(
+                            &root,
+                            &opts,
+                            Arc::clone(&cancel),
+                            emit_log,
+                            emit_update,
+                        )
+                        .await
                     }
                     "update_packs" => {
                         let opts = UpdatePacksOptions {
@@ -989,7 +1013,14 @@ fn run_workflow_task(
                             force: false,
                             skip_download: false,
                         };
-                        run_update_packs_async(&root, &opts, Arc::clone(&cancel), emit_log).await
+                        run_update_packs_with_events_async(
+                            &root,
+                            &opts,
+                            Arc::clone(&cancel),
+                            emit_log,
+                            emit_update,
+                        )
+                        .await
                     }
                     "update_toolbox" => {
                         let opts = UpdatePacksOptions {
@@ -999,7 +1030,14 @@ fn run_workflow_task(
                             force: false,
                             skip_download: false,
                         };
-                        run_update_packs_async(&root, &opts, Arc::clone(&cancel), emit_log).await
+                        run_update_packs_with_events_async(
+                            &root,
+                            &opts,
+                            Arc::clone(&cancel),
+                            emit_log,
+                            emit_update,
+                        )
+                        .await
                     }
                     "update_all" => {
                         let opts = UpdatePacksOptions {
@@ -1009,7 +1047,14 @@ fn run_workflow_task(
                             force: false,
                             skip_download: false,
                         };
-                        run_update_packs_async(&root, &opts, Arc::clone(&cancel), emit_log).await
+                        run_update_packs_with_events_async(
+                            &root,
+                            &opts,
+                            Arc::clone(&cancel),
+                            emit_log,
+                            emit_update,
+                        )
+                        .await
                     }
                     _ => unreachable!(),
                 };

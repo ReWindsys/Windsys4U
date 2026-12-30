@@ -61,10 +61,39 @@ pub async fn run_update_packs_async<F>(
     repo_root: &Path,
     opts: &UpdatePacksOptions,
     cancel: Arc<AtomicBool>,
-    mut on_log: F,
+    on_log: F,
 ) -> Result<(), String>
 where
     F: FnMut(&str, &str),
+{
+    run_update_packs_inner_async(repo_root, opts, true, cancel, on_log, |_| {}).await
+}
+
+pub async fn run_update_packs_with_events_async<F, E>(
+    repo_root: &Path,
+    opts: &UpdatePacksOptions,
+    cancel: Arc<AtomicBool>,
+    on_log: F,
+    on_update_event: E,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str),
+    E: FnMut(UpdateEvent),
+{
+    run_update_packs_inner_async(repo_root, opts, false, cancel, on_log, on_update_event).await
+}
+
+async fn run_update_packs_inner_async<F, E>(
+    repo_root: &Path,
+    opts: &UpdatePacksOptions,
+    emit_legacy_markers: bool,
+    cancel: Arc<AtomicBool>,
+    mut on_log: F,
+    mut on_update_event: E,
+) -> Result<(), String>
+where
+    F: FnMut(&str, &str),
+    E: FnMut(UpdateEvent),
 {
     let mut tools = crate::tools::find_workflow_tools(repo_root);
     let downloads_dir = repo_root.join("downloads");
@@ -195,7 +224,14 @@ where
 
                 file_name = crate::encoding::sanitize_safe_filename(&file_name)?;
                 let mut dl_path = downloads_dir.join(&file_name);
-                on_log("stdout", &format!("[UPDATE_START] pack:{id}|{name}"));
+                on_update_event(UpdateEvent::UpdateStart {
+                    kind: "pack".into(),
+                    id: id.to_string(),
+                    name: name.to_string(),
+                });
+                if emit_legacy_markers {
+                    on_log("stdout", &format!("[UPDATE_START] pack:{id}|{name}"));
+                }
                 on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ({tag_label})..."));
 
                 if let Err(primary_err) = http_download_file(
@@ -311,7 +347,14 @@ where
                 }
                 set_pack_version_entry(repo_root, id, entry)?;
                 on_log("stdout", &format!("  OK [{id}] -> {out_name}"));
-                on_log("stdout", &format!("[UPDATE_OK] pack:{id}|{out_name}"));
+                on_update_event(UpdateEvent::UpdateOk {
+                    kind: "pack".into(),
+                    id: id.to_string(),
+                    detail: out_name.clone(),
+                });
+                if emit_legacy_markers {
+                    on_log("stdout", &format!("[UPDATE_OK] pack:{id}|{out_name}"));
+                }
                 Ok::<(), String>(())
             }
             .await;
@@ -325,7 +368,14 @@ where
                 fail_count += 1;
                 let one_line = e.replace(['\r', '\n'], " ");
                 on_log("stderr", &format!("  FAILED [{id}]: {one_line}"));
-                on_log("stdout", &format!("[UPDATE_FAIL] pack:{id}|{one_line}"));
+                on_update_event(UpdateEvent::UpdateFail {
+                    kind: "pack".into(),
+                    id: id.to_string(),
+                    error: one_line.clone(),
+                });
+                if emit_legacy_markers {
+                    on_log("stdout", &format!("[UPDATE_FAIL] pack:{id}|{one_line}"));
+                }
             }
         }
     }
@@ -454,7 +504,14 @@ where
                     }
                     file_name = crate::encoding::sanitize_safe_filename(&file_name)?;
                     let mut dl_path = downloads_dir.join(format!("tb_{id}_{file_name}"));
-                    on_log("stdout", &format!("[UPDATE_START] toolbox:{id}|{name}"));
+                    on_update_event(UpdateEvent::UpdateStart {
+                        kind: "toolbox".into(),
+                        id: id.to_string(),
+                        name: name.to_string(),
+                    });
+                    if emit_legacy_markers {
+                        on_log("stdout", &format!("[UPDATE_START] toolbox:{id}|{name}"));
+                    }
                     on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ..."));
                     if let Err(dl_err) = http_download_file(
                         &client,
@@ -558,7 +615,14 @@ where
                     }
                     set_toolbox_version_entry(repo_root, id, entry)?;
                     on_log("stdout", &format!("  OK [{id}] updated in cache."));
-                    on_log("stdout", &format!("[UPDATE_OK] toolbox:{id}|{file_name}"));
+                    on_update_event(UpdateEvent::UpdateOk {
+                        kind: "toolbox".into(),
+                        id: id.to_string(),
+                        detail: file_name.clone(),
+                    });
+                    if emit_legacy_markers {
+                        on_log("stdout", &format!("[UPDATE_OK] toolbox:{id}|{file_name}"));
+                    }
                     Ok::<(), String>(())
                 }
                 .await;
@@ -575,7 +639,14 @@ where
                         fail_count += 1;
                         let one_line = e.replace(['\r', '\n'], " ");
                         on_log("stderr", &format!("  [{id}] update failed ({one_line}); keeping existing cache or local copy."));
-                        on_log("stdout", &format!("[UPDATE_FAIL] toolbox:{id}|{one_line}"));
+                        on_update_event(UpdateEvent::UpdateFail {
+                            kind: "toolbox".into(),
+                            id: id.to_string(),
+                            error: one_line.clone(),
+                        });
+                        if emit_legacy_markers {
+                            on_log("stdout", &format!("[UPDATE_FAIL] toolbox:{id}|{one_line}"));
+                        }
                     }
                 }
             }

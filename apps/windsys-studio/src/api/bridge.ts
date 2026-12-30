@@ -16,6 +16,7 @@ import type {
   StudioPrefs,
   TaskDoneEvent,
   TaskLogEvent,
+  TaskUpdateEvent,
   ThemeMode,
 } from '../types';
 
@@ -209,6 +210,8 @@ export const studioApi = {
     listen<BuildProgressSnapshot>('build-progress', (ev) => cb(ev.payload)),
   onTaskLog: (cb: (e: TaskLogEvent) => void): Promise<UnlistenFn> =>
     listen<TaskLogEvent>('task-log', (ev) => cb(ev.payload)),
+  onUpdateEvent: (cb: (e: TaskUpdateEvent) => void): Promise<UnlistenFn> =>
+    listen<TaskUpdateEvent>('update-event', (ev) => cb(ev.payload)),
   onTaskDone: (cb: (e: TaskDoneEvent) => void): Promise<UnlistenFn> =>
     listen<TaskDoneEvent>('task-done', (ev) => cb(ev.payload)),
   pickFile: async (title: string, extensions?: string[]): Promise<string | null> => {

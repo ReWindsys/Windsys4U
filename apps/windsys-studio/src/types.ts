@@ -352,6 +352,24 @@ export interface ImportInspection {
   SuggestedNoWait?: boolean;
 }
 
+export type UpdateEvent =
+  | { type: 'check_item'; item: SoftwareUpdateItem }
+  | {
+      type: 'check_summary';
+      total: number;
+      updatable: number;
+      up_to_date: number;
+      cannot_update: number;
+    }
+  | { type: 'update_start'; kind: 'pack' | 'toolbox' | string; id: string; name: string }
+  | { type: 'update_ok'; kind: 'pack' | 'toolbox' | string; id: string; detail: string }
+  | { type: 'update_fail'; kind: 'pack' | 'toolbox' | string; id: string; error: string };
+
+export interface TaskUpdateEvent {
+  taskId: string;
+  event: UpdateEvent;
+}
+
 export interface TaskLogEvent {
   taskId: string;
   stream: 'stdout' | 'stderr' | 'system';

@@ -543,6 +543,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     if (!isTauri) return;
     let disposed = false;
     let unLog: (() => void) | undefined;
+    let unUpdate: (() => void) | undefined;
     let unDone: (() => void) | undefined;
     let unProg: (() => void) | undefined;
 
@@ -557,35 +558,29 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {});
 
     studioApi
-      .onTaskLog((ev) => {
+      .onUpdateEvent((ev) => {
         if (disposed) return;
-        const lineText = ev.line;
-
-        // Parse live streaming markers for check_updates and update_packs/update_toolbox
-        if (lineText.startsWith('[CHECK_ITEM] ')) {
-          try {
-            const parsed = JSON.parse(lineText.slice(13)) as SoftwareUpdateItem;
+        const payload = ev.event;
+        switch (payload.type) {
+          case 'check_item': {
+            const parsed = payload.item;
             const key = `${parsed.kind}:${parsed.id}`;
             if (!checkItemsAccRef.current[ev.taskId]) checkItemsAccRef.current[ev.taskId] = [];
             checkItemsAccRef.current[ev.taskId].push(parsed);
             setUpdateStatusMap((prev) => ({ ...prev, [key]: parsed }));
-          } catch {
-            // Ignore malformed line
+            break;
           }
-        } else if (lineText.startsWith('[UPDATE_START] ')) {
-          const m = lineText.match(/^\[UPDATE_START\]\s+(pack|toolbox):([^|]+)\|/);
-          if (m) {
-            const key = `${m[1]}:${m[2].trim()}`;
+          case 'update_start': {
+            const key = `${payload.kind}:${payload.id}`;
             setUpdateCenter((prev) =>
               prev.updatingTaskId === ev.taskId ? { ...prev, currentKey: key } : prev
             );
+            break;
           }
-        } else if (lineText.startsWith('[UPDATE_OK] ')) {
-          const m = lineText.match(/^\[UPDATE_OK\]\s+(pack|toolbox):([^|]+)\|(.*)$/);
-          if (m) {
-            const kind = m[1] as 'pack' | 'toolbox';
-            const id = m[2].trim();
-            const detail = m[3].trim();
+          case 'update_ok': {
+            const kind = payload.kind as 'pack' | 'toolbox';
+            const id = payload.id;
+            const detail = payload.detail;
             const key = `${kind}:${id}`;
             if (!updateOkAccRef.current[ev.taskId]) updateOkAccRef.current[ev.taskId] = [];
             updateOkAccRef.current[ev.taskId].push({ kind, id, detail });
@@ -611,13 +606,12 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
               );
               return { ...prev, updatedKeys: nextUpdated, failedMap: nextFailed, items: nextItems };
             });
+            break;
           }
-        } else if (lineText.startsWith('[UPDATE_FAIL] ')) {
-          const m = lineText.match(/^\[UPDATE_FAIL\]\s+(pack|toolbox):([^|]+)\|(.*)$/);
-          if (m) {
-            const kind = m[1] as 'pack' | 'toolbox';
-            const id = m[2].trim();
-            const err = m[3].trim();
+          case 'update_fail': {
+            const kind = payload.kind as 'pack' | 'toolbox';
+            const id = payload.id;
+            const err = payload.error;
             const key = `${kind}:${id}`;
             if (!updateFailAccRef.current[ev.taskId]) updateFailAccRef.current[ev.taskId] = [];
             updateFailAccRef.current[ev.taskId].push({ kind, id, error: err });
@@ -640,24 +634,32 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
                 items: nextItems,
               };
             });
+            break;
           }
+          case 'check_summary':
+            break;
         }
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unUpdate = fn;
+      })
+      .catch(() => {});
 
-        const isMachineCheckLine =
-          lineText.startsWith('[CHECK_ITEM] ') || lineText.startsWith('[CHECK_SUMMARY] ');
-        if (!isMachineCheckLine) {
-          setTasks((prev) =>
-            prev.map((t) =>
-              t.id === ev.taskId
-                ? {
-                    ...t,
-                    lastLine: ev.line,
-                    lines: [...t.lines.slice(-2500), { stream: ev.stream, line: ev.line, ts: Date.now() }],
-                  }
-                : t
-            )
-          );
-        }
+    studioApi
+      .onTaskLog((ev) => {
+        if (disposed) return;
+        setTasks((prev) =>
+          prev.map((t) =>
+            t.id === ev.taskId
+              ? {
+                  ...t,
+                  lastLine: ev.line,
+                  lines: [...t.lines.slice(-2500), { stream: ev.stream, line: ev.line, ts: Date.now() }],
+                }
+              : t
+          )
+        );
       })
       .then((fn) => {
         if (disposed) fn();
@@ -785,36 +787,6 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           await reloadCatalog().catch(() => {});
           notify(`${finishedLabel} 已中止`, 'warning');
           return;
-        }
-
-        const seenOk = new Set(parsedOkKeys.map((x) => `${x.kind}:${x.id}`));
-        const seenFail = new Set(parsedFailKeys.map((x) => `${x.kind}:${x.id}`));
-        for (const ln of snapshotTask?.lines || []) {
-          const okMatch = ln.line.match(/^\[UPDATE_OK\]\s+(pack|toolbox):([^|]+)\|(.*)$/);
-          if (okMatch) {
-            const key = `${okMatch[1]}:${okMatch[2].trim()}`;
-            if (!seenOk.has(key)) {
-              seenOk.add(key);
-              parsedOkKeys.push({
-                kind: okMatch[1] as 'pack' | 'toolbox',
-                id: okMatch[2].trim(),
-                detail: okMatch[3].trim(),
-              });
-            }
-            continue;
-          }
-          const failMatch = ln.line.match(/^\[UPDATE_FAIL\]\s+(pack|toolbox):([^|]+)\|(.*)$/);
-          if (failMatch) {
-            const key = `${failMatch[1]}:${failMatch[2].trim()}`;
-            if (!seenFail.has(key)) {
-              seenFail.add(key);
-              parsedFailKeys.push({
-                kind: failMatch[1] as 'pack' | 'toolbox',
-                id: failMatch[2].trim(),
-                error: failMatch[3].trim(),
-              });
-            }
-          }
         }
 
         if (isCenterTask && parsedFailKeys.length > 0) {
@@ -955,6 +927,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     return () => {
       disposed = true;
       unLog?.();
+      unUpdate?.();
       unDone?.();
       unProg?.();
     };

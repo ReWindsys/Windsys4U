@@ -64,10 +64,72 @@ pub async fn check_updates_async<F>(
     proxy: Option<&str>,
     emit_stream: bool,
     cancel: Arc<AtomicBool>,
-    mut on_log: F,
+    on_log: F,
 ) -> Result<Value, String>
 where
     F: FnMut(&str, &str),
+{
+    check_updates_inner_async(
+        repo_root,
+        scope,
+        only,
+        enabled_packs,
+        proxy,
+        emit_stream,
+        true,
+        cancel,
+        on_log,
+        |_| {},
+    )
+    .await
+}
+
+pub async fn check_updates_with_events_async<F, E>(
+    repo_root: &Path,
+    scope: &str,
+    only: &[String],
+    enabled_packs: Option<&[String]>,
+    proxy: Option<&str>,
+    emit_stream: bool,
+    cancel: Arc<AtomicBool>,
+    on_log: F,
+    on_update_event: E,
+) -> Result<Value, String>
+where
+    F: FnMut(&str, &str),
+    E: FnMut(UpdateEvent),
+{
+    check_updates_inner_async(
+        repo_root,
+        scope,
+        only,
+        enabled_packs,
+        proxy,
+        emit_stream,
+        false,
+        cancel,
+        on_log,
+        on_update_event,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn check_updates_inner_async<F, E>(
+    repo_root: &Path,
+    scope: &str,
+    only: &[String],
+    enabled_packs: Option<&[String]>,
+    proxy: Option<&str>,
+    emit_stream: bool,
+    emit_legacy_markers: bool,
+    cancel: Arc<AtomicBool>,
+    mut on_log: F,
+    mut on_update_event: E,
+) -> Result<Value, String>
+where
+    F: FnMut(&str, &str),
+    E: FnMut(UpdateEvent),
 {
     if cancel.load(Ordering::Acquire) {
         return Err(CANCELLED_ERR_MSG.into());
@@ -395,8 +457,11 @@ where
             if let Some(it) = item_opt {
                 if emit_stream {
                     on_log("stdout", &format_check_item_log(&it));
-                    if let Ok(line) = serde_json::to_string(&it) {
-                        on_log("stdout", &format!("[CHECK_ITEM] {line}"));
+                    on_update_event(UpdateEvent::CheckItem { item: it.clone() });
+                    if emit_legacy_markers {
+                        if let Ok(line) = serde_json::to_string(&it) {
+                            on_log("stdout", &format!("[CHECK_ITEM] {line}"));
+                        }
                     }
                 }
                 items.push(it);
@@ -759,8 +824,11 @@ where
             if let Some(it) = item_opt {
                 if emit_stream {
                     on_log("stdout", &format_check_item_log(&it));
-                    if let Ok(line) = serde_json::to_string(&it) {
-                        on_log("stdout", &format!("[CHECK_ITEM] {line}"));
+                    on_update_event(UpdateEvent::CheckItem { item: it.clone() });
+                    if emit_legacy_markers {
+                        if let Ok(line) = serde_json::to_string(&it) {
+                            on_log("stdout", &format!("[CHECK_ITEM] {line}"));
+                        }
                     }
                 }
                 items.push(it);
@@ -799,8 +867,16 @@ where
                 items.len()
             ),
         );
-        if let Ok(s) = serde_json::to_string(&summary_obj) {
-            on_log("stdout", &format!("[CHECK_SUMMARY] {s}"));
+        on_update_event(UpdateEvent::CheckSummary {
+            total: items.len(),
+            updatable: avail_cnt,
+            up_to_date: latest_cnt,
+            cannot_update: cannot_cnt,
+        });
+        if emit_legacy_markers {
+            if let Ok(s) = serde_json::to_string(&summary_obj) {
+                on_log("stdout", &format!("[CHECK_SUMMARY] {s}"));
+            }
         }
     }
 
