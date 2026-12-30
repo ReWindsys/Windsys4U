@@ -241,33 +241,47 @@ if ($cliExe -and (Test-Path -LiteralPath $origEsd)) {
 }
 
 if ($cliExe) {
-    $tmpImp = Join-Path $RepoRoot 'work\_test_importer_cli'
+    $tmpImp = Join-Path $RepoRoot "work\_test_importer_cli_$PID"
+    $tmpImpWs = Join-Path $tmpImp 'ws'
     if (Test-Path -LiteralPath $tmpImp) { Remove-Item -Recurse -Force $tmpImp }
     New-Item -ItemType Directory -Path $tmpImp -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'catalog') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'assets\packs') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'assets\toolbox-custom') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'profiles') -Force | Out-Null
+    Copy-Item -Path (Join-Path $RepoRoot 'catalog\*.yaml') -Destination (Join-Path $tmpImpWs 'catalog') -Force
+    if ($7z) {
+        $szDir = Join-Path $tmpImpWs 'tools\7zip'
+        New-Item -ItemType Directory -Path $szDir -Force | Out-Null
+        $szParent = Split-Path -Parent $7z
+        Copy-Item -LiteralPath $7z -Destination (Join-Path $szDir '7z.exe') -Force
+        $szDll = Join-Path $szParent '7z.dll'
+        if (Test-Path -LiteralPath $szDll) { Copy-Item -LiteralPath $szDll -Destination (Join-Path $szDir '7z.dll') -Force }
+    }
     try {
         $dummyExe = Join-Path $tmpImp 'DemoTool.exe'
         [System.IO.File]::WriteAllBytes($dummyExe, [System.Text.Encoding]::ASCII.GetBytes('MZ' + (' ' * 64) + 'Inno Setup'))
-        $inspObj = ((& $cliExe --repo-root $RepoRoot import inspect --source $dummyExe --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $inspObj = ((& $cliExe --repo-root $tmpImpWs import inspect --source $dummyExe --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($inspObj.Kind -eq 'exe_inno' -and $inspObj.SuggestedMode -eq 'silent_install') 'windsys-cli import inspect detects Inno Setup signature'
 
-        $addSil = ((& $cliExe --repo-root $RepoRoot import add --source $dummyExe --mode silent_install --name TestInnoApp --id _ut_inno --silent-args /VERYSILENT --first-desktop --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $addSil = ((& $cliExe --repo-root $tmpImpWs import add --source $dummyExe --mode silent_install --name TestInnoApp --id _ut_inno --silent-args /VERYSILENT --first-desktop --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($addSil.Ok -eq $true -and (Test-Path -LiteralPath $addSil.Path)) 'windsys-cli import add creates silent_install WTDR.Pack'
         if ($7z) {
             $pkList = (& $7z l $addSil.Path) -join "`n"
             Assert-True ($pkList -match '_wfy_run\.cmd') 'Custom silent pack includes _wfy_run.cmd wrapper'
         }
-        $rmSil = ((& $cliExe --repo-root $RepoRoot import remove --id _ut_inno --kind pack --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $rmSil = ((& $cliExe --repo-root $tmpImpWs import remove --id _ut_inno --kind pack --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($rmSil.Ok -eq $true -and -not (Test-Path -LiteralPath $addSil.Path)) 'windsys-cli import remove cleans up silent pack'
 
         $tbCatBefore = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\toolbox-catalog.yaml'), [System.Text.Encoding]::UTF8)
-        $addPort = ((& $cliExe --repo-root $RepoRoot import add --source $dummyExe --mode portable_toolbox --name TestPortable --id _ut_port --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $addPort = ((& $cliExe --repo-root $tmpImpWs import add --source $dummyExe --mode portable_toolbox --name TestPortable --id _ut_port --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($addPort.Ok -eq $true -and (Test-Path -LiteralPath $addPort.Path)) 'windsys-cli import add copies portable tool to toolbox-custom'
         $tbCatAfter = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\toolbox-catalog.yaml'), [System.Text.Encoding]::UTF8)
         Assert-True ($tbCatBefore -eq $tbCatAfter) 'toolbox import does not dirty Git-tracked catalog\toolbox-catalog.yaml'
-        $invObj = ((& $cliExe --repo-root $RepoRoot import list --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $invObj = ((& $cliExe --repo-root $tmpImpWs import list --json) | Select-Object -Last 1) | ConvertFrom-Json
         $invHit = @($invObj.ToolboxItems | Where-Object { $_.id -eq $addPort.Id })
         Assert-True ($invHit.Count -eq 1 -and $invHit[0].targetSubDir -eq "Custom\$($addPort.Id)") 'toolbox overlay records single-backslash Custom\<id>'
-        $rmPort = ((& $cliExe --repo-root $RepoRoot import remove --id _ut_port --kind toolbox --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $rmPort = ((& $cliExe --repo-root $tmpImpWs import remove --id _ut_port --kind toolbox --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($rmPort.Ok -eq $true -and -not (Test-Path -LiteralPath $addPort.Path)) 'windsys-cli import remove cleans up portable tool'
     } finally {
         if (Test-Path -LiteralPath $tmpImp) { Remove-Item -Recurse -Force $tmpImp -ErrorAction SilentlyContinue }
@@ -492,11 +506,24 @@ Assert-True ($tmplRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'E
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow
 if ($cliExe -and $7z) {
-    $impTmp = Join-Path $env:TEMP "ws_cli_imp_$PID"
+    $impTmp = Join-Path $RepoRoot "work\_ws_cli_imp_$PID"
+    $impWs = Join-Path $impTmp 'ws'
     $packId = "wfytestpack$PID"
     $cmdId = "wfytestcmd$PID"
     try {
         if (Test-Path -LiteralPath $impTmp) { Remove-Item -LiteralPath $impTmp -Recurse -Force }
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'catalog') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'assets\packs') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'assets\toolbox-custom') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'profiles') -Force | Out-Null
+        Copy-Item -Path (Join-Path $RepoRoot 'catalog\*.yaml') -Destination (Join-Path $impWs 'catalog') -Force
+        $szDir8 = Join-Path $impWs 'tools\7zip'
+        New-Item -ItemType Directory -Path $szDir8 -Force | Out-Null
+        $szParent8 = Split-Path -Parent $7z
+        Copy-Item -LiteralPath $7z -Destination (Join-Path $szDir8 '7z.exe') -Force
+        $szDll8 = Join-Path $szParent8 '7z.dll'
+        if (Test-Path -LiteralPath $szDll8) { Copy-Item -LiteralPath $szDll8 -Destination (Join-Path $szDir8 '7z.dll') -Force }
+
         $stagePack = Join-Path $impTmp 'stage\@@Pack@@'
         New-Item -ItemType Directory -Path $stagePack -Force | Out-Null
         $gbk = [System.Text.Encoding]::GetEncoding(936)
@@ -507,30 +534,30 @@ if ($cliExe -and $7z) {
         & $7z a -t7z -mx=5 -y $samplePack '*' | Out-Null
         Pop-Location
 
-        $inspPackRaw = & $cliExe --repo-root $RepoRoot import inspect --source $samplePack --json
+        $inspPackRaw = & $cliExe --repo-root $impWs import inspect --source $samplePack --json
         $inspPack = ($inspPackRaw | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($inspPack.IsWtdrPack -eq $true -and $inspPack.SuggestedMode -eq 'import_wtdr_pack') 'CLI detects .Pack archive as WTDR.Pack'
 
-        & $cliExe --repo-root $RepoRoot import add --source $samplePack --mode import_wtdr_pack --name 'WfySmokePack' --id $packId --run-timing pack_default --json | Out-Null
-        Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack'))) 'CLI imports .Pack preserving extension'
+        & $cliExe --repo-root $impWs import add --source $samplePack --mode import_wtdr_pack --name 'WfySmokePack' --id $packId --run-timing pack_default --json | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $impWs 'assets\packs\WfySmokeTest.Pack'))) 'CLI imports .Pack preserving extension'
 
-        & $cliExe --repo-root $RepoRoot import remove --id $packId --kind pack --json | Out-Null
-        Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack'))) 'CLI removes real .Pack filename from assets/packs'
+        & $cliExe --repo-root $impWs import remove --id $packId --kind pack --json | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $impWs 'assets\packs\WfySmokeTest.Pack'))) 'CLI removes real .Pack filename from assets/packs'
 
         $sampleCmd = Join-Path $impTmp 'install.cmd'
         [System.IO.File]::WriteAllText($sampleCmd, "@echo off`r`necho TEST_MARKER`r`n", [System.Text.Encoding]::ASCII)
-        $inspCmdRaw = & $cliExe --repo-root $RepoRoot import inspect --source $sampleCmd --json
+        $inspCmdRaw = & $cliExe --repo-root $impWs import inspect --source $sampleCmd --json
         $inspCmd = ($inspCmdRaw | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($inspCmd.Kind -eq 'script_cmd' -and $inspCmd.SuggestedMode -eq 'silent_install') 'CLI inspects .cmd script for WTDR.Pack wrapping'
 
-        $addCmdRaw = & $cliExe --repo-root $RepoRoot import add --source $sampleCmd --mode silent_install --name 'WfySmokeCmd' --id $cmdId --run-timing deploy --hide-window true --no-wait false --json
+        $addCmdRaw = & $cliExe --repo-root $impWs import add --source $sampleCmd --mode silent_install --name 'WfySmokeCmd' --id $cmdId --run-timing deploy --hide-window true --no-wait false --json
         $addCmd = ($addCmdRaw | Select-Object -Last 1) | ConvertFrom-Json
-        $cmdPackPath = Join-Path $RepoRoot "assets\packs\$($addCmd.File)"
+        $cmdPackPath = Join-Path $impWs "assets\packs\$($addCmd.File)"
         Assert-True (Test-Path -LiteralPath $cmdPackPath) 'CLI wraps install.cmd into custom WTDR.Pack'
         $cmdEntries = (& $7z l -ba $cmdPackPath) -join "`n"
         Assert-True ($cmdEntries -match '_wfy_run\.cmd' -and $cmdEntries -match 'install\.cmd') 'Custom script pack preserves install.cmd alongside _wfy_run.cmd'
 
-        & $cliExe --repo-root $RepoRoot import remove --id $cmdId --kind pack --json | Out-Null
+        & $cliExe --repo-root $impWs import remove --id $cmdId --kind pack --json | Out-Null
         Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $cmdPackPath)) 'CLI removes custom script pack cleanly'
 
         $sampleVbs = Join-Path $impTmp 'blocked.vbs'
@@ -538,7 +565,7 @@ if ($cliExe -and $7z) {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            & $cliExe --repo-root $RepoRoot import inspect --source $sampleVbs --json 2>&1 | Out-Null
+            & $cliExe --repo-root $impWs import inspect --source $sampleVbs --json 2>&1 | Out-Null
             $vbsExit = $LASTEXITCODE
         } finally {
             $ErrorActionPreference = $prevEap
@@ -549,15 +576,7 @@ if ($cliExe -and $7z) {
         $ErrorActionPreference = 'Continue'
         try {
             if ((Get-Location).Path -like "$impTmp*") { Pop-Location -ErrorAction SilentlyContinue }
-            Remove-Item -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack') -Force -ErrorAction SilentlyContinue
-            & $cliExe --repo-root $RepoRoot import remove --id $packId --kind pack --json 2>$null | Out-Null
-            & $cliExe --repo-root $RepoRoot import remove --id $cmdId --kind pack --json 2>$null | Out-Null
             Remove-Item -LiteralPath $impTmp -Recurse -Force -ErrorAction SilentlyContinue
-            $manifestPath = Join-Path $RepoRoot 'assets\packs\custom-packs-manifest.json'
-            if (Test-Path -LiteralPath $manifestPath) {
-                $mText = ([System.IO.File]::ReadAllText($manifestPath, [System.Text.Encoding]::UTF8)).Trim()
-                if ($mText -eq '[]') { Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue }
-            }
         } finally {
             $ErrorActionPreference = $prevEapFinally
         }
@@ -592,6 +611,28 @@ if (-not [string]::IsNullOrWhiteSpace($cargoExe)) {
     } finally {
         $ErrorActionPreference = $prevEap
         $env:PATH = $prevPath
+    }
+}
+$nodeCmd = Get-Command 'node.exe' -ErrorAction SilentlyContinue
+$npmCmd = Get-Command 'npm.cmd' -ErrorAction SilentlyContinue
+if ($nodeCmd -and $npmCmd) {
+    $nodeMajor = 0
+    try {
+        $nv = (& $nodeCmd.Source -v).Trim().TrimStart('v')
+        $nodeMajor = [int](($nv -split '\.')[0])
+    } catch { }
+    if ($nodeMajor -ge 22) {
+        $prevEapNode = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio')
+            & $npmCmd.Source test 2>&1 | Out-Null
+            $tsOk = ($LASTEXITCODE -eq 0)
+            Pop-Location
+            Assert-True $tsOk 'Studio npm test (Node 22 TypeScript unit tests) passes'
+        } finally {
+            $ErrorActionPreference = $prevEapNode
+        }
     }
 }
 

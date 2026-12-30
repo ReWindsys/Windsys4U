@@ -1893,4 +1893,48 @@ mod tests {
 
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn import_inspection_serde_contract_preserves_pascal_case_keys() {
+        let insp = ImportInspection {
+            Path: r"C:\Demo.exe".into(),
+            IsDirectory: false,
+            Kind: "exe_inno".into(),
+            SuggestedMode: "silent_install".into(),
+            SuggestedSilentArgs: "/VERYSILENT".into(),
+            SuggestedName: "Demo".into(),
+            SuggestedId: "demo".into(),
+            SignatureNote: "Inno Setup".into(),
+            CandidateExes: vec!["Demo.exe".into()],
+            SizeBytes: 1234,
+            IsWtdrPack: false,
+            WtdrPackMeta: None,
+            HasVbsWarning: false,
+            SuggestedRunTiming: "deploy".into(),
+            SuggestedHideWindow: true,
+            SuggestedNoWait: false,
+        };
+        let v = serde_json::to_value(&insp).unwrap();
+        let obj = v.as_object().unwrap();
+        for key in [
+            "Path",
+            "IsDirectory",
+            "Kind",
+            "SuggestedMode",
+            "SuggestedSilentArgs",
+            "SuggestedName",
+            "SuggestedId",
+            "SignatureNote",
+            "CandidateExes",
+            "SizeBytes",
+            "IsWtdrPack",
+            "WtdrPackMeta",
+            "HasVbsWarning",
+            "SuggestedRunTiming",
+            "SuggestedHideWindow",
+            "SuggestedNoWait",
+        ] {
+            assert!(obj.contains_key(key), "missing expected JSON key '{key}'");
+        }
+    }
 }

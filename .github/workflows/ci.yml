@@ -84,10 +84,11 @@ jobs:
       - name: Test Studio Rust backend (clean clone without dist/)
         working-directory: apps/windsys-studio/src-tauri
         run: cargo test --lib --no-default-features
-      - name: Build frontend
+      - name: Run frontend unit tests & build
         working-directory: apps/windsys-studio
         run: |
           npm ci
+          npm test
           npm run build
       - name: Build Tauri v2 Windsys Studio release
         working-directory: apps/windsys-studio

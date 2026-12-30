@@ -1655,4 +1655,63 @@ mod tests {
 
         let _ = fs::remove_dir_all(&base_dir);
     }
+
+    #[test]
+    fn rendered_artifacts_enforce_byte_level_encodings_and_minimal_profile_defaults() {
+        let pcat = json!({
+            "packs": [
+                { "id": "7zip", "name": "7-Zip", "packFilePattern": "7Zip*_X64_Pack.7z", "defaultPackFile": "7Zip_X64_Pack.7z", "firstDesktop": false, "osUpdate": true }
+            ]
+        });
+        let tcat = json!({
+            "forcedDisabledTisKeys": ["Optimize/DeleteScheduledDefrag"],
+            "tweaks": [
+                { "id": "showFileExt", "target": "tis", "tisKey": "Shell/Explorer/DismPP_ShowFileExtName", "defaultValue": true }
+            ]
+        });
+        // Minimal partial legacy profile missing optional sections
+        let minimal_prof = json!({
+            "meta": { "code": "MIN", "version": "261230" },
+            "packs": {
+                "7zip": { "enabled": true },
+                "customPacks": [
+                    { "id": "legacy-only", "file": "Legacy_中文_Pack.7z", "title": "旧版测试包", "firstDesktop": true }
+                ]
+            },
+            "volumes": [
+                { "key": "Admin", "enableAdminUser": true, "skipOobe": true, "nameTemplate": "Win11" }
+            ]
+        });
+        let stage = std::env::temp_dir().join(format!("ws_enc_stage_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&stage);
+        let vars = HashMap::new();
+        render_workflow_artifacts(&stage, &minimal_prof, &tcat, &pcat, Path::new("nonexistent"), &vars, "25H2", false).unwrap();
+
+        let nobom_files = [
+            r"common\Windows\Windsys.ini",
+            r"common\Windsys_Setup\WTDR\WTDR_SysOpt.ini",
+            r"common\Windsys_Setup\tis\config.ini",
+            r"common\Windsys_Setup\ModernOpt\config.json",
+            r"volumes\Admin\Windows\Panther\unattend.xml",
+            r"volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini",
+        ];
+        for rel in nobom_files {
+            let bytes = fs::read(stage.join(rel)).unwrap();
+            assert!(
+                !(bytes.len() >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF),
+                "{rel} must NOT contain UTF-8 BOM"
+            );
+            let txt = std::str::from_utf8(&bytes).unwrap();
+            assert!(txt.contains("\r\n"), "{rel} must use CRLF line endings");
+        }
+
+        let pk_bytes = fs::read(stage.join(r"common\Windsys_Setup\WTDR\WTDR.Pack\Pack_Config.ini")).unwrap();
+        let (decoded, _, had_err) = encoding_rs::GBK.decode(&pk_bytes);
+        assert!(!had_err, "Pack_Config.ini must be valid GBK/CP936");
+        assert!(decoded.contains("\r\n"), "Pack_Config.ini must use CRLF");
+        assert!(decoded.contains("旧版测试包"));
+        assert!(decoded.contains("FirstDesktop=1"));
+
+        let _ = fs::remove_dir_all(&stage);
+    }
 }

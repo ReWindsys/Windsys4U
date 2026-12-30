@@ -725,3 +725,66 @@ pub fn scan_source_image_appx(
     drop(_iso_guard);
     Ok(result)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_install_image_prefers_wim_over_esd_and_errors_when_missing() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ws_scan_test_{nanos}"));
+        let sources = root.join("sources");
+        fs::create_dir_all(&sources).unwrap();
+
+        assert!(find_install_image_in_root(&root).is_err());
+
+        let esd = sources.join("install.esd");
+        fs::write(&esd, b"esd").unwrap();
+        assert_eq!(find_install_image_in_root(&root).unwrap(), esd);
+
+        let wim = sources.join("install.wim");
+        fs::write(&wim, b"wim").unwrap();
+        assert_eq!(find_install_image_in_root(&root).unwrap(), wim);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn framework_filter_identifies_dependencies_and_keeps_user_apps() {
+        assert!(is_appx_framework_package("Microsoft.VCLibs.140.00"));
+        assert!(is_appx_framework_package("Microsoft.UI.Xaml.2.8"));
+        assert!(!is_appx_framework_package("Microsoft.WindowsStore"));
+        assert!(!is_appx_framework_package("Microsoft.WindowsTerminal"));
+    }
+
+    #[test]
+    fn read_embedded_profile_snapshot_reads_iso_root_file_without_bom() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ws_scan_snap_{nanos}"));
+        fs::create_dir_all(&root).unwrap();
+        let snap = "\u{feff}meta:\n  code: SNAP\n";
+        fs::write(root.join("Windsys_Profile.yaml"), snap.as_bytes()).unwrap();
+
+        let tools = WorkflowTools {
+            seven_zip_path: None,
+            oscdimg_path: None,
+            wimlib_path: None,
+            dism_path: None,
+            curl_path: None,
+            wshub_built: false,
+            is_admin: false,
+        };
+        let got = read_embedded_profile_snapshot(Some(&root), Path::new("nonexistent.wim"), 1, &tools);
+        assert!(got.starts_with("meta:"));
+        assert!(got.contains("code: SNAP"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+}

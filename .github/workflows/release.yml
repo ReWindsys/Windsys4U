@@ -44,7 +44,45 @@ jobs:
 
       - name: Bundle portable wimlib for out-of-the-box release
         shell: pwsh
-        run: .\target\release\windsys-cli.exe update --target tools --only wimlib
+        run: |
+          .\target\release\windsys-cli.exe update --target tools --only wimlib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wimlibExe = 'tools\wimlib\wimlib-imagex.exe'
+          if (-not (Test-Path -LiteralPath $wimlibExe)) {
+              throw "Expected bundled wimlib binary missing: $wimlibExe"
+          }
+          $wimlibVer = (& $wimlibExe --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($wimlibVer)) {
+              throw "wimlib --version verification failed."
+          }
+          $wimlibHash = (Get-FileHash -LiteralPath $wimlibExe -Algorithm SHA256).Hash
+          Write-Host "Bundled wimlib verified: $wimlibVer (SHA256=$wimlibHash)"
+
+      - name: Pre-release test gate (Rust workspace, Studio & dual-engine workflow)
+        shell: pwsh
+        run: |
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location apps/windsys-studio
+          try {
+              npm ci
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npm test
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+              Pop-Location
+          }
+          Push-Location apps/windsys-studio/src-tauri
+          try {
+              cargo test --lib --no-default-features
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+              Pop-Location
+          }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build WSHub (Tauri v2)
         working-directory: apps/wshub

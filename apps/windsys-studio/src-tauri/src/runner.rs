@@ -133,3 +133,28 @@ pub fn send_windows_toast(title: &str, body: &str) {
             .status();
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_registry_insert_cancel_remove_and_missing() {
+        let reg = TaskRegistry::new();
+        assert_eq!(reg.cancel("missing").unwrap(), false);
+
+        let flag = Arc::new(AtomicBool::new(false));
+        reg.insert("t1".into(), TaskCancelHandle::AtomicToken(Arc::clone(&flag)));
+        assert_eq!(reg.cancel("t1").unwrap(), true);
+        assert!(flag.load(Ordering::Acquire));
+
+        reg.remove("t1");
+        assert_eq!(reg.cancel("t1").unwrap(), false);
+    }
+
+    #[test]
+    fn ps_quote_wraps_and_escapes_ascii_single_quote() {
+        assert_eq!(ps_quote("hello"), "'hello'");
+        assert_eq!(ps_quote("it's"), "'it''s'");
+    }
+}

@@ -1031,4 +1031,72 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn copy_dir_recursive_copies_nested_tree_and_preserves_contents() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("ws_tb_copy_{nanos}"));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("a.txt"), b"hello").unwrap();
+        fs::write(src.join("sub").join("b.bin"), b"world").unwrap();
+
+        copy_dir_recursive(&src, &dst).unwrap();
+        assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"hello");
+        assert_eq!(fs::read(dst.join("sub").join("b.bin")).unwrap(), b"world");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn arch_rank_and_find_exe_prefer_x64_over_x86_and_arm64() {
+        let x64 = Path::new(r"C:\tool\x64\app.exe");
+        let x86 = Path::new(r"C:\tool\x86\app.exe");
+        let arm = Path::new(r"C:\tool\arm64\app.exe");
+        assert!(get_binary_arch_rank(x64) < get_binary_arch_rank(x86));
+        assert!(get_binary_arch_rank(x86) < get_binary_arch_rank(arm));
+
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ws_tb_find_{nanos}"));
+        fs::create_dir_all(dir.join("x86")).unwrap();
+        fs::create_dir_all(dir.join("x64")).unwrap();
+        fs::write(dir.join(r"x86\demo.exe"), b"MZ").unwrap();
+        fs::write(dir.join(r"x64\demo.exe"), b"MZ").unwrap();
+
+        let found = find_exe_in_directory(&dir, "demo.exe").unwrap();
+        assert!(found.to_string_lossy().to_ascii_lowercase().contains(r"\x64\demo.exe"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selection_overlay_merges_without_mutating_catalog_yaml() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ws_tb_overlay_{nanos}"));
+        fs::create_dir_all(root.join("catalog")).unwrap();
+        let cat_yaml = "tools:\n- id: alpha\n  enabled: true\n  sourceType: esd_legacy\n- id: beta\n  enabled: false\n  sourceType: esd_legacy\n";
+        let cat_path = root.join(r"catalog\toolbox-catalog.yaml");
+        fs::write(&cat_path, cat_yaml).unwrap();
+
+        save_toolbox_selection_overlay(&root, &["beta".to_string()]).unwrap();
+        let eff = load_effective_toolbox_catalog(&root).unwrap();
+        let tools = eff["tools"].as_array().unwrap();
+        assert_eq!(tools[0]["id"], "alpha");
+        assert_eq!(tools[0]["enabled"], false);
+        assert_eq!(tools[1]["id"], "beta");
+        assert_eq!(tools[1]["enabled"], true);
+        assert_eq!(fs::read_to_string(&cat_path).unwrap(), cat_yaml);
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

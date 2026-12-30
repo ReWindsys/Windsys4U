@@ -612,4 +612,31 @@ mod tests {
         let dup = PipeServer::bind(&base);
         assert!(dup.is_err(), "FILE_FLAG_FIRST_PIPE_INSTANCE must block duplicate pipe creation");
     }
+
+    #[test]
+    fn control_pipe_eof_without_cancel_leaves_cancel_flag_false() {
+        let base = format!("windsys-ipc-test-{}-eof", std::process::id());
+        let server = PipeServer::bind(&base).unwrap();
+        let worker_cancel = Arc::new(AtomicBool::new(false));
+        let wc_clone = Arc::clone(&worker_cancel);
+        let base_c = base.clone();
+
+        let client_thread = std::thread::spawn(move || {
+            let client = WorkerPipeClient::connect(&base_c, wc_clone.clone()).unwrap();
+            client.send(&BuildEvent::Done {
+                code: 0,
+                ok: true,
+                outputs: Vec::new(),
+                error: None,
+            });
+            // Keep worker alive briefly after server closes ctl_pipe (EOF)
+            std::thread::sleep(Duration::from_millis(120));
+            wc_clone.load(Ordering::Relaxed)
+        });
+
+        server.accept_and_read(|_| {}).unwrap();
+
+        let cancelled = client_thread.join().unwrap();
+        assert!(!cancelled, "EOF on control pipe must NOT cancel the build");
+    }
 }
