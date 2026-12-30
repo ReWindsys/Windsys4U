@@ -15,11 +15,22 @@ export interface AppxItem {
   defaultKeepLtsc: boolean;
 }
 
+export interface EeaCountryMeta {
+  code: string;
+  geoId: number;
+  zhName: string;
+  enName: string;
+  group: 'eu' | 'efta';
+}
+
 export interface TweakItem {
   id: string;
   group: string;
   target: string;
+  layers?: string[];
   tisKey?: string;
+  legacyTisKey?: string;
+  forcedByEea?: boolean;
   name: string;
   description: string;
   detail?: {
@@ -41,6 +52,7 @@ export interface PackItem {
   packNameTemplate?: string;
   defaultPackFile: string;
   sourceType?: string;
+  coreTracked?: boolean;
   downloadUrl?: string;
   fallbackDownloadUrl?: string;
   manualDownloadUrl?: string;
@@ -100,6 +112,7 @@ export interface ToolboxItem {
   category: string;
   enabled: boolean;
   sourceType: string;
+  coreTracked?: boolean;
   scrapeOnly?: boolean;
   pageUrl?: string;
   downloadUrl?: string;
@@ -314,6 +327,10 @@ export interface CatalogBundle {
     wshubBuilt: boolean;
     rustEngine?: boolean;
   };
+  eeaCountries?: EeaCountryMeta[];
+  eeaLinkedTweakIds?: string[];
+  builtinProfiles?: string[];
+  defaultProfile?: ProfileData | null;
 }
 
 export interface ImportInspection {

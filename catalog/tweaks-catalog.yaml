@@ -28,6 +28,8 @@ forcedDisabledTisKeys:
   - IE/EnableDotNotTrack
   - IE/EnableWarnOnClose
   - IE/SetStartPageBlank
+  - Security/Network_DisableFireWall
+  - OOBE/SetPersonalDataExportIsShow
 
 # 全部可配置调优与安全开关元数据（供构建引擎与本地可视化配置器共用）
 tweaks:
@@ -35,6 +37,7 @@ tweaks:
   - id: defender
     group: security
     target: offline_reg
+    layers: [offline_reg, deploy_ps1]
     name: Windows Defender 实时防护
     description: 保留并开启 Defender；关闭时请确保自行安装第三方杀毒软件。
     detail:
@@ -48,6 +51,8 @@ tweaks:
   - id: firewall
     group: security
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
+    legacyTisKey: Security/Network_DisableFireWall
     name: Windows 防火墙网络配置
     description: 选择 disabled_profiles 时保持 mpssvc 服务运行，仅关闭域/专用/公用防火墙，避免破坏商店和 WSL2。
     detail:
@@ -61,6 +66,8 @@ tweaks:
   - id: smartScreen
     group: security
     target: offline_reg
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
+    legacyTisKey: Security/DisableSmartScreen
     name: SmartScreen 应用与文件筛选
     description: 关闭后运行未签名小工具时不再弹出蓝色拦截提示。
     detail:
@@ -74,6 +81,8 @@ tweaks:
   - id: disableExecuteRiskWarn
     group: security
     target: offline_reg
+    layers: [offline_reg, desktop_ps1]
+    legacyTisKey: Security/DisableExecuteRiskWarn
     name: 关闭打开程序的安全警告
     description: 通过 LowRiskFileTypes 与 SaveZoneInformation=1 解除常见安装包与脚本的区域安全确认框。
     risk: caution
@@ -82,6 +91,8 @@ tweaks:
   - id: disableRemoteRegistry
     group: security
     target: tis
+    layers: [tis]
+    legacyTisKey: Security/DisableRemoteRegistry
     tisKey: Security/DisableRemoteRegistry
     name: 禁用远程修改注册表服务
     description: 增强局域网安全。
@@ -91,6 +102,8 @@ tweaks:
   - id: disableAutoRun
     group: security
     target: offline_reg
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
+    legacyTisKey: Security/DisbaleAutoRun
     name: 禁止 U 盘和光驱自动播放
     description: 通过 CurrentVersion\Policies\Explorer 与 DisableAutoplay 防止自动运行恶意程序。
     risk: safe
@@ -99,6 +112,8 @@ tweaks:
   - id: filterAdminToken
     group: security
     target: tis
+    layers: [offline_reg, tis]
+    legacyTisKey: Security/EnableFilterAdministratorToken
     tisKey: Security/EnableFilterAdministratorToken
     name: 为内置 Administrator 启用管理员批准模式
     description: 必须开启，否则内置 Administrator 账户下无法正常打开商店/现代应用。
@@ -114,6 +129,7 @@ tweaks:
   - id: disableCopilot
     group: win11_modern
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
     name: 策略禁用 Windows Copilot
     description: 通过官方组策略隐藏并禁用 Copilot AI 侧栏与入口。
     risk: safe
@@ -122,6 +138,7 @@ tweaks:
   - id: disableRecall
     group: win11_modern
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
     name: 禁用 Windows Recall (回顾)
     description: 离线禁用 Recall 可选功能并通过策略禁止 AI 屏幕数据分析。
     detail:
@@ -134,6 +151,8 @@ tweaks:
   - id: disableWidgetsPolicy
     group: win11_modern
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
+    legacyTisKey: Shell/Taskbar/Widgets_Win11/Hide
     name: 禁用任务栏小组件与资讯流
     description: 禁止资讯/天气小组件后台拉取数据。
     risk: safe
@@ -142,6 +161,8 @@ tweaks:
   - id: disablePersonalDataExportNotice
     group: win11_modern
     target: tis
+    layers: [offline_reg, deploy_ps1, desktop_ps1, tis]
+    legacyTisKey: OOBE/SetPersonalDataExportIsShow_230627
     tisKey: OOBE/SetPersonalDataExportIsShow_230627
     name: 屏蔽“你的数据将在所在国家/地区之外处理”提示
     description: 解决微软 KB5028723 更新后首次登录弹出的跨境数据提示窗。
@@ -155,6 +176,8 @@ tweaks:
   - id: disableOneDriveAutoInstall
     group: win11_modern
     target: tis
+    layers: [offline_reg, desktop_ps1, tis]
+    legacyTisKey: OOBE/DisableFristLoginInstallOD
     tisKey: OOBE/DisableFristLoginInstallOD
     name: 禁止首次登录自动安装 OneDrive
     description: 清除默认用户 Run 中的 OneDriveSetup，阻止自动静默安装。
@@ -164,6 +187,8 @@ tweaks:
   - id: disableSearchBoxSuggestions
     group: win11_modern
     target: tis
+    layers: [offline_reg, deploy_ps1, desktop_ps1, tis]
+    legacyTisKey: Settings/DisableSearchBoxSuggestions
     tisKey: Settings/DisableSearchBoxSuggestions
     name: 关闭搜索框网页与 Bing 推荐
     description: 加快开始菜单本地搜索响应并消除网络推广结果。
@@ -173,6 +198,7 @@ tweaks:
   - id: disableAppAiFeatures
     group: win11_modern
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
     name: 禁用记事本与画图内置 AI 功能
     description: 通过组策略关闭记事本 AI 与画图 Cocreator、生成式填充、消除及抠图功能。
     risk: safe
@@ -181,6 +207,7 @@ tweaks:
   - id: disablePhoneLinkInStart
     group: win11_modern
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 隐藏开始菜单手机连接侧栏
     description: 关闭开始菜单右侧的 YourPhone 伴随面板。
     risk: safe
@@ -189,6 +216,7 @@ tweaks:
   - id: disableSettingsHomeAndAds
     group: win11_modern
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
     name: 隐藏“设置”主页与 M365 推广横幅
     description: 隐藏设置首页并禁用账户状态广告内容。
     risk: safe
@@ -199,6 +227,8 @@ tweaks:
   - id: disableLockScreenWidgets
     group: eea_benefits
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
+    forcedByEea: true
     name: 禁用锁屏天气与小组件卡片
     description: 写入官方组策略 DisableWidgetsOnLockScreen=1，保持锁屏界面简洁，不影响任务栏小组件独立开关。
     detail:
@@ -211,6 +241,8 @@ tweaks:
   - id: disableSearchHighlights
     group: eea_benefits
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
+    forcedByEea: true
     name: 关闭任务栏搜索亮点插画与热点
     description: 写入 EnableDynamicContentInWSB=0 与 IsDynamicSearchBoxEnabled=0，移除搜索框右侧每日插画与热搜卡片。
     detail:
@@ -223,6 +255,8 @@ tweaks:
   - id: disableWindowsBackup
     group: eea_benefits
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
+    forcedByEea: true
     name: 禁用 Windows 备份与 OneDrive 文件夹接管
     description: 写入 EnableWindowsBackup=0、EnableWindowsRestore=0 与 KFMBlockOptIn=1，阻止系统备份催促与 OneDrive 自动接管桌面/文档目录。
     detail:
@@ -235,6 +269,8 @@ tweaks:
   - id: disableScoobe
     group: eea_benefits
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    forcedByEea: true
     name: 关闭更新后“完成设备设置”全屏推广页
     description: 写入 ScoobeSystemSettingEnabled=0，阻止系统更新后弹出全屏 OneDrive / M365 引导页。
     detail:
@@ -247,6 +283,8 @@ tweaks:
   - id: hideExplorerCloudRecommendations
     group: eea_benefits
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    forcedByEea: true
     name: 隐藏资源管理器云端推荐与 OneDrive 横幅
     description: 写入 ShowCloudFilesInQuickAccess=0、ShowRecommendations=0 与 ShowSyncProviderNotifications=0，隐藏 Office 云端推荐与 OneDrive 推广条。
     detail:
@@ -259,6 +297,8 @@ tweaks:
   - id: disableStartAccountNotifications
     group: eea_benefits
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    forcedByEea: true
     name: 关闭开始菜单头像红点与微软账号推广
     description: 写入 Start_AccountNotifications=0，消除开始菜单左下角催促登录微软账号或开启云备份的红点徽章。
     detail:
@@ -273,6 +313,8 @@ tweaks:
   - id: powerPlan
     group: performance
     target: desktop_ps1
+    layers: [deploy_ps1, desktop_ps1]
+    legacyTisKey: Optimize/EnableUltimatePerformancePowerPlan
     name: 电源计划策略
     description: auto=标准 S3 台式机自动启卓越性能，现代待机(S0ix)/笔记本/AMD 双 CCD X3D 保持平衡；ultimate=强制卓越性能；balanced=保持平衡。
     detail:
@@ -286,6 +328,8 @@ tweaks:
   - id: disableReservedStorage
     group: performance
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
+    legacyTisKey: Optimize/DisableReservedStorage
     name: 禁用系统保留存储空间
     description: 释放约 7GB 预留给 Windows Update 的磁盘空间。
     detail:
@@ -298,6 +342,8 @@ tweaks:
   - id: disableBandwidthLimit
     group: performance
     target: tis
+    layers: [tis]
+    legacyTisKey: Optimize/DisbaleNonBestEffortLimit
     tisKey: Optimize/DisbaleNonBestEffortLimit
     name: 禁用 QoS 带宽保留限制
     description: 将 QoS 可保留带宽百分比设为 0%。
@@ -307,6 +353,8 @@ tweaks:
   - id: disableWer
     group: performance
     target: tis
+    layers: [offline_reg, deploy_ps1, tis]
+    legacyTisKey: Optimize/DisbaleWindowsErrorReporting
     tisKey: Optimize/DisbaleWindowsErrorReporting
     name: 禁用 Windows 错误报告
     description: 减少崩溃后向微软上传报告的卡顿等待。
@@ -316,6 +364,8 @@ tweaks:
   - id: disableHibernate
     group: performance
     target: deploy_ps1
+    layers: [deploy_ps1]
+    legacyTisKey: Optimize/DisableHibernate
     name: 关闭系统休眠 (删除 hiberfil.sys)
     description: 台式机可节省数 GB 至数十 GB 系统盘空间；笔记本若需休眠请勿开启。
     risk: caution
@@ -324,6 +374,7 @@ tweaks:
   - id: disableStartupDelay
     group: performance
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
     name: 禁用开机应用启动延迟
     description: 设置 StartupDelayInMSec=0，加速进入桌面后自启软件加载。
     risk: safe
@@ -332,6 +383,7 @@ tweaks:
   - id: disableGameDvr
     group: performance
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
     name: 禁用 Game DVR 游戏后台录制
     description: 关闭游戏录屏与后台捕获，降低游戏与桌面常驻开销。
     risk: safe
@@ -340,6 +392,7 @@ tweaks:
   - id: disableFastStartup
     group: performance
     target: offline_reg
+    layers: [offline_reg, deploy_ps1]
     name: 关闭快速启动（混合关机）
     description: 写入 HiberbootEnabled=0，避免双系统分区锁定或驱动状态残留。
     risk: safe
@@ -348,6 +401,7 @@ tweaks:
   - id: disableModernStandbyNet
     group: performance
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
     name: 现代待机 (S0ix) 睡眠期间断开网络
     description: 关闭 S0ix 睡眠时的 AC/DC 联网待机，减少笔记本休眠掉电与发热。
     detail:
@@ -362,6 +416,8 @@ tweaks:
   - id: disableTelemetry
     group: privacy
     target: deploy_ps1
+    layers: [deploy_ps1, tis]
+    legacyTisKey: Service/DisableDiagTrackService
     name: 禁用遥测服务与计划任务
     description: 替代旧版 WPD 2021，禁用 DiagTrack、CEIP 与遥测计划任务（绝不触碰 SSD TRIM 与磁盘检查）。
     detail:
@@ -374,6 +430,8 @@ tweaks:
   - id: disableAdsAndTips
     group: privacy
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    legacyTisKey: Shell/DismPP_DisableWinSomePromotionTips
     name: 关闭开始菜单推广、应用推荐与技巧提示
     description: 屏蔽 ContentDeliveryManager 广告推送与锁屏推广。
     risk: safe
@@ -382,6 +440,7 @@ tweaks:
   - id: disablePrivacyExperience
     group: privacy
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
     name: 登录时不显示隐私设置体验页
     description: 阻止更新后弹出全屏隐私确认引导。
     risk: safe
@@ -390,6 +449,7 @@ tweaks:
   - id: disableSiufFeedback
     group: privacy
     target: desktop_ps1
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
     name: 禁用“Windows 询问反馈意见”弹窗
     description: 设置 NumberOfSIUFInPeriod=0。
     risk: safe
@@ -398,6 +458,7 @@ tweaks:
   - id: runOOSU10
     group: privacy
     target: deploy_ps1
+    layers: [deploy_ps1, desktop_ps1]
     name: 部署与首次桌面阶段先应用 OOSU10++ 隐私配置
     description: 使用 runtime/privacy/OOSU10.exe + ooshutup10.cfg，在 TIS 与 ModernOpt 之前执行，确保本页勾选始终优先。
     detail:
@@ -412,6 +473,8 @@ tweaks:
   - id: showFileExt
     group: explorer
     target: tis
+    layers: [offline_reg, tis]
+    legacyTisKey: Shell/Explorer/DismPP_ShowFileExtName
     tisKey: Shell/Explorer/DismPP_ShowFileExtName
     name: 显示所有文件扩展名
     description: 方便识别真实文件类型，提升安全性与效率。
@@ -421,6 +484,8 @@ tweaks:
   - id: openExplorerThisPC
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/Explorer/DismPP_OpenExplorerShowThisPC
     tisKey: Shell/Explorer/DismPP_OpenExplorerShowThisPC
     name: 打开资源管理器时默认显示“此电脑”
     description: 不再默认停留在“主页/快速访问”。
@@ -430,6 +495,8 @@ tweaks:
   - id: showThisPCIcon
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/Explorer/ThisPCLnk
     tisKey: Shell/Explorer/ThisPCLnk
     name: 桌面显示“此电脑”图标
     description: 经典装机习惯。
@@ -439,6 +506,8 @@ tweaks:
   - id: showUserFolderIcon
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/Explorer/UserLnk
     tisKey: Shell/Explorer/UserLnk
     name: 桌面显示“用户文件夹”图标
     description: 方便访问文档/下载/桌面目录。
@@ -448,6 +517,8 @@ tweaks:
   - id: removeShortcutArrow
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/Explorer/DismPP_RemoveShotcutArrowIcon
     tisKey: Shell/Explorer/DismPP_RemoveShotcutArrowIcon
     name: 隐藏快捷方式图标小箭头
     description: 如遇白块图标可关闭该项并重建图标缓存。
@@ -457,6 +528,8 @@ tweaks:
   - id: newShortcutNoSuffix
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    legacyTisKey: Shell/Explorer/DismPP_NewShortcutNotAddNotes
     name: 创建快捷方式时不添加“- 快捷方式”后缀
     description: 写入 4 字节二进制 Link=00000000，保持桌面命名整洁。
     risk: safe
@@ -465,6 +538,8 @@ tweaks:
   - id: hideQuickAccessRecent
     group: explorer
     target: tis
+    layers: [offline_reg, desktop_ps1, tis]
+    legacyTisKey: Shell/Explorer/DismPP_ShowRecent_0
     tisKey: Shell/Explorer/DismPP_ShowRecent_0
     name: 快速访问不显示最近使用的文件
     description: 保护本地隐私。
@@ -474,6 +549,8 @@ tweaks:
   - id: hideQuickAccessFrequent
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/Explorer/DismPP_ShowFrequent_0
     tisKey: Shell/Explorer/DismPP_ShowFrequent_0
     name: 快速访问不显示常用文件夹
     description: 减少侧边/主页视觉干扰。
@@ -483,6 +560,8 @@ tweaks:
   - id: enableClassicContextMenu
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    legacyTisKey: Shell/Explorer/EnableWin11FullContextMenu
     name: 恢复 Win11 经典完整右键菜单
     description: 默认保持现代菜单，开启后直接展开传统右键菜单。
     risk: safe
@@ -491,6 +570,8 @@ tweaks:
   - id: disableStartMenuNewAppHighlight
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/DismPP_DisableStartMenuNotifyNewApps
     tisKey: Shell/DismPP_DisableStartMenuNotifyNewApps
     name: 关闭突出显示新安装的程序
     description: 保持开始菜单简洁。
@@ -500,6 +581,8 @@ tweaks:
   - id: highQualityWallpaper
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    legacyTisKey: Shell/DismPP_SetWallpaperHighQuality
     name: 桌面壁纸禁用 JPEG 二次压缩 (高质量)
     description: 将 JPEGImportQuality 提升至 100%。
     risk: safe
@@ -508,6 +591,7 @@ tweaks:
   - id: disableCommDucking
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 检测到通信活动时不自动降低音量
     description: 避免语音软件开启时游戏/音乐音量骤降。
     risk: safe
@@ -516,6 +600,8 @@ tweaks:
   - id: enablePhotoViewer
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Settings/DismPP_EnableWindowsPhotoViewer
     tisKey: Settings/DismPP_EnableWindowsPhotoViewer
     name: 启用经典 Windows 照片查看器关联
     description: 保留作为备选图片查看器。
@@ -525,6 +611,8 @@ tweaks:
   - id: numLockOnLogin
     group: explorer
     target: offline_reg
+    layers: [offline_reg, deploy_ps1, desktop_ps1]
+    legacyTisKey: Settings/DismPP_EnableKeypad
     name: 登录界面默认开启小键盘 (NumLock)
     description: 同时写入 .DEFAULT 与默认用户配置文件，方便台式机数字键盘输入 PIN/密码。
     risk: safe
@@ -533,6 +621,8 @@ tweaks:
   - id: enableDeveloperMode
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Settings/EnableDeveloperMode
     tisKey: Settings/EnableDeveloperMode
     name: 开启开发人员模式
     description: 方便侧载应用及开发调试（使用符号链接无需管理员）。
@@ -542,6 +632,8 @@ tweaks:
   - id: disableOfflineFilesMenu
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_OfflineFiles
     tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_OfflineFiles
     name: 移除右键“始终脱机可用”菜单项
     description: 精简多余右键项。
@@ -551,6 +643,8 @@ tweaks:
   - id: disableSharingMenu
     group: explorer
     target: tis
+    layers: [tis]
+    legacyTisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_Sharing
     tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_Sharing
     name: 移除右键“授予访问权限”菜单项
     description: 精简多余右键项。
@@ -560,6 +654,7 @@ tweaks:
   - id: enableLongPaths
     group: explorer
     target: offline_reg
+    layers: [offline_reg, deploy_ps1]
     name: 启用 NTFS 长路径支持 (> 260 字符)
     description: 写入 LongPathsEnabled=1，减少开发构建、Git 与深层解压报错。
     risk: safe
@@ -568,6 +663,8 @@ tweaks:
   - id: disableStickyKeys
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
+    legacyTisKey: Settings/DisableStickyKeys
     name: 禁用连按 5 次 Shift 粘滞键弹窗
     description: 将 StickyKeys\Flags 设为 506，保留系统辅助功能可用但不再误弹提示。
     risk: safe
@@ -576,6 +673,7 @@ tweaks:
   - id: disableMouseAcceleration
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 关闭鼠标加速（提高指针精确度）
     description: 将 MouseSpeed/Threshold1/Threshold2 设为 0，实现 1:1 原始指针位移。
     risk: safe
@@ -584,6 +682,7 @@ tweaks:
   - id: hideExplorerGallery
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 隐藏资源管理器侧栏“图库”入口
     description: 将图库 CLSID 的 System.IsPinnedToNameSpaceTree 设为 0。
     risk: safe
@@ -592,6 +691,7 @@ tweaks:
   - id: hideDuplicateRemovableDrives
     group: explorer
     target: offline_reg
+    layers: [offline_reg, deploy_ps1]
     name: 隐藏侧栏重复的可移动磁盘图标
     description: 移除 64 位与 WOW6432Node 下的 DelegateFolders 重复节点，仅在“此电脑”中保留。
     risk: safe
@@ -600,6 +700,7 @@ tweaks:
   - id: enableClipboardHistory
     group: explorer
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 开启本地剪贴板历史记录 (Win + V)
     description: 仅启用本机多条剪贴板历史，不开启跨设备云同步。
     risk: safe
@@ -610,6 +711,7 @@ tweaks:
   - id: taskbarAlign
     group: taskbar
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 任务栏对齐方式
     description: 选择系统默认(居中)或经典左对齐。
     risk: safe
@@ -619,6 +721,7 @@ tweaks:
   - id: taskbarSearchMode
     group: taskbar
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 任务栏搜索样式
     description: 设置隐藏、仅图标、图标和标签或完整搜索框。
     risk: safe
@@ -628,6 +731,7 @@ tweaks:
   - id: hideTaskView
     group: taskbar
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 隐藏任务视图按钮
     description: 释放任务栏空间。
     risk: safe
@@ -636,6 +740,7 @@ tweaks:
   - id: taskbarCombine
     group: taskbar
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 合并任务栏按钮方式
     description: 同步控制主任务栏与多显示器副任务栏的按钮合并及标签显示方式。
     risk: safe
@@ -645,6 +750,7 @@ tweaks:
   - id: enableTaskbarEndTask
     group: taskbar
     target: desktop_ps1
+    layers: [offline_reg, desktop_ps1]
     name: 任务栏右键菜单启用“结束任务”
     description: 写入 TaskbarEndTask=1，无需打开任务管理器即可右键强退卡死窗口。
     risk: safe
@@ -655,6 +761,8 @@ tweaks:
   - id: msPinyinDefaultEng
     group: ime
     target: tis
+    layers: [tis]
+    legacyTisKey: IME/DismPP_MSPinyin_DefaultEng
     tisKey: IME/DismPP_MSPinyin_DefaultEng
     name: 微软拼音默认英文输入状态
     description: 避免切窗口或打命令时误触中文。
@@ -664,6 +772,8 @@ tweaks:
   - id: msPinyinAutoCorrection
     group: ime
     target: tis
+    layers: [tis]
+    legacyTisKey: IME/MSPinyin_EnableAutoCorrection
     tisKey: IME/MSPinyin_EnableAutoCorrection
     name: 微软拼音开启自动纠错
     description: 改善拼写容错。
@@ -673,6 +783,8 @@ tweaks:
   - id: msPinyinFuzzyInput
     group: ime
     target: tis
+    layers: [tis]
+    legacyTisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
     tisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
     name: 微软拼音开启模糊音
     description: 按个人习惯决定是否启用。
@@ -682,6 +794,8 @@ tweaks:
   - id: hideLangBarHelp
     group: ime
     target: tis
+    layers: [tis]
+    legacyTisKey: IME/DismPP_HideHelpBtnOnLangBar
     tisKey: IME/DismPP_HideHelpBtnOnLangBar
     name: 隐藏语言栏帮助按钮
     description: 精简输入法浮条。
@@ -691,6 +805,8 @@ tweaks:
   - id: hideLangBarToTaskbar
     group: ime
     target: tis
+    layers: [tis]
+    legacyTisKey: IME/DismPP_HideLangBarToTaskbar
     tisKey: IME/DismPP_HideLangBarToTaskbar
     name: 将语言栏停靠/隐藏到任务栏
     description: 避免桌面浮动语言栏遮挡窗口。
@@ -702,6 +818,8 @@ tweaks:
   - id: wuAutoInstallMinor
     group: updates
     target: tis
+    layers: [tis]
+    legacyTisKey: WU/DismPP_AutoInstallMinorUpdates
     tisKey: WU/DismPP_AutoInstallMinorUpdates
     name: 自动安装无需重启的轻量更新
     description: 保持定义与小补丁自动更新。
@@ -711,6 +829,8 @@ tweaks:
   - id: wuNoAutoRebootLoggedOn
     group: updates
     target: tis
+    layers: [tis]
+    legacyTisKey: WU/DismPP_NoAutoRebootWithLoggedOnUsers
     tisKey: WU/DismPP_NoAutoRebootWithLoggedOnUsers
     name: 有用户登录时更新挂起不自动强制重启
     description: 防止挂机/工作时被系统自动重启丢失进度。
@@ -720,6 +840,8 @@ tweaks:
   - id: wuSkipMsrt
     group: updates
     target: tis
+    layers: [tis]
+    legacyTisKey: WU/DontOfferThroughWUAU
     tisKey: WU/DontOfferThroughWUAU
     name: Windows Update 不推送恶意软件删除工具 (MSRT)
     description: 减少每月重复扫描耗时。
@@ -729,6 +851,7 @@ tweaks:
   - id: disableDeliveryOptimization
     group: updates
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
     name: 关闭更新传递优化 P2P 上传（保留 HTTP）
     description: 写入 DODownloadMode=0，仅从微软直连下载，绝不禁用 DoSvc 以保护商店与 WinGet。
     risk: safe
@@ -737,6 +860,7 @@ tweaks:
   - id: excludeDriverUpdates
     group: updates
     target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
     name: Windows 更新不自动推送硬件驱动
     description: 防止 Windows Update 用旧版通用驱动覆盖手动安装的显卡或芯片组驱动。
     detail:

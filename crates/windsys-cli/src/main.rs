@@ -125,6 +125,13 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Emit WindsysTools+ companion package asset manifest from YAML catalogs
+    ToolsPlusManifest {
+        #[arg(long)]
+        offline_only: bool,
+        #[arg(long)]
+        json: bool,
+    },
     /// Run elevated synthetic WIM pipeline self-test
     TestElevated {
         #[arg(long)]
@@ -568,6 +575,24 @@ async fn run_cli(cli: Cli) -> Result<(), String> {
                 println!("DISM     : {}", tools.dism_path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "MISSING".into()));
                 println!("WSHub    : {}", if tools.wshub_built { "READY" } else { "MISSING" });
                 println!("Admin    : {}", tools.is_admin);
+            }
+            Ok(())
+        }
+        Commands::ToolsPlusManifest { offline_only, json } => {
+            let packs_cat = read_yaml_as_json(&root.join(r"catalog\packs-catalog.yaml"))?;
+            let tb_cat = windsys_core::toolbox_builder::load_effective_toolbox_catalog(&root)?;
+            let manifest = windsys_core::toolbox_builder::build_windsys_tools_plus_manifest(
+                &packs_cat,
+                &tb_cat,
+                &root,
+                offline_only,
+            );
+            if json {
+                println!("{}", serde_json::to_string(&manifest).map_err(|e| e.to_string())?);
+            } else {
+                for p in &manifest.all_paths {
+                    println!("{p}");
+                }
             }
             Ok(())
         }

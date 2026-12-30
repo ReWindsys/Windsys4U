@@ -524,6 +524,8 @@ fn get_catalog_bundle(state: State<'_, AppState>) -> Result<Value, String> {
         "rustEngine": true
     });
 
+    let default_profile = read_yaml_as_json(&root.join("profiles").join("pro-standard.yaml")).ok();
+
     Ok(json!({
         "repoRoot": strip_win_verbatim_prefix(&root),
         "appx": appx,
@@ -535,7 +537,11 @@ fn get_catalog_bundle(state: State<'_, AppState>) -> Result<Value, String> {
         "windsysToolsPlus": windsys_tools_plus,
         "localPacks": local_packs,
         "customPacksManifest": custom_packs_manifest,
-        "tools": tools
+        "tools": tools,
+        "eeaCountries": windsys_core::schema::EEA_COUNTRY_SPECS,
+        "eeaLinkedTweakIds": windsys_core::schema::EEA_LINKED_TWEAK_IDS,
+        "builtinProfiles": windsys_core::profiles::BUILTIN_PROFILES,
+        "defaultProfile": default_profile
     }))
 }
 

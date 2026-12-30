@@ -38,8 +38,15 @@ const INITIAL_UPDATE_CENTER: UpdateCenterSession = {
 
 const BUILTIN_PROFILE_NAMES = new Set(['pro-standard', 'pro-ltsc-like']);
 
-export function isBuiltinProfileName(name: string): boolean {
-  return BUILTIN_PROFILE_NAMES.has(name.trim().replace(/\.yaml$/i, '').toLowerCase());
+export function isBuiltinProfileName(
+  name: string,
+  builtinProfiles?: readonly string[]
+): boolean {
+  const norm = name.trim().replace(/\.yaml$/i, '').toLowerCase();
+  if (builtinProfiles && builtinProfiles.length > 0) {
+    return builtinProfiles.some((p) => p.trim().toLowerCase() === norm);
+  }
+  return BUILTIN_PROFILE_NAMES.has(norm);
 }
 
 export const DEFAULT_PREFS: StudioPrefs = {
@@ -450,7 +457,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
   const loadProfileByName = React.useCallback(
     async (name: string, persistPref = true) => {
       const res = await studioApi.readProfile(name);
-      const safeData = mergeProfileWithDefaults(res.data);
+      const cat = catalogRef.current;
+      const safeData = mergeProfileWithDefaults(res.data, cat?.defaultProfile, {
+        eeaCountries: cat?.eeaCountries,
+        eeaLinkedTweakIds: cat?.eeaLinkedTweakIds,
+      });
       profileNameRef.current = res.name;
       profileDataRef.current = safeData;
       dirtyRef.current = false;
@@ -998,7 +1009,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
         if (dirtyRef.current || hasRunningLocal) {
           ev.preventDefault();
-          const onBuiltin = isBuiltinProfileName(profileNameRef.current);
+          const onBuiltin = isBuiltinProfileName(
+            profileNameRef.current,
+            catalogRef.current?.builtinProfiles
+          );
           if (hasRunningLocal && !dirtyRef.current) {
             setUnsavedAction({
               title: '仍有软件更新 / 打包任务正在运行',
@@ -1078,7 +1092,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         targetName !== undefined ? targetName.trim().replace(/\.yaml$/i, '') : '';
       try {
         if (explicitTarget) {
-          if (isBuiltinProfileName(explicitTarget)) {
+          if (isBuiltinProfileName(explicitTarget, catalogRef.current?.builtinProfiles)) {
             notify('不能覆盖内置只读预设，请使用新的分支名称', 'danger');
             return null;
           }
@@ -1098,7 +1112,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
           return res.name;
         }
 
-        if (isBuiltinProfileName(curName)) {
+        if (isBuiltinProfileName(curName, catalogRef.current?.builtinProfiles)) {
           const res = await studioApi.forkProfileBranch({
             baseName: curName,
             data,
@@ -1140,11 +1154,11 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     async (newName: string): Promise<boolean> => {
       const curName = profileNameRef.current;
       const clean = newName.trim().replace(/\.yaml$/i, '');
-      if (isBuiltinProfileName(curName)) {
+      if (isBuiltinProfileName(curName, catalogRef.current?.builtinProfiles)) {
         notify('内置只读预设不可重命名', 'danger');
         return false;
       }
-      if (isBuiltinProfileName(clean)) {
+      if (isBuiltinProfileName(clean, catalogRef.current?.builtinProfiles)) {
         notify('不能使用内置预设名称', 'danger');
         return false;
       }
@@ -1166,7 +1180,7 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
 
   const deleteCurrentProfile = React.useCallback(async (): Promise<boolean> => {
     const curName = profileNameRef.current;
-    if (isBuiltinProfileName(curName)) {
+    if (isBuiltinProfileName(curName, catalogRef.current?.builtinProfiles)) {
       notify('内置只读预设不可删除', 'danger');
       return false;
     }
@@ -1200,7 +1214,10 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
         loadProfileByName(nextName).catch((err) => notify(`读取配置失败：${String(err)}`, 'danger'));
         return;
       }
-      const onBuiltin = isBuiltinProfileName(profileNameRef.current);
+      const onBuiltin = isBuiltinProfileName(
+        profileNameRef.current,
+        catalogRef.current?.builtinProfiles
+      );
       setUnsavedAction({
         title: '存在未保存的更改',
         description: onBuiltin
@@ -1938,7 +1955,9 @@ export function StudioProvider({ children }: { children: React.ReactNode }) {
     () => profiles.find((x) => x.name === profileName) || null,
     [profileName, profiles]
   );
-  const isBuiltinProfile = profileMeta ? profileMeta.builtin : isBuiltinProfileName(profileName);
+  const isBuiltinProfile = profileMeta
+    ? profileMeta.builtin
+    : isBuiltinProfileName(profileName, catalog?.builtinProfiles);
   const baseProfile = isBuiltinProfile ? null : profileMeta?.baseProfile || null;
 
   const value = React.useMemo<StudioContextValue>(

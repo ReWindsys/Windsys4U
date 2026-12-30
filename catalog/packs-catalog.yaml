@@ -133,6 +133,7 @@ packs:
     packFilePattern: "Notepad_Open_Pack.7z"
     defaultPackFile: "Notepad_Open_Pack.7z"
     sourceType: esd_legacy
+    coreTracked: true
     firstDesktop: false
     osUpdate: true
     defaultEnabled: true
@@ -144,6 +145,7 @@ packs:
     packFilePattern: "UserDirChanger_Pack.7z"
     defaultPackFile: "UserDirChanger_Pack.7z"
     sourceType: esd_legacy
+    coreTracked: true
     firstDesktop: true
     osUpdate: false
     defaultEnabled: true

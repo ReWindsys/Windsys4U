@@ -169,9 +169,26 @@ export function TweaksStep() {
   const searchRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
 
+  const activeEeaCountries = React.useMemo(
+    () => (s.catalog?.eeaCountries?.length ? s.catalog.eeaCountries : EEA_COUNTRIES),
+    [s.catalog?.eeaCountries]
+  );
+  const activeEeaLinkedIds = React.useMemo(
+    () =>
+      s.catalog?.eeaLinkedTweakIds?.length
+        ? s.catalog.eeaLinkedTweakIds
+        : EEA_LINKED_TWEAK_IDS,
+    [s.catalog?.eeaLinkedTweakIds]
+  );
+  const activeEeaLinkedSet = React.useMemo(
+    () => (activeEeaLinkedIds === EEA_LINKED_TWEAK_IDS ? EEA_LINKED_TWEAK_ID_SET : new Set(activeEeaLinkedIds)),
+    [activeEeaLinkedIds]
+  );
+
   const isEeaLinkedTweak = React.useCallback(
-    (t: TweakItem) => t.group === 'eea_benefits' || EEA_LINKED_TWEAK_ID_SET.has(t.id),
-    []
+    (t: TweakItem) =>
+      Boolean(t.forcedByEea) || t.group === 'eea_benefits' || activeEeaLinkedSet.has(t.id),
+    [activeEeaLinkedSet]
   );
   const isTweakLockedByEea = React.useCallback(
     (t: TweakItem) => Boolean(p?.eeaRegion.enabled) && isEeaLinkedTweak(t),
@@ -473,7 +490,7 @@ export function TweaksStep() {
                     const cacheKey = s.profileName;
                     if (v) {
                       const snap: Record<string, boolean> = {};
-                      for (const id of EEA_LINKED_TWEAK_IDS) {
+                      for (const id of activeEeaLinkedIds) {
                         const meta = tweaks.find((item) => item.id === id);
                         snap[id] =
                           p.securityAndTweaks[id] !== undefined
@@ -483,7 +500,7 @@ export function TweaksStep() {
                       preEeaTweaksCache.set(cacheKey, snap);
                       s.mutateProfile((d) => {
                         d.eeaRegion.enabled = true;
-                        for (const id of EEA_LINKED_TWEAK_IDS) {
+                        for (const id of activeEeaLinkedIds) {
                           d.securityAndTweaks[id] = true;
                         }
                       });
@@ -493,7 +510,7 @@ export function TweaksStep() {
                       s.mutateProfile((d) => {
                         d.eeaRegion.enabled = false;
                         if (snap) {
-                          for (const id of EEA_LINKED_TWEAK_IDS) {
+                          for (const id of activeEeaLinkedIds) {
                             d.securityAndTweaks[id] = snap[id];
                           }
                         }
@@ -559,18 +576,18 @@ export function TweaksStep() {
                     <SelectContent>
                       <SelectGroup>
                         <SelectLabel>欧盟成员国（27 国）</SelectLabel>
-                        {EEA_COUNTRIES.filter((c) => c.group === 'eu').map((c) => (
+                        {activeEeaCountries.filter((c) => c.group === 'eu').map((c) => (
                           <SelectItem key={c.code} value={c.code}>
-                            {formatEeaCountryLabel(c.code)}
+                            {formatEeaCountryLabel(c.code, activeEeaCountries)}
                           </SelectItem>
                         ))}
                       </SelectGroup>
                       <SelectSeparator />
                       <SelectGroup>
                         <SelectLabel>EEA 非欧盟成员国（3 国）</SelectLabel>
-                        {EEA_COUNTRIES.filter((c) => c.group === 'efta').map((c) => (
+                        {activeEeaCountries.filter((c) => c.group === 'efta').map((c) => (
                           <SelectItem key={c.code} value={c.code}>
-                            {formatEeaCountryLabel(c.code)}
+                            {formatEeaCountryLabel(c.code, activeEeaCountries)}
                           </SelectItem>
                         ))}
                       </SelectGroup>
@@ -595,7 +612,7 @@ export function TweaksStep() {
                   onClick={() => {
                     setSearch('');
                     setOpenGroups((prev) => ({ ...prev, eea_benefits: true }));
-                    const firstId = EEA_LINKED_TWEAK_IDS[0];
+                    const firstId = activeEeaLinkedIds[0];
                     setSelectedId(firstId);
                     s.setTweaksTab('list');
                     requestAnimationFrame(() => {

@@ -284,12 +284,16 @@ export const EEA_LINKED_TWEAK_IDS = [
 
 export const EEA_LINKED_TWEAK_ID_SET: ReadonlySet<string> = new Set(EEA_LINKED_TWEAK_IDS);
 
-export function formatEeaCountryLabel(code: string): string {
+export function formatEeaCountryLabel(
+  code: string,
+  countries?: readonly EeaCountryMeta[]
+): string {
+  const list = countries && countries.length > 0 ? countries : EEA_COUNTRIES;
   const norm = String(code || '').trim().toUpperCase();
   const entry =
-    EEA_COUNTRIES.find((c) => c.code === norm) ??
-    EEA_COUNTRIES.find((c) => c.code === 'IE') ??
-    EEA_COUNTRIES[0];
+    list.find((c) => c.code === norm) ??
+    list.find((c) => c.code === 'IE') ??
+    list[0];
   return `${entry.zhName} ${entry.enName} · ${entry.code} (GeoID ${entry.geoId})`;
 }
 
@@ -373,13 +377,19 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
+export interface MergeProfileOptions {
+  eeaCountries?: readonly EeaCountryMeta[];
+  eeaLinkedTweakIds?: readonly string[];
+}
+
 /**
  * Safely merges a partial or legacy YAML snapshot into a complete ProfileData object,
  * preventing undefined nested property crashes across Studio steps.
  */
 export function mergeProfileWithDefaults(
   incoming: Partial<ProfileData> | null | undefined,
-  fallback?: ProfileData | null
+  fallback?: ProfileData | null,
+  opts?: MergeProfileOptions
 ): ProfileData {
   const base: ProfileData = JSON.parse(JSON.stringify(fallback || DEFAULT_PROFILE_DATA));
   const raw: Record<string, unknown> = isRecord(incoming) ? incoming : {};
@@ -476,15 +486,23 @@ export function mergeProfileWithDefaults(
       ? 'disableInput'
       : 'inline';
 
+  const activeEeaCodes =
+    opts?.eeaCountries && opts.eeaCountries.length > 0
+      ? new Set(opts.eeaCountries.map((c) => c.code.toUpperCase()))
+      : EEA_COUNTRY_CODES;
+  const activeEeaLinkedIds =
+    opts?.eeaLinkedTweakIds && opts.eeaLinkedTweakIds.length > 0
+      ? opts.eeaLinkedTweakIds
+      : EEA_LINKED_TWEAK_IDS;
   const rawEea = pickObj(base.eeaRegion, raw.eeaRegion);
   const countryUpper = String(rawEea.country || 'IE').trim().toUpperCase();
-  const normalizedCountry = EEA_COUNTRY_CODES.has(countryUpper) ? countryUpper : 'IE';
+  const normalizedCountry = activeEeaCodes.has(countryUpper) ? countryUpper : 'IE';
   const mergedTweaks = pickObj(
     base.securityAndTweaks as Record<string, boolean | string>,
     raw.securityAndTweaks
   );
   if (rawEea.enabled) {
-    for (const id of EEA_LINKED_TWEAK_IDS) {
+    for (const id of activeEeaLinkedIds) {
       mergedTweaks[id] = true;
     }
   }

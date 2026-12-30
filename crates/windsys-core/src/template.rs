@@ -826,7 +826,7 @@ pub fn render_modernopt_config_json(
         trv_prof
     };
     let eea_country_raw = get_str(profile, &["eeaRegion", "country"]);
-    let (_, eea_country_code) = crate::schema::get_eea_geo_info(eea_country_raw);
+    let (eea_geo_id, eea_country_code) = crate::schema::get_eea_geo_info(eea_country_raw);
     let eea_country = eea_country_code.to_string();
     let sudo_mode_raw = get_str(profile, &["features", "builtinSudoMode"]).trim();
     let sudo_mode = match sudo_mode_raw.to_ascii_lowercase().as_str() {
@@ -852,73 +852,43 @@ pub fn render_modernopt_config_json(
 
     let eea_enabled = get_bool(profile, &["eeaRegion", "enabled"], false);
     let mut tweaks_map = serde_json::Map::new();
-    for (k, fb) in [
-        ("defender", "enabled"),
-        ("firewall", "disabled_profiles"),
-        ("smartScreen", "disabled"),
-        ("powerPlan", "auto"),
-        ("taskbarAlign", "default"),
-        ("taskbarSearchMode", "iconOnly"),
-        ("taskbarCombine", "default"),
-    ] {
-        tweaks_map.insert(
-            k.to_string(),
-            Value::String(resolve_tweak_str(st, tweaks_catalog, k, fb).to_string()),
-        );
-    }
-    for (k, fb) in [
-        ("disableExecuteRiskWarn", true),
-        ("disableAutoRun", true),
-        ("disableCopilot", true),
-        ("disableRecall", true),
-        ("disableWidgetsPolicy", true),
-        ("disablePersonalDataExportNotice", true),
-        ("disableOneDriveAutoInstall", true),
-        ("disableSearchBoxSuggestions", true),
-        ("disableAppAiFeatures", false),
-        ("disablePhoneLinkInStart", false),
-        ("disableSettingsHomeAndAds", false),
-        ("disableLockScreenWidgets", true),
-        ("disableSearchHighlights", true),
-        ("disableWindowsBackup", false),
-        ("disableReservedStorage", false),
-        ("disableHibernate", false),
-        ("disableStartupDelay", true),
-        ("disableGameDvr", false),
-        ("disableFastStartup", false),
-        ("disableModernStandbyNet", false),
-        ("disableWer", true),
-        ("disableTelemetry", true),
-        ("disableAdsAndTips", true),
-        ("disablePrivacyExperience", true),
-        ("disableSiufFeedback", true),
-        ("disableScoobe", true),
-        ("disableStartAccountNotifications", true),
-        ("runOOSU10", false),
-        ("newShortcutNoSuffix", true),
-        ("hideQuickAccessRecent", true),
-        ("enableClassicContextMenu", false),
-        ("highQualityWallpaper", true),
-        ("disableCommDucking", true),
-        ("numLockOnLogin", true),
-        ("enableLongPaths", true),
-        ("disableStickyKeys", true),
-        ("disableMouseAcceleration", false),
-        ("hideExplorerGallery", false),
-        ("hideExplorerCloudRecommendations", true),
-        ("hideDuplicateRemovableDrives", true),
-        ("enableClipboardHistory", false),
-        ("hideTaskView", false),
-        ("enableTaskbarEndTask", true),
-        ("disableDeliveryOptimization", true),
-        ("excludeDriverUpdates", false),
-    ] {
-        let val = if eea_enabled && EEA_LINKED_TWEAK_IDS.contains(&k) {
-            true
-        } else {
-            resolve_tweak_bool(st, tweaks_catalog, k, fb)
-        };
-        tweaks_map.insert(k.to_string(), Value::Bool(val));
+    let catalog_tweaks = tweaks_catalog
+        .get("tweaks")
+        .and_then(Value::as_array)
+        .filter(|arr| !arr.is_empty());
+    if let Some(entries) = catalog_tweaks {
+        for t in entries {
+            let id = get_str(t, &["id"]);
+            if id.is_empty() {
+                continue;
+            }
+            if get_str(t, &["type"]) == "enum" {
+                let def = get_str(t, &["defaultValue"]);
+                tweaks_map.insert(
+                    id.to_string(),
+                    Value::String(resolve_tweak_str(st, tweaks_catalog, id, def).to_string()),
+                );
+            } else {
+                let val = if eea_enabled && is_tweak_forced_by_eea(Some(t), id) {
+                    true
+                } else {
+                    resolve_tweak_bool(st, tweaks_catalog, id, get_bool(t, &["defaultValue"], false))
+                };
+                tweaks_map.insert(id.to_string(), Value::Bool(val));
+            }
+        }
+    } else {
+        // Minimal synthetic catalog fallback: preserve explicit profile keys & EEA-linked overrides
+        if let Some(obj) = st.as_object() {
+            for (k, v) in obj {
+                tweaks_map.insert(k.clone(), v.clone());
+            }
+        }
+        if eea_enabled {
+            for id in EEA_LINKED_TWEAK_IDS {
+                tweaks_map.insert((*id).to_string(), Value::Bool(true));
+            }
+        }
     }
 
     let obj = json!({
@@ -941,6 +911,7 @@ pub fn render_modernopt_config_json(
         "eeaRegion": {
             "enabled": get_bool(profile, &["eeaRegion", "enabled"], false),
             "country": eea_country,
+            "geoId": eea_geo_id,
             "syncUserGeo": get_bool(profile, &["eeaRegion", "syncUserGeo"], false),
             "uninstallEdge": get_bool(profile, &["eeaRegion", "uninstallEdge"], false)
         },
@@ -1312,7 +1283,13 @@ mod tests {
         let mo: Value = serde_json::from_str(&mo_raw).unwrap();
         assert_eq!(mo["likeLtsc"]["targetReleaseVersion"], "26H2");
         assert_eq!(mo["eeaRegion"]["country"], "DE");
+        assert_eq!(mo["eeaRegion"]["geoId"], 94);
+        assert_eq!(mo["tweaks"]["showFileExt"], true);
         assert_eq!(mo["features"]["builtinSudoMode"], "inline");
+
+        let mut bad_trv = empty_prof.clone();
+        bad_trv["likeLtsc"] = json!({ "pauseFeatureUpdates": true, "targetReleaseVersion": "24H3" });
+        assert!(render_modernopt_config_json(&bad_trv, &real_tcat, "25h2", "Min", "261229").is_err());
         assert_eq!(mo["tweaks"]["defender"], "enabled");
         assert_eq!(mo["tweaks"]["firewall"], "disabled_profiles");
         assert_eq!(mo["tweaks"]["smartScreen"], "disabled");

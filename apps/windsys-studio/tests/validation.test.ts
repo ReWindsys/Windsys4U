@@ -69,6 +69,28 @@ test('normalizeOutDateConfig supplies defaults and preserves unknown keys', () =
   assert.equal(norm.futureOutDateFlag, 'keep-me');
 });
 
+test('mergeProfileWithDefaults respects backend defaultProfile and EEA SSOT overrides', () => {
+  const customDefault = mergeProfileWithDefaults({
+    meta: { code: 'ServerDef', registeredOrganization: 'OrgFromRust' } as ProfileData['meta'],
+  });
+  const merged = mergeProfileWithDefaults(
+    {
+      futureFlag: 'stay',
+      eeaRegion: { enabled: true, country: 'xx', syncUserGeo: false, uninstallEdge: false },
+      securityAndTweaks: { customLinked: false },
+    } as Partial<ProfileData>,
+    customDefault,
+    {
+      eeaCountries: [{ code: 'DE', geoId: 94, zhName: '德国', enName: 'Germany', group: 'eu' }],
+      eeaLinkedTweakIds: ['customLinked'],
+    }
+  ) as ProfileData & { futureFlag?: string };
+  assert.equal(merged.meta.registeredOrganization, 'OrgFromRust');
+  assert.equal(merged.eeaRegion.country, 'IE');
+  assert.equal(merged.securityAndTweaks.customLinked, true);
+  assert.equal(merged.futureFlag, 'stay');
+});
+
 test('mergeProfileWithDefaults aligns with pro-standard.yaml and preserves unknown & hidden fields', () => {
   const defaults = mergeProfileWithDefaults({});
   assert.equal(defaults.meta.registeredOrganization, 'Windsys');

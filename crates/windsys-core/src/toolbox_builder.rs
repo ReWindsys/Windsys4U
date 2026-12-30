@@ -245,6 +245,9 @@ fn is_core_tracked_legacy_file(legacy_rel: &str) -> bool {
 }
 
 pub fn toolbox_item_requires_windsys_tools_plus(tool: &Value) -> bool {
+    if tool.get("coreTracked").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
     let legacy_rel = tool
         .get("legacyRelPath")
         .and_then(Value::as_str)
@@ -264,6 +267,9 @@ pub fn toolbox_item_requires_windsys_tools_plus(tool: &Value) -> bool {
 }
 
 pub fn pack_item_requires_windsys_tools_plus(pack: &Value) -> bool {
+    if pack.get("coreTracked").and_then(Value::as_bool) == Some(true) {
+        return false;
+    }
     let id = pack.get("id").and_then(Value::as_str).unwrap_or("");
     if CORE_TRACKED_PACK_IDS
         .iter()
@@ -276,6 +282,138 @@ pub fn pack_item_requires_windsys_tools_plus(pack: &Value) -> bool {
         .and_then(Value::as_str)
         .unwrap_or("");
     matches!(source_type, "esd_legacy" | "esd_legacy_modernized")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WindsysToolsPlusManifest {
+    pub pack_paths: Vec<String>,
+    pub legacy_paths: Vec<String>,
+    pub all_paths: Vec<String>,
+    pub tracked_legacy_files: Vec<String>,
+}
+
+pub fn build_windsys_tools_plus_manifest(
+    packs_catalog: &Value,
+    toolbox_catalog: &Value,
+    repo_root: &Path,
+    offline_only: bool,
+) -> WindsysToolsPlusManifest {
+    let packs_dir = repo_root.join(r"assets\packs");
+    let mut local_pack_names: Vec<String> = Vec::new();
+    if let Ok(entries) = fs::read_dir(&packs_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_file() {
+                if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+                    local_pack_names.push(name.to_string());
+                }
+            }
+        }
+    }
+
+    let mut pack_paths: Vec<String> = Vec::new();
+    if let Some(packs) = packs_catalog.get("packs").and_then(Value::as_array) {
+        for pack in packs {
+            if !pack_item_requires_windsys_tools_plus(pack) {
+                continue;
+            }
+            let pattern = pack
+                .get("packFilePattern")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let default_file = pack
+                .get("defaultPackFile")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            for name in &local_pack_names {
+                let matched = (!pattern.is_empty() && wildcard_match(name, pattern))
+                    || (!default_file.is_empty() && name.eq_ignore_ascii_case(default_file));
+                if matched {
+                    let rel = format!(r"assets\packs\{name}");
+                    if !pack_paths.iter().any(|x| x.eq_ignore_ascii_case(&rel)) {
+                        pack_paths.push(rel);
+                    }
+                }
+            }
+        }
+    }
+    pack_paths.sort();
+
+    let mut tracked_legacy_files: Vec<String> = Vec::new();
+    let mut allowed_offline_names: Vec<String> = Vec::new();
+    if let Some(tools) = toolbox_catalog.get("tools").and_then(Value::as_array) {
+        for tool in tools {
+            let legacy_rel = tool
+                .get("legacyRelPath")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim();
+            if legacy_rel.is_empty() {
+                continue;
+            }
+            if tool.get("coreTracked").and_then(Value::as_bool) == Some(true) {
+                if !tracked_legacy_files
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(legacy_rel))
+                {
+                    tracked_legacy_files.push(legacy_rel.to_string());
+                }
+            }
+            if toolbox_item_requires_windsys_tools_plus(tool) {
+                if !allowed_offline_names
+                    .iter()
+                    .any(|x| x.eq_ignore_ascii_case(legacy_rel))
+                {
+                    allowed_offline_names.push(legacy_rel.to_string());
+                }
+            }
+        }
+    }
+    if tracked_legacy_files.is_empty() {
+        tracked_legacy_files = CORE_TRACKED_LEGACY_FILES
+            .iter()
+            .map(|s| (*s).to_string())
+            .collect();
+    }
+    tracked_legacy_files.sort();
+
+    let mut legacy_paths: Vec<String> = Vec::new();
+    let legacy_dir = repo_root.join(r"assets\toolbox-legacy");
+    if legacy_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(&legacy_dir) {
+            for entry in entries.flatten() {
+                let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if tracked_legacy_files
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case(&name))
+                {
+                    continue;
+                }
+                if offline_only
+                    && !allowed_offline_names
+                        .iter()
+                        .any(|a| a.eq_ignore_ascii_case(&name))
+                {
+                    continue;
+                }
+                legacy_paths.push(format!(r"assets\toolbox-legacy\{name}"));
+            }
+        }
+    }
+    legacy_paths.sort();
+
+    let mut all_paths = pack_paths.clone();
+    all_paths.extend(legacy_paths.iter().cloned());
+
+    WindsysToolsPlusManifest {
+        pack_paths,
+        legacy_paths,
+        all_paths,
+        tracked_legacy_files,
+    }
 }
 
 pub fn is_toolbox_item_online_updatable(tool: &Value) -> bool {
@@ -1108,6 +1246,63 @@ mod tests {
         assert_eq!(tools[1]["id"], "beta");
         assert_eq!(tools[1]["enabled"], true);
         assert_eq!(fs::read_to_string(&cat_path).unwrap(), cat_yaml);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn builds_tools_plus_manifest_respecting_core_tracked_and_offline_only() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("ws_tp_manifest_{nanos}"));
+        fs::create_dir_all(root.join(r"assets\packs")).unwrap();
+        fs::create_dir_all(root.join(r"assets\toolbox-legacy")).unwrap();
+        fs::write(root.join(r"assets\packs\DirectX_Redist_(June 2010)_Pack.7z"), b"7z").unwrap();
+        fs::write(root.join(r"assets\packs\CustomCore_Pack.7z"), b"7z").unwrap();
+        fs::write(root.join(r"assets\toolbox-legacy\CoreTool.exe"), b"MZ").unwrap();
+        fs::write(root.join(r"assets\toolbox-legacy\OfflineTool.exe"), b"MZ").unwrap();
+        fs::write(root.join(r"assets\toolbox-legacy\OnlineLegacy.exe"), b"MZ").unwrap();
+
+        let packs = json!({
+            "packs": [
+                {
+                    "id": "directx9",
+                    "sourceType": "esd_legacy",
+                    "packFilePattern": "DirectX_Redist_*_Pack.7z",
+                    "defaultPackFile": "DirectX_Redist_(June 2010)_Pack.7z"
+                },
+                {
+                    "id": "custom_core",
+                    "sourceType": "esd_legacy",
+                    "coreTracked": true,
+                    "packFilePattern": "CustomCore_*_Pack.7z",
+                    "defaultPackFile": "CustomCore_Pack.7z"
+                }
+            ]
+        });
+        let toolbox = json!({
+            "tools": [
+                { "id": "core", "sourceType": "esd_legacy", "coreTracked": true, "legacyRelPath": "CoreTool.exe" },
+                { "id": "off", "sourceType": "esd_legacy", "legacyRelPath": "OfflineTool.exe" },
+                { "id": "on", "sourceType": "github_release", "legacyRelPath": "OnlineLegacy.exe" }
+            ]
+        });
+
+        let full = build_windsys_tools_plus_manifest(&packs, &toolbox, &root, false);
+        assert_eq!(full.pack_paths, vec![r"assets\packs\DirectX_Redist_(June 2010)_Pack.7z"]);
+        assert_eq!(full.tracked_legacy_files, vec!["CoreTool.exe"]);
+        assert_eq!(
+            full.legacy_paths,
+            vec![
+                r"assets\toolbox-legacy\OfflineTool.exe",
+                r"assets\toolbox-legacy\OnlineLegacy.exe"
+            ]
+        );
+
+        let offline = build_windsys_tools_plus_manifest(&packs, &toolbox, &root, true);
+        assert_eq!(offline.legacy_paths, vec![r"assets\toolbox-legacy\OfflineTool.exe"]);
 
         let _ = fs::remove_dir_all(&root);
     }
