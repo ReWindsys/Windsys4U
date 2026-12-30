@@ -464,7 +464,8 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
 # 7b. 30-country EEA GeoID & Oobe.xml / Default NTUSER.DAT reinforcement check
 $eeaDeployTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1'), [System.Text.Encoding]::UTF8)
 $eeaDeskTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1'), [System.Text.Encoding]::UTF8)
-$eeaRustTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg.rs'), [System.Text.Encoding]::UTF8)
+$eeaRustTxt    = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\schema.rs'), [System.Text.Encoding]::UTF8)
+$offlineRegTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg.rs'), [System.Text.Encoding]::UTF8)
 $eeaTsTxt     = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\lib\validation.ts'), [System.Text.Encoding]::UTF8)
 foreach ($sample in @('AT', 'NL', 'SE', 'IS', 'LI', 'NO')) {
     Assert-True ($eeaDeployTxt -match "'$sample'\s*=" -and $eeaDeskTxt -match "'$sample'\s*=" -and $eeaRustTxt -match """$sample""" -and $eeaTsTxt -match "code:\s*'$sample'") "EEA country $sample synced across deploy/desktop/rust/studio"
@@ -483,13 +484,13 @@ Assert-True (
     $eeaDeskTxt -match 'ShowRecommendations' -and
     $eeaDeskTxt -match 'ShowSyncProviderNotifications' -and
     $eeaDeskTxt -match 'Start_AccountNotifications' -and
-    $eeaRustTxt -match 'DisableWidgetsOnLockScreen' -and
-    $eeaRustTxt -match 'EnableDynamicContentInWSB' -and
-    $eeaRustTxt -match 'EnableWindowsBackup' -and
-    $eeaRustTxt -match 'KFMBlockOptIn' -and
-    $eeaRustTxt -match 'ScoobeSystemSettingEnabled' -and
-    $eeaRustTxt -match 'ShowCloudFilesInQuickAccess' -and
-    $eeaRustTxt -match 'Start_AccountNotifications'
+    $offlineRegTxt -match 'DisableWidgetsOnLockScreen' -and
+    $offlineRegTxt -match 'EnableDynamicContentInWSB' -and
+    $offlineRegTxt -match 'EnableWindowsBackup' -and
+    $offlineRegTxt -match 'KFMBlockOptIn' -and
+    $offlineRegTxt -match 'ScoobeSystemSettingEnabled' -and
+    $offlineRegTxt -match 'ShowCloudFilesInQuickAccess' -and
+    $offlineRegTxt -match 'Start_AccountNotifications'
 ) 'All 6 EEA-inspired global tweaks are wired across deploy/desktop/offline_reg'
 Assert-True ($tweaksStepTxt -match 'EEA_AUTO_BENEFITS') 'TweaksStep.tsx includes EEA_AUTO_BENEFITS checklist'
 $tweaksCatTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml'), [System.Text.Encoding]::UTF8)
@@ -501,7 +502,7 @@ foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disab
     }
 }
 Assert-True $eeaLinkedOk 'All 6 EEA-related tweaks belong to group eea_benefits in catalog'
-Assert-True ($tmplRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
+Assert-True ($eeaRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
 
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow

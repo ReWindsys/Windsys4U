@@ -1,5 +1,5 @@
 use crate::encoding::{ensure_parent_dir, strip_win_verbatim_prefix};
-use crate::template::{get_bool, get_str};
+use crate::schema::{get_bool, get_str};
 use crate::tools::silent_command;
 use chrono::Local;
 use regex::Regex;

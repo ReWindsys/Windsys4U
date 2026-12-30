@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 use url::Url;
 
-pub const USER_AGENT: &str = "WindsysModernWorkflow/1.0";
+pub use crate::proxy::USER_AGENT;
 pub const CANCELLED_ERR_MSG: &str = "已取消任务。";
 static PART_COUNTER: AtomicU64 = AtomicU64::new(1);
 

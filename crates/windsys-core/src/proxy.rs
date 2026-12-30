@@ -4,6 +4,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::time::Duration;
 use url::Url;
 
+pub const USER_AGENT: &str = "WindsysModernWorkflow/1.0";
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedProxy {
@@ -376,7 +378,7 @@ fn resolve_pac_proxy(pac_url: &str, target_url: &str) -> Option<String> {
             let f_get_proxy: FnWinHttpGetProxyForUrl = std::mem::transmute_copy(&proxy_p);
             let f_close: FnWinHttpCloseHandle = std::mem::transmute_copy(&close_p);
 
-            let ua_w = wide(crate::pack_builder::USER_AGENT);
+            let ua_w = wide(USER_AGENT);
             let session = f_open(ua_w.as_ptr(), WINHTTP_ACCESS_TYPE_NO_PROXY, null(), null(), 0);
             if !session.is_null() {
                 let _ = f_timeouts(session, 1500, 1500, 1500, 1500);

@@ -3,6 +3,10 @@ use crate::encoding::{
     write_text_utf8_nobom,
 };
 use crate::profiles::is_windows_reserved_device_name;
+pub use crate::schema::{
+    get_bool, get_i64, get_str, is_tweak_forced_by_eea, resolve_tweak_bool, resolve_tweak_str,
+    validate_target_release_version, validate_workflow_hostname, EEA_LINKED_TWEAK_IDS,
+};
 use chrono::Local;
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -35,45 +39,6 @@ pub struct RenderedArtifacts {
     pub code: String,
     pub version: String,
     pub iso_label: String,
-}
-
-pub fn get_str<'a>(v: &'a Value, path: &[&str]) -> &'a str {
-    let mut cur = v;
-    for p in path {
-        let Some(next) = cur.get(*p) else {
-            return "";
-        };
-        cur = next;
-    }
-    cur.as_str().unwrap_or("")
-}
-
-pub fn get_bool(v: &Value, path: &[&str], default: bool) -> bool {
-    let mut cur = v;
-    for p in path {
-        let Some(next) = cur.get(*p) else {
-            return default;
-        };
-        cur = next;
-    }
-    cur.as_bool().unwrap_or(default)
-}
-
-pub fn get_i64(v: &Value, path: &[&str], default: i64) -> i64 {
-    let mut cur = v;
-    for p in path {
-        let Some(next) = cur.get(*p) else {
-            return default;
-        };
-        cur = next;
-    }
-    if let Some(i) = cur.as_i64() {
-        i
-    } else if let Some(s) = cur.as_str() {
-        s.trim().parse::<i64>().unwrap_or(default)
-    } else {
-        default
-    }
 }
 
 fn xml_escape(s: &str) -> String {
@@ -134,48 +99,6 @@ pub fn resolve_pack_archive_file(packs_dir: &Path, pack_meta: &Value) -> String 
         }
     }
     default_file.to_string()
-}
-
-pub fn validate_workflow_hostname(enabled: bool, mode: i64, name: &str) -> Result<(), String> {
-    if !enabled || mode == 2 {
-        return Ok(());
-    }
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err(
-            "Invalid hostname: value cannot be empty when hostname mode 1 or 3 is enabled.".into(),
-        );
-    }
-    if !trimmed
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '-')
-    {
-        return Err(format!(
-            "Invalid hostname '{trimmed}': only ASCII letters (A-Z, a-z), digits (0-9), and hyphen (-) are allowed."
-        ));
-    }
-    if trimmed.starts_with('-') || trimmed.ends_with('-') {
-        return Err(format!(
-            "Invalid hostname '{trimmed}': cannot start or end with a hyphen (-)."
-        ));
-    }
-    if mode == 1 {
-        if trimmed.len() > 15 {
-            return Err(format!(
-                "Invalid hostname '{trimmed}': mode 1 allows at most 15 characters."
-            ));
-        }
-        if trimmed.chars().all(|c| c.is_ascii_digit()) {
-            return Err(format!(
-                "Invalid hostname '{trimmed}': Windows NetBIOS hostname cannot be all digits."
-            ));
-        }
-    } else if mode == 3 && trimmed.len() > 7 {
-        return Err(format!(
-            "Invalid hostname prefix '{trimmed}': mode 3 allows at most 7 characters (<prefix>-YYMMDD<rand> = 15 max)."
-        ));
-    }
-    Ok(())
 }
 
 pub fn resolve_outdate_config(profile: &Value) -> Value {
@@ -444,41 +367,6 @@ ByeDel_Watch=1\r\n\
 OOBEWatchDog=1\r\n\
 LogonRunasAdmin=0\r\n"
     ))
-}
-
-pub fn resolve_tweak_bool(st: &Value, tweaks_catalog: &Value, id: &str, fallback: bool) -> bool {
-    if let Some(b) = st.get(id).and_then(Value::as_bool) {
-        return b;
-    }
-    if let Some(tweaks) = tweaks_catalog.get("tweaks").and_then(Value::as_array) {
-        if let Some(entry) = tweaks.iter().find(|t| get_str(t, &["id"]) == id) {
-            return get_bool(entry, &["defaultValue"], fallback);
-        }
-    }
-    fallback
-}
-
-pub fn resolve_tweak_str<'a>(
-    st: &'a Value,
-    tweaks_catalog: &'a Value,
-    id: &str,
-    fallback: &'a str,
-) -> &'a str {
-    if let Some(s) = st.get(id).and_then(Value::as_str) {
-        let trimmed = s.trim();
-        if !trimmed.is_empty() {
-            return trimmed;
-        }
-    }
-    if let Some(tweaks) = tweaks_catalog.get("tweaks").and_then(Value::as_array) {
-        if let Some(entry) = tweaks.iter().find(|t| get_str(t, &["id"]) == id) {
-            let def = get_str(entry, &["defaultValue"]).trim();
-            if !def.is_empty() {
-                return def;
-            }
-        }
-    }
-    fallback
 }
 
 pub fn render_wtdr_sysopt(profile: &Value) -> String {
@@ -919,15 +807,6 @@ pub fn render_tis_config(profile: &Value, tweaks_catalog: &Value) -> String {
     format!("{}\r\n", lines.join("\r\n"))
 }
 
-pub const EEA_LINKED_TWEAK_IDS: &[&str] = &[
-    "disableLockScreenWidgets",
-    "disableSearchHighlights",
-    "disableWindowsBackup",
-    "disableScoobe",
-    "disableStartAccountNotifications",
-    "hideExplorerCloudRecommendations",
-];
-
 pub fn render_modernopt_config_json(
     profile: &Value,
     tweaks_catalog: &Value,
@@ -936,14 +815,18 @@ pub fn render_modernopt_config_json(
     resolved_version: &str,
 ) -> Result<String, String> {
     let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
-    let trv_prof = get_str(profile, &["likeLtsc", "targetReleaseVersion"]);
-    let trv = if trv_prof.trim().is_empty() {
+    let pause_fu = get_bool(profile, &["likeLtsc", "pauseFeatureUpdates"], false);
+    let trv_prof = validate_target_release_version(
+        pause_fu,
+        get_str(profile, &["likeLtsc", "targetReleaseVersion"]),
+    )?;
+    let trv = if trv_prof.is_empty() {
         target_release_version.trim().to_ascii_uppercase()
     } else {
-        trv_prof.trim().to_ascii_uppercase()
+        trv_prof
     };
     let eea_country_raw = get_str(profile, &["eeaRegion", "country"]);
-    let (_, eea_country_code) = crate::offline_reg::get_eea_geo_info(eea_country_raw);
+    let (_, eea_country_code) = crate::schema::get_eea_geo_info(eea_country_raw);
     let eea_country = eea_country_code.to_string();
     let sudo_mode_raw = get_str(profile, &["features", "builtinSudoMode"]).trim();
     let sudo_mode = match sudo_mode_raw.to_ascii_lowercase().as_str() {
@@ -1185,7 +1068,7 @@ pub fn render_workflow_artifacts(
         && get_bool(profile, &["eeaRegion", "syncUserGeo"], false)
     {
         let (geo_id, _) =
-            crate::offline_reg::get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
+            crate::schema::get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
         let oobe_xml = render_oobe_xml(geo_id)?;
         write_text_utf8_nobom(
             &common_dir.join(r"Windows\System32\Oobe\Info\Oobe.xml"),

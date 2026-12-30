@@ -1,4 +1,7 @@
-use crate::template::{get_bool, get_str, resolve_tweak_bool, resolve_tweak_str};
+pub use crate::schema::{get_eea_geo_info, EEA_COUNTRIES};
+use crate::schema::{
+    get_bool, get_str, resolve_tweak_bool, resolve_tweak_str, validate_target_release_version,
+};
 use crate::tools::silent_command;
 use serde_json::Value;
 use std::path::Path;
@@ -409,51 +412,6 @@ pub fn get_offline_windows_display_version(mount_path: &Path) -> Result<OfflineW
     };
     guard.unload()?;
     Ok(ver)
-}
-
-pub const EEA_COUNTRIES: &[(&str, u32)] = &[
-    // EU 27
-    ("AT", 14),
-    ("BE", 21),
-    ("BG", 35),
-    ("CY", 59),
-    ("CZ", 75),
-    ("DE", 94),
-    ("DK", 61),
-    ("EE", 70),
-    ("ES", 217),
-    ("FI", 77),
-    ("FR", 84),
-    ("GR", 98),
-    ("HR", 108),
-    ("HU", 109),
-    ("IE", 68),
-    ("IT", 118),
-    ("LT", 141),
-    ("LU", 147),
-    ("LV", 140),
-    ("MT", 163),
-    ("NL", 176),
-    ("PL", 191),
-    ("PT", 193),
-    ("RO", 200),
-    ("SE", 221),
-    ("SI", 212),
-    ("SK", 143),
-    // EFTA-EEA 3
-    ("IS", 110),
-    ("LI", 145),
-    ("NO", 177),
-];
-
-pub fn get_eea_geo_info(country_code: &str) -> (u32, &'static str) {
-    let norm = country_code.trim().to_ascii_uppercase();
-    for &(code, geo_id) in EEA_COUNTRIES {
-        if code == norm {
-            return (geo_id, code);
-        }
-    }
-    (68, "IE")
 }
 
 pub fn apply_boot_wim_labconfig(boot_mount_path: &Path) -> Result<bool, String> {
@@ -984,10 +942,11 @@ pub fn apply_offline_registry_tweaks_with_log(
 
         if get_bool(profile, &["likeLtsc", "pauseFeatureUpdates"], false) {
             let trv_prof = get_str(profile, &["likeLtsc", "targetReleaseVersion"]);
-            let trv = if trv_prof.trim().is_empty() {
+            let validated = validate_target_release_version(true, trv_prof)?;
+            let trv = if validated.is_empty() {
                 detected_display_version.trim().to_ascii_uppercase()
             } else {
-                trv_prof.trim().to_ascii_uppercase()
+                validated
             };
             if !trv.is_empty() {
                 let wu = format!(r"{rk}\Policies\Microsoft\Windows\WindowsUpdate");
