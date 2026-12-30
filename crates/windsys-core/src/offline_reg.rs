@@ -161,10 +161,33 @@ pub fn set_offline_reg_value(
     Ok(())
 }
 
+fn has_word_token(haystack: &str, needle: &str) -> bool {
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    if nb.is_empty() || nb.len() > hb.len() {
+        return false;
+    }
+    let mut start = 0;
+    while let Some(pos) = haystack[start..].find(needle) {
+        let abs = start + pos;
+        let end = abs + nb.len();
+        let left_ok = abs == 0 || !hb[abs - 1].is_ascii_alphanumeric();
+        let right_ok = end == hb.len() || !hb[end].is_ascii_alphanumeric();
+        if left_ok && right_ok {
+            return true;
+        }
+        start = abs + 1;
+    }
+    false
+}
+
 fn is_access_denied_reg_err(err: &str) -> bool {
     let lower = err.to_lowercase();
     const PATTERNS: &[&str] = &[
         "access is denied",
+        "access denied",
+        "error 5",
+        "error: 5",
         "zugriff verweigert",
         "accès refusé",
         "acceso denegado",
@@ -174,7 +197,38 @@ fn is_access_denied_reg_err(err: &str) -> bool {
         "アクセスが拒否",
         "액세스가 거부",
     ];
-    PATTERNS.iter().any(|p| lower.contains(p))
+    PATTERNS.iter().any(|p| {
+        if *p == "error 5" || *p == "error: 5" {
+            has_word_token(&lower, p)
+        } else {
+            lower.contains(p)
+        }
+    }) || has_word_token(&lower, "0x5")
+}
+
+pub fn set_offline_reg_value_soft_with_log(
+    key_path: &str,
+    name: &str,
+    reg_type: &str,
+    value: &str,
+    mount_name: &str,
+    note: &str,
+    on_log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
+    match set_offline_reg_value(key_path, name, reg_type, value) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let _ = mount_name;
+            if is_access_denied_reg_err(&err) {
+                on_log(&format!(
+                    "  INFO: Host UCPD blocked offline write to {name} ({note}); online policy/fallback will handle it."
+                ));
+                Ok(())
+            } else {
+                Err(err)
+            }
+        }
+    }
 }
 
 pub fn set_offline_reg_value_soft(
@@ -185,20 +239,15 @@ pub fn set_offline_reg_value_soft(
     mount_name: &str,
     note: &str,
 ) -> Result<(), String> {
-    match set_offline_reg_value(key_path, name, reg_type, value) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let hive_intact = !mount_name.is_empty() && hklm_subkey_exists(mount_name);
-            if is_access_denied_reg_err(&err) || (hive_intact && err.contains("exit Some(1)")) {
-                println!(
-                    "  INFO: Host UCPD blocked offline write to {name} ({note}); online policy/fallback will handle it."
-                );
-                Ok(())
-            } else {
-                Err(err)
-            }
-        }
-    }
+    set_offline_reg_value_soft_with_log(
+        key_path,
+        name,
+        reg_type,
+        value,
+        mount_name,
+        note,
+        &mut |msg| println!("{msg}"),
+    )
 }
 
 pub fn set_offline_reg_default_value(
@@ -433,6 +482,22 @@ pub fn apply_offline_registry_tweaks(
     tweaks_catalog: &Value,
     detected_display_version: &str,
 ) -> Result<(), String> {
+    apply_offline_registry_tweaks_with_log(
+        mount_path,
+        profile,
+        tweaks_catalog,
+        detected_display_version,
+        &mut |msg| println!("{msg}"),
+    )
+}
+
+pub fn apply_offline_registry_tweaks_with_log(
+    mount_path: &Path,
+    profile: &Value,
+    tweaks_catalog: &Value,
+    detected_display_version: &str,
+    on_log: &mut dyn FnMut(&str),
+) -> Result<(), String> {
     let pid = std::process::id();
     let sys_hive = mount_path.join(r"Windows\System32\config\SYSTEM");
     let sw_hive = mount_path.join(r"Windows\System32\config\SOFTWARE");
@@ -627,13 +692,14 @@ pub fn apply_offline_registry_tweaks(
 
         // EEA / EU DMA Region (pure registry, NEVER modifies IntegratedServicesRegionPolicySet.json)
         if eea_enabled {
-            set_offline_reg_value_soft(
+            set_offline_reg_value_soft_with_log(
                 &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion"),
                 "DeviceRegion",
                 "REG_DWORD",
                 &eea_nation.to_string(),
                 guard.mount_name(),
                 "EEA DeviceRegion",
+                on_log,
             )?;
         }
 
@@ -728,23 +794,25 @@ pub fn apply_offline_registry_tweaks(
             )?;
         }
         if disable_widgets {
-            set_offline_reg_value_soft(
+            set_offline_reg_value_soft_with_log(
                 &format!(r"{rk}\Policies\Microsoft\Dsh"),
                 "AllowNewsAndInterests",
                 "REG_DWORD",
                 "0",
                 guard.mount_name(),
                 "Widgets machine policy",
+                on_log,
             )?;
         }
         if disable_lock_widgets {
-            set_offline_reg_value_soft(
+            set_offline_reg_value_soft_with_log(
                 &format!(r"{rk}\Policies\Microsoft\Dsh"),
                 "DisableWidgetsOnLockScreen",
                 "REG_DWORD",
                 "1",
                 guard.mount_name(),
                 "Lock screen widgets policy",
+                on_log,
             )?;
         }
         if disable_search_highlights {
@@ -1347,9 +1415,15 @@ mod tests {
     #[test]
     fn detects_ucpd_access_denied_errors() {
         assert!(is_access_denied_reg_err("ERROR: Access is denied."));
+        assert!(is_access_denied_reg_err("reg add failed (exit Some(1)): access denied"));
+        assert!(is_access_denied_reg_err("Win32 error 5"));
+        assert!(is_access_denied_reg_err("HRESULT 0x5"));
         assert!(is_access_denied_reg_err("错误: 拒绝访问。"));
         assert!(is_access_denied_reg_err("錯誤: 存取被拒。"));
         assert!(is_access_denied_reg_err("エラー: アクセスが拒否されました。"));
         assert!(!is_access_denied_reg_err("ERROR: Invalid syntax."));
+        assert!(!is_access_denied_reg_err("reg add failed (exit Some(1)): ERROR: The system was unable to find the specified registry key or value."));
+        assert!(!is_access_denied_reg_err("ERROR: 0x57 invalid parameter"));
+        assert!(!is_access_denied_reg_err("Win32 error 50"));
     }
 }

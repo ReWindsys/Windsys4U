@@ -1142,6 +1142,7 @@ fn launch_elevated_build(
             return Err(e);
         }
 
+        let cancel_observer = cancel_sender.clone();
         registry.insert(tid.clone(), TaskCancelHandle::Pipe(cancel_sender));
         let reg_arc = registry.clone_arc();
         let app_c = app.clone();
@@ -1170,13 +1171,14 @@ fn launch_elevated_build(
                     error: _,
                 } => {
                     got_done = true;
+                    let cancelled = cancel_observer.was_cancel_requested();
                     let _ = app_c.emit(
                         "task-done",
                         TaskDoneEvent {
                             task_id: tid_c.clone(),
                             code,
-                            ok,
-                            cancelled: false,
+                            ok: if cancelled { false } else { ok },
+                            cancelled,
                         },
                     );
                 }
@@ -1198,13 +1200,14 @@ fn launch_elevated_build(
                     },
                 );
                 let _ = std::fs::remove_file(&req_path_c);
+                let cancelled = cancel_observer.was_cancel_requested();
                 let _ = app_c.emit(
                     "task-done",
                     TaskDoneEvent {
                         task_id: tid_c,
                         code: -1,
                         ok: false,
-                        cancelled: false,
+                        cancelled,
                     },
                 );
             }

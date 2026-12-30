@@ -3,8 +3,7 @@ use super::sysinfo::{read_deploy_message, read_mem_usage, read_windsys_ini, CpuS
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use windows_sys::Win32::Foundation::{
     COLORREF, FreeLibrary, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
@@ -48,6 +47,10 @@ fn rgb_ref(r: u8, g: u8, b: u8) -> COLORREF {
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+fn should_show_long_deploy_warning(elapsed_secs: u64) -> bool {
+    elapsed_secs >= 1800
 }
 
 fn format_elapsed(sec: u64) -> String {
@@ -624,7 +627,7 @@ impl GdiPlusApi {
         // ================= Right Main Area (x = 268..756, w = 488) =================
         let rx = 268.0_f32;
         let rw = 488.0_f32;
-        let show_warn = st.elapsed_secs >= 1800;
+        let show_warn = should_show_long_deploy_warning(st.elapsed_secs);
         let msg_y = if show_warn { 114.0_f32 } else { 88.0_f32 };
 
         if show_warn {
@@ -992,7 +995,7 @@ struct DeployState {
     sampler: CpuSampler,
     gdip: Option<GdiPlusApi>,
     scale: f32,
-    start_secs: u64,
+    start_instant: Instant,
     poll_ticks: u64,
     ver_code: String,
     ver_pill: String,
@@ -1009,14 +1012,7 @@ thread_local! {
     static STATE: RefCell<Option<DeployState>> = const { RefCell::new(None) };
 }
 
-static START_EPOCH: AtomicU64 = AtomicU64::new(0);
-
 fn poll_deploy_registry(update_sys_stats: bool) {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let start = START_EPOCH.load(Ordering::Relaxed);
     let dm = read_deploy_message();
     let mem = if update_sys_stats {
         Some(read_mem_usage())
@@ -1037,7 +1033,7 @@ fn poll_deploy_registry(update_sys_stats: bool) {
                 st.progress = d.progress.min(100);
             }
             if update_sys_stats {
-                st.elapsed_secs = now.saturating_sub(if start > 0 { start } else { st.start_secs });
+                st.elapsed_secs = st.start_instant.elapsed().as_secs();
                 st.cpu_pct = st.sampler.sample_percent().round() as u32;
                 if let Some(m) = mem {
                     st.mem_pct = m.percent;
@@ -1146,11 +1142,7 @@ unsafe extern "system" fn wnd_proc(
 }
 
 pub fn run_native_deploy_ui() {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    START_EPOCH.store(now, Ordering::Relaxed);
+    let start_instant = Instant::now();
 
     let (ver_code, ver_pill) = read_windsys_ini()
         .map(|ini| {
@@ -1189,7 +1181,7 @@ pub fn run_native_deploy_ui() {
                 sampler: CpuSampler::new(),
                 gdip,
                 scale,
-                start_secs: now,
+                start_instant,
                 poll_ticks: 0,
                 ver_code,
                 ver_pill,
@@ -1269,5 +1261,25 @@ pub fn run_native_deploy_ui() {
         STATE.with(|cell| {
             *cell.borrow_mut() = None;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_formatting_and_warning_threshold_are_consistent() {
+        assert_eq!(format_elapsed(0), "00:00");
+        assert_eq!(format_elapsed(65), "01:05");
+        assert_eq!(format_elapsed(1799), "29:59");
+        assert!(!should_show_long_deploy_warning(1799));
+        assert_eq!(format_elapsed(1800), "30:00");
+        assert!(should_show_long_deploy_warning(1800));
+        assert_eq!(format_elapsed(3661), "01:01:01");
+        let t0 = Instant::now();
+        let t1 = Instant::now();
+        assert!(t1 >= t0);
+        assert!(t0.elapsed().as_secs() < 5);
     }
 }

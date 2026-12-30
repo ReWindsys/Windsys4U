@@ -521,8 +521,12 @@ pub struct ToolboxBuildResult {
 }
 
 pub fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    if !src.is_dir() {
+        return Err(format!("Source directory does not exist: '{}'", src.display()));
+    }
     fs::create_dir_all(dst).map_err(|e| format!("Failed creating '{}': {e}", dst.display()))?;
-    for entry in WalkDir::new(src).into_iter().filter_map(Result::ok) {
+    for entry_res in WalkDir::new(src) {
+        let entry = entry_res.map_err(|e| format!("Failed walking '{}': {e}", src.display()))?;
         let rel = entry
             .path()
             .strip_prefix(src)
@@ -1048,6 +1052,8 @@ mod tests {
         copy_dir_recursive(&src, &dst).unwrap();
         assert_eq!(fs::read(dst.join("a.txt")).unwrap(), b"hello");
         assert_eq!(fs::read(dst.join("sub").join("b.bin")).unwrap(), b"world");
+
+        assert!(copy_dir_recursive(&base.join("does_not_exist"), &base.join("dst2")).is_err());
 
         let _ = fs::remove_dir_all(&base);
     }

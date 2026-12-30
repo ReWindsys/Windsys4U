@@ -5,8 +5,8 @@ use crate::encoding::{
     write_text_utf8_nobom,
 };
 use crate::offline_reg::{
-    apply_boot_wim_labconfig, apply_offline_registry_tweaks, get_offline_windows_display_version,
-    read_hklm_reg_dword, read_hklm_reg_sz, OfflineHiveGuard,
+    apply_boot_wim_labconfig, apply_offline_registry_tweaks_with_log,
+    get_offline_windows_display_version, read_hklm_reg_dword, read_hklm_reg_sz, OfflineHiveGuard,
 };
 use crate::profiles::{read_yaml_as_json, resolve_profile_path};
 use crate::progress::{
@@ -718,7 +718,7 @@ impl DismMountGuard {
                 for cleanup_try in 1..=3 {
                     let _ = run_dism_cleanup_wim(&self.dism_path);
                     let _ = fs::remove_dir_all(&self.mount_dir);
-                    if query_wimmount_status(&self.mount_dir) != Some(0) {
+                    if query_wimmount_status(&self.mount_dir).is_none() {
                         break;
                     }
                     if cleanup_try < 3 && sleep_cancellable(2000, cancel) {
@@ -726,7 +726,7 @@ impl DismMountGuard {
                         return Err("构建已中止。".into());
                     }
                 }
-                if query_wimmount_status(&self.mount_dir) != Some(0) {
+                if query_wimmount_status(&self.mount_dir).is_none() {
                     match verify_committed_wim(
                         &self.wim_path,
                         self.wim_index,
@@ -1672,9 +1672,29 @@ where
         on_event,
     )?;
     if r_mnt.cancelled {
+        if query_wimmount_status(&mount_dir).is_some() {
+            let mut partial_guard = DismMountGuard::new(
+                dism.to_path_buf(),
+                mount_dir.clone(),
+                working_wim.clone(),
+                1,
+                tools.wimlib_path.clone(),
+            );
+            partial_guard.discard_and_cleanup();
+        }
         return Err("构建已中止。".into());
     }
     if r_mnt.exit_code != 0 {
+        if query_wimmount_status(&mount_dir).is_some() {
+            let mut partial_guard = DismMountGuard::new(
+                dism.to_path_buf(),
+                mount_dir.clone(),
+                working_wim.clone(),
+                1,
+                tools.wimlib_path.clone(),
+            );
+            partial_guard.discard_and_cleanup();
+        }
         return Err(format!("DISM mount failed (exit {})", r_mnt.exit_code));
     }
     let mut mount_guard = DismMountGuard::new(
@@ -1984,7 +2004,13 @@ where
     }
 
     tracker.update("inject", 60.0, "正在写入离线注册表策略...", true, on_event);
-    apply_offline_registry_tweaks(&mount_dir, profile, tweaks_catalog, &off_ver.display_version)?;
+    apply_offline_registry_tweaks_with_log(
+        &mount_dir,
+        profile,
+        tweaks_catalog,
+        &off_ver.display_version,
+        &mut |msg| log_out(on_event, msg),
+    )?;
     tracker.update("inject", 100.0, "组件与离线策略注入完成", true, on_event);
 
     // Stage 5: Commit Volume 1 and build subsequent volumes (honoring inherit: true/false)
@@ -2897,7 +2923,13 @@ pub fn run_elevated_self_test(
         let mut ltsc = read_yaml_as_json(&repo_root.join(r"profiles\pro-ltsc-like.yaml"))?;
         ltsc["securityAndTweaks"]["disableReservedStorage"] = serde_json::json!(true);
         ltsc["securityAndTweaks"]["enableClassicContextMenu"] = serde_json::json!(true);
-        apply_offline_registry_tweaks(&mount_dir, &ltsc, &tweaks_cat, &off_ver.display_version)?;
+        apply_offline_registry_tweaks_with_log(
+            &mount_dir,
+            &ltsc,
+            &tweaks_cat,
+            &off_ver.display_version,
+            &mut |msg| println!("{msg}"),
+        )?;
         let _ = apply_boot_wim_labconfig(&mount_dir)?;
         rep.check(true, "apply_offline_registry_tweaks & apply_boot_wim_labconfig succeeded", "");
 

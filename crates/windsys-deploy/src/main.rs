@@ -11,7 +11,7 @@ mod win {
     use std::path::PathBuf;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, FALSE, HANDLE, LUID, SYSTEMTIME, TRUE,
+        CloseHandle, GetLastError, FALSE, HANDLE, LUID, SYSTEMTIME, TRUE, WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Security::{
         AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
@@ -433,13 +433,12 @@ mod win {
         }
     }
 
-    fn wait_event_or_sleep(hevent: HANDLE, ms: u32) {
+    fn wait_event_or_sleep(hevent: HANDLE, ms: u32) -> bool {
         if !hevent.is_null() {
-            unsafe {
-                WaitForSingleObject(hevent, ms);
-            }
+            unsafe { WaitForSingleObject(hevent, ms) == WAIT_OBJECT_0 }
         } else {
             std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+            false
         }
     }
 
@@ -480,16 +479,20 @@ mod win {
             }
         }
 
+        let mut notify_armed = false;
         let exit_code = loop {
-            if !hkey.is_null() && !hevent.is_null() {
+            if !notify_armed && !hkey.is_null() && !hevent.is_null() {
                 unsafe {
-                    let _ = RegNotifyChangeKeyValue(
+                    if RegNotifyChangeKeyValue(
                         hkey,
                         FALSE,
                         REG_NOTIFY_CHANGE_LAST_SET,
                         hevent,
                         TRUE,
-                    );
+                    ) == ERROR_SUCCESS
+                    {
+                        notify_armed = true;
+                    }
                 }
             }
 
@@ -504,7 +507,9 @@ mod win {
                     if let Some(m) = opt_msg {
                         log_line(&m);
                     }
-                    wait_event_or_sleep(hevent, POLL_WAIT_MS);
+                    if wait_event_or_sleep(hevent, POLL_WAIT_MS) {
+                        notify_armed = false;
+                    }
                 }
                 WatcherAction::TerminateHungWtdr(reason) => {
                     log_line(&reason);
@@ -512,7 +517,9 @@ mod win {
                     if killed == 0 {
                         log_line("INFO: No active WTDR.exe process found during handoff.");
                     }
-                    wait_event_or_sleep(hevent, POLL_WAIT_MS);
+                    if wait_event_or_sleep(hevent, POLL_WAIT_MS) {
+                        notify_armed = false;
+                    }
                 }
                 WatcherAction::TriggerReboot(reason) => {
                     // Re-check once right before initiating reboot to prevent races.
@@ -528,7 +535,9 @@ mod win {
                         || recheck.has_process("tis.exe")
                     {
                         log_line("Aborting fallback reboot: state changed back to active.");
-                        wait_event_or_sleep(hevent, POLL_WAIT_MS);
+                        if wait_event_or_sleep(hevent, POLL_WAIT_MS) {
+                            notify_armed = false;
+                        }
                         continue;
                     }
 
