@@ -1,42 +1,15 @@
 use crate::workspace::AppState;
 use serde_json::Value;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
 use tauri::State;
 use windsys_core::importer::{
     import_custom_software as core_import_custom, inspect_software_import_source,
     remove_custom_software as core_remove_custom, ImportRequest,
 };
 use windsys_core::pack_manager::{
-    check_updates_async, import_local_tool_binary, replace_core_pack_from_file,
-    replace_toolbox_tool_from_file,
+    import_local_tool_binary, replace_core_pack_from_file, replace_toolbox_tool_from_file,
 };
 use windsys_core::tools::find_workflow_tools;
-
-#[tauri::command]
-pub async fn check_software_updates(
-    scope: String,
-    only: Option<Vec<String>>,
-    enabled_packs: Option<Vec<String>>,
-    proxy: Option<String>,
-    state: State<'_, AppState>,
-) -> Result<Value, String> {
-    let root = state.get_root()?;
-    let only_vec = only.unwrap_or_default();
-    let cancel = Arc::new(AtomicBool::new(false));
-    check_updates_async(
-        &root,
-        &scope,
-        &only_vec,
-        enabled_packs.as_deref(),
-        proxy.as_deref(),
-        false,
-        cancel,
-        |_, _| {},
-    )
-    .await
-}
 
 #[tauri::command]
 pub async fn replace_core_pack(

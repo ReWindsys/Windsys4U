@@ -89,22 +89,6 @@ pub struct TaskUpdateEvent {
     pub event: windsys_core::pack_manager::UpdateEvent,
 }
 
-pub fn ps_quote(val: &str) -> String {
-    let mut out = String::with_capacity(val.len() + 2);
-    out.push('\'');
-    for ch in val.chars() {
-        match ch {
-            '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}' => {
-                out.push(ch);
-                out.push(ch);
-            }
-            _ => out.push(ch),
-        }
-    }
-    out.push('\'');
-    out
-}
-
 pub fn reveal_path_in_explorer(raw_path: &str) -> Result<(), String> {
     let clean = raw_path.trim().trim_matches('"');
     if clean.is_empty() {
@@ -169,14 +153,6 @@ mod tests {
 
         reg.remove("t1");
         assert_eq!(reg.cancel("t1").unwrap(), false);
-    }
-
-    #[test]
-    fn ps_quote_wraps_and_escapes_ascii_and_unicode_single_quotes() {
-        assert_eq!(ps_quote("hello"), "'hello'");
-        assert_eq!(ps_quote("it's"), "'it''s'");
-        assert_eq!(ps_quote("a\u{2018}b\u{2019}c"), "'a\u{2018}\u{2018}b\u{2019}\u{2019}c'");
-        assert_eq!(ps_quote("\u{201A}\u{201B}"), "'\u{201A}\u{201A}\u{201B}\u{201B}'");
     }
 
     #[test]

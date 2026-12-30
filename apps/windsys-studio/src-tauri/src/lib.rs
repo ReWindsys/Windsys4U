@@ -101,7 +101,6 @@ pub fn run() {
             commands::system::send_desktop_notification,
             commands::system::open_external_url,
             commands::system::check_app_update,
-            commands::software::check_software_updates,
             commands::software::replace_core_pack,
             commands::software::replace_toolbox_tool,
             commands::software::import_local_tool,

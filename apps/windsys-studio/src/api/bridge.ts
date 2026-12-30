@@ -12,7 +12,6 @@ import type {
   ProfileListItem,
   ProxyDiagnostics,
   ProxyMode,
-  SoftwareUpdateItem,
   StudioPrefs,
   TaskDoneEvent,
   TaskLogEvent,
@@ -44,16 +43,6 @@ export const studioApi = {
     invoke<ProxyDiagnostics>('detect_proxy_status', args ?? {}),
   checkAppUpdate: (proxy?: string) =>
     invoke<AppUpdateInfo>('check_app_update', { proxy }),
-  checkSoftwareUpdates: (args: {
-    scope: 'Packs' | 'Toolbox' | 'All';
-    only?: string[];
-    enabledPacks?: string[];
-    proxy?: string;
-  }) =>
-    invoke<{ ok: boolean; scope: string; checkedAt: string; items: SoftwareUpdateItem[] }>(
-      'check_software_updates',
-      args
-    ),
   replaceCorePack: (args: {
     packId: string;
     sourcePath: string;
@@ -181,7 +170,7 @@ export const studioApi = {
     outputDir: string;
     noProfileSidecar?: boolean;
     noEmbedProfile?: boolean;
-  }) => invoke<{ command: string; updateCommand: string }>('generate_build_command', args),
+  }) => invoke<{ command: string }>('generate_build_command', args),
   runWorkflowTask: (args: {
     taskId: string;
     action: 'check_updates' | 'rebuild_toolbox' | 'update_tools' | 'update_all' | 'update_packs' | 'update_toolbox';

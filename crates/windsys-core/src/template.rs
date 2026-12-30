@@ -369,17 +369,6 @@ LogonRunasAdmin=0\r\n"
     ))
 }
 
-pub fn render_wtdr_sysopt(profile: &Value) -> String {
-    render_wtdr_sysopt_with_catalog(profile, &Value::Null, None)
-}
-
-pub fn render_wtdr_sysopt_with_wallpaper(
-    profile: &Value,
-    wallpaper_override: Option<&str>,
-) -> String {
-    render_wtdr_sysopt_with_catalog(profile, &Value::Null, wallpaper_override)
-}
-
 pub fn render_wtdr_sysopt_with_catalog(
     profile: &Value,
     tweaks_catalog: &Value,

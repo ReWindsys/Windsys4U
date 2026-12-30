@@ -395,7 +395,6 @@ pub struct PipeServer {
     ev_pipe: Option<std::os::windows::io::OwnedHandle>,
     ctl_pipe_init: Option<std::os::windows::io::OwnedHandle>,
     ctl_pipe_connected: Arc<Mutex<Option<std::os::windows::io::OwnedHandle>>>,
-    base_name: String,
     closed: Arc<AtomicBool>,
     pending_cancel: Arc<AtomicBool>,
     abort_waiting: Arc<AtomicBool>,
@@ -414,15 +413,10 @@ impl PipeServer {
             ev_pipe: Some(ev_pipe),
             ctl_pipe_init: Some(ctl_pipe_init),
             ctl_pipe_connected: Arc::new(Mutex::new(None)),
-            base_name: base_name.to_string(),
             closed: Arc::new(AtomicBool::new(false)),
             pending_cancel: Arc::new(AtomicBool::new(false)),
             abort_waiting: Arc::new(AtomicBool::new(false)),
         })
-    }
-
-    pub fn base_name(&self) -> &str {
-        &self.base_name
     }
 
     pub fn cancel_sender(&self) -> PipeCancelSender {
@@ -508,11 +502,6 @@ pub struct PipeCancelSender {
 
 #[cfg(windows)]
 impl PipeCancelSender {
-    pub fn abort_waiting(&self) {
-        self.pending_cancel.store(true, Ordering::Release);
-        self.abort_waiting.store(true, Ordering::Release);
-    }
-
     pub fn was_cancel_requested(&self) -> bool {
         self.pending_cancel.load(Ordering::Acquire)
     }

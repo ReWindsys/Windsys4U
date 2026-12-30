@@ -295,21 +295,8 @@ pub fn generate_build_command(
         parts.join(" ")
     };
 
-    let upd_cmd = if let Some(ref cli_exe) = cli_cand {
-        format!(
-            "{} update --target all",
-            quote_win32_arg(&strip_win_verbatim_prefix(cli_exe))
-        )
-    } else {
-        format!(
-            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File {} -Target All",
-            quote_win32_arg(&strip_win_verbatim_prefix(&root.join("Update-Packs.ps1")))
-        )
-    };
-
     Ok(json!({
-        "command": command,
-        "updateCommand": upd_cmd
+        "command": command
     }))
 }
 

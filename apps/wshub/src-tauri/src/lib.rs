@@ -6,11 +6,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::time::{SystemTime, UNIX_EPOCH};
-use sysinfo::{
-    collect_system_info, read_deploy_message, read_mem_usage, read_windsys_ini, CpuSampler,
-    DeployMessage, MemUsage, SystemInfo, WindsysIni,
-};
-use tauri::{State, WebviewUrl, WebviewWindowBuilder};
+use sysinfo::{collect_system_info, read_windsys_ini, SystemInfo, WindsysIni};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEPLOY_LOG_PATH: &str = r"C:\Windows\Temp\WSHub_deploy.log";
 
@@ -71,21 +68,6 @@ pub fn deploy_log(msg: &str) {
 #[tauri::command]
 fn get_windsys_ini() -> Option<WindsysIni> {
     read_windsys_ini()
-}
-
-#[tauri::command]
-fn get_deploy_message() -> Option<DeployMessage> {
-    read_deploy_message()
-}
-
-#[tauri::command]
-fn get_cpu_usage(sampler: State<'_, CpuSampler>) -> f64 {
-    sampler.sample_percent()
-}
-
-#[tauri::command]
-fn get_mem_usage() -> MemUsage {
-    read_mem_usage()
 }
 
 #[tauri::command]
@@ -175,12 +157,8 @@ pub fn run() {
 
     let udf_dir = resolve_webview_data_dir(false);
     let builder_res = tauri::Builder::default()
-        .manage(CpuSampler::new())
         .invoke_handler(tauri::generate_handler![
             get_windsys_ini,
-            get_deploy_message,
-            get_cpu_usage,
-            get_mem_usage,
             get_system_info,
             open_url
         ])
