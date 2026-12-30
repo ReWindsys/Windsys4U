@@ -11,4 +11,4 @@
    - 可选卸载 Edge 本体时必须带上 `--msedge` 并结束残留进程，严格排除路径包含 `EdgeWebView` 的安装器，确保 `EdgeWebView2` 完好并输出校验日志；
    - 欧盟 DMA 逻辑仅写入 `DeviceRegion` / `Geo` 注册表，绝不修改 `IntegratedServicesRegionPolicySet.json`；
    - 不支持硬件水印必须写入 `UnsupportedHardwareNotificationCache\SV2 = 0`（`.DEFAULT` 与 `HKCU` 双写）。
-5. **与配置契约同步**：新增配置字段时，需同步更新 `catalog/tweaks-catalog.yaml`、`crates/windsys-core/src/template.rs`、`profiles/*.yaml` 与 `apps/windsys-studio/` 界面。
+5. **共享库与配置契约同步**：跨部署与桌面脚本复用的逻辑（含 `EdgeWebView2` 校验与欧盟 DMA `GeoID` 映射）统一维护在 `Common-OptLib.ps1`（`MODERNOPT_DEPLOY_SCRIPTS` 白名单会自动注入）；新增配置字段时，需同步更新 `catalog/tweaks-catalog.yaml`、`crates/windsys-core/src/template.rs`、`profiles/*.yaml` 与 `apps/windsys-studio/` 界面。
