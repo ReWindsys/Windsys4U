@@ -20,6 +20,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   EmptyState,
+  HelpTip,
   SearchInput,
   SegmentedTabsList,
   SegmentedTabsTrigger,
@@ -450,25 +451,48 @@ export function AppxStep() {
                 )}
 
                 <CollapsibleGroup
-                  title="高级：手动追加额外移除的包 ID (extraRemoveList)"
+                  title="高级：额外移除清单与严格移除模式"
                   count={(p.appx.extraRemoveList || []).length}
                   defaultOpen={false}
+                  extra={p.appx.strict ? <Badge variant="warning">严格模式</Badge> : undefined}
                 >
-                  <div className="p-3.5 bg-surface">
-                    <Textarea
-                      rows={3}
-                      value={(p.appx.extraRemoveList || []).join('\n')}
-                      placeholder="每行一个完整包 ID，如 Microsoft.ExampleApp"
-                      className="font-mono text-[12px]"
-                      onChange={(e) =>
-                        s.mutateProfile((d) => {
-                          d.appx.extraRemoveList = e.target.value
-                            .split(/\r?\n/)
-                            .map((x) => x.trim())
-                            .filter(Boolean);
-                        })
-                      }
-                    />
+                  <div className="flex flex-col gap-3 bg-surface p-3.5">
+                    <div className="flex items-center justify-between gap-4 rounded-[6px] border border-border bg-subtle/50 px-3.5 py-2.5">
+                      <div>
+                        <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-fg">
+                          <span>严格移除模式 (appx.strict)</span>
+                          <HelpTip help={s.helpFor('appxStrict')} />
+                        </div>
+                        <div className="text-[11.5px] text-fg-secondary">
+                          若移除清单中某应用在当前源镜像中不存在，则立即中止构建并报错；跨版本复用方案建议保持关闭。
+                        </div>
+                      </div>
+                      <Switch
+                        checked={Boolean(p.appx.strict)}
+                        aria-label="严格移除模式"
+                        onCheckedChange={(v) => s.mutateProfile((d) => { d.appx.strict = v; })}
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1.5">
+                      <label htmlFor="appxExtraRemove" className="text-[12px] font-medium text-fg">
+                        额外移除的包 ID (extraRemoveList)
+                      </label>
+                      <Textarea
+                        id="appxExtraRemove"
+                        rows={3}
+                        value={(p.appx.extraRemoveList || []).join('\n')}
+                        placeholder="每行一个完整包 ID，如 Microsoft.ExampleApp"
+                        className="font-mono text-[12px]"
+                        onChange={(e) =>
+                          s.mutateProfile((d) => {
+                            d.appx.extraRemoveList = e.target.value
+                              .split(/\r?\n/)
+                              .map((x) => x.trim())
+                              .filter(Boolean);
+                          })
+                        }
+                      />
+                    </div>
                   </div>
                 </CollapsibleGroup>
               </div>

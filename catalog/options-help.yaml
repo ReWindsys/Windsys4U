@@ -167,3 +167,28 @@ items:
     what: 控制 [5/5] 阶段 wimlib 执行 LZX 优化与 LZMS 固实 ESD 压缩的线程上限。auto 模式下：LZX 直接使用本机全部逻辑 CPU 线程；ESD 固实压缩（64M chunk）按 min(CPU 线程数, floor((实时可用内存GB - 2) / 1.5)) 动态计算，不再设固定 6/8 封顶。
     recommended: 推荐保持 auto（低配防 0xC0000005 内存崩溃，32 GB+ 内存/多核高配机器可自动跑满）。
     notes: 手动填写正整数时会钳制在本机逻辑 CPU 线程数以内；无论自动或手动，一旦 wimlib 异常退出仍会自动降线程重试（--threads=2），最终失败则自动回退原生 DISM。
+  - id: optimizeWim
+    title: 优化重压缩 WIM 镜像 (output.optimizeWim)
+    what: 输出独立 .wim 镜像或 ISO 内置 install.wim 时，调用 wimlib optimize --recompress 执行去重与重压缩以进一步缩小体积。
+    recommended: 建议保持开启；仅输出 ESD 时构建引擎会自动跳过该步骤，避免重复耗时。
+    notes: 本机未安装 wimlib 时自动跳过此优化步骤，不会中断构建。
+  - id: appxStrict
+    title: 严格移除模式 (appx.strict)
+    what: 开启后，若移除清单中的任一目标 UWP 包在当前源镜像中不存在，将立即中止构建并报错。
+    recommended: 跨版本复用同一配置方案时建议保持关闭；仅在排查特定版本包名是否完全匹配时临时开启。
+    notes: 未知新发现组件在默认 keep_selected 模式下依然遵循安全保留原则。
+  - id: metaRegisteredOwner
+    title: 注册所有者 (meta.registeredOwner)
+    what: 写入应答文件 unattend.xml 的 <RegisteredOwner> 节点，用于系统初始注册信息展示。
+    recommended: 可按需修改，默认值为 WindowsUser。
+    notes: 仅影响新装系统的初始元数据，可留空或填写英文/中文名称。
+  - id: metaTimeZone
+    title: 默认时区 (meta.timeZone)
+    what: 写入应答文件 unattend.xml 的 <TimeZone> 节点，必须是 Windows 标准时区 ID（例如 China Standard Time、UTC）。
+    recommended: 建议保持默认 China Standard Time 或从输入建议列表中选择标准时区 ID。
+    notes: 填写非标准时区名称可能导致 Windows OOBE 无法识别并回退默认时区。
+  - id: metaWorkgroup
+    title: 默认工作组 (meta.workgroup)
+    what: 写入应答文件 unattend.xml 的 <JoinWorkgroup> 节点，指定系统首次安装后的默认 NetBIOS 工作组名。
+    recommended: 普通家庭与办公环境建议保持默认 WORKGROUP。
+    notes: 建议使用不超过 15 个 ASCII 大写字母、数字或连字符的合规名称。

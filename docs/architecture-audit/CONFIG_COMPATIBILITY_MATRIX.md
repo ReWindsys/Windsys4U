@@ -14,7 +14,7 @@
 | 配置包含未知字段 | 不应静默丢弃 | Rust Profile 全链路使用保序 `serde_json::Value` 无损往返；`StudioPrefs` 新增 `#[serde(flatten, default)] pub extra: Map<String, Value>`；TS 侧 `mergeProfileWithDefaults` 与 `normalizeOutDateConfig` 改为先展开原对象再覆盖已知字段 |
 | 字段名称发生变化 | 提供迁移机制 | `appx.removeList` 兼容旧模式；`packs.customPacks[].firstDesktop` 无 `runTiming` 时按兼容语义解释；`StudioPrefs` 无 `proxyMode` 且 `defaultProxy` 非空时自动迁移为 `manual`；`importer.rs` 暂留 PascalCase 供 CLI 与旧测试兼容 |
 | 字段类型发生变化 | 明确报错或转换 | `targetReleaseVersion`、`hostname`、`volume.key`、`runTiming`、`deployOrderCustomize` 等在写入/渲染前校验或严格报错（Phase 2B 将补齐 Rust 侧 `targetReleaseVersion` 格式校验） |
-| UI 不展示某个字段 | 保留其原始有效值 | 全部 8 项隐藏字段（见第 2 节表）在 `profiles.rs`、`mergeProfileWithDefaults` 与 `DeployStep.tsx` 保存往返中无损保留；已修复 `DeployStep.tsx:247` 用 `nameTemplate` 静默覆盖 `descTemplate` 的缺陷 |
+| UI 不展示某个字段 | 保留其原始有效值 | 全部 4 项有意隐藏字段（`deployUi.wtdrTakeover` 与 `volumes[].{customUser,adminGroup,descTemplate}`）在 `profiles.rs`、`mergeProfileWithDefaults` 与 `DeployStep.tsx` 保存往返中无损保留；`meta.{registeredOwner,timeZone,workgroup}`、`appx.strict` 与 `output.optimizeWim` 已在 Studio UI 暴露；已修复 `DeployStep.tsx:247` 用 `nameTemplate` 静默覆盖 `descTemplate` 的缺陷 |
 | 用户导入旧 Profile | 尽可能保持原有语义 | `read_external_profile` / `parse_profile_yaml` / `mergeProfileWithDefaults` 保留未知字段、旧 `customPacks` 结构与 `# Windsys-Base-Profile:` 血统注释 |
 
 > **Rust Serde 强制规则**：凡是未来将 `serde_json::Value` 渐进替换为强类型结构体（如 `Profile`、`EeaRegion`、`PacksConfig`、`StudioPrefs`、`BuildRequest`），必须标注 `#[serde(flatten, default)] pub extra: serde_json::Map<String, serde_json::Value>` 并配合 `#[serde(default)]`，严禁因暂无 UI 控件或字段未列入当前结构体而在保存时丢弃键。
@@ -29,9 +29,9 @@
 | `meta` | `meta.version` | `"${date(YYMMDD)}"` | 是 | 否 | YAML 字符串（支持 `${date(...)}` 与 `${code}` 展开） | 是 | 是 | 是 |
 | `meta` | `meta.website` | `""` | 否 | 是 | YAML 字符串，写入 `Windsys.ini Website=` | 是 | 是 | 是 |
 | `meta` | `meta.registeredOrganization` | `"Windsys"` | 否 | 是 | YAML 字符串，写入 `unattend.xml` | 是 | 是 | 是 |
-| `meta` | `meta.registeredOwner` | `"WindowsUser"` | 否 | 是 | YAML 字符串，写入 `unattend.xml` | 是 | 是 | **否（隐藏，必须原值保留）** |
-| `meta` | `meta.timeZone` | `"China Standard Time"` | 否 | 是 | YAML 字符串，写入 `unattend.xml` | 是 | 是 | **否（隐藏，必须原值保留）** |
-| `meta` | `meta.workgroup` | `"WORKGROUP"` | 否 | 是 | YAML 字符串，写入 `unattend.xml` | 是 | 是 | **否（隐藏，必须原值保留）** |
+| `meta` | `meta.registeredOwner` | `"WindowsUser"` | 否 | 是 | YAML 字符串，写入 `unattend.xml` | 是 | 是 | 是（默认折叠高级项） |
+| `meta` | `meta.timeZone` | `"China Standard Time"` | 否 | 是 | YAML 字符串，写入 `unattend.xml` | 是 | 是 | 是（默认折叠高级项） |
+| `meta` | `meta.workgroup` | `"WORKGROUP"` | 否 | 是 | YAML 字符串，写入 `unattend.xml` | 是 | 是 | 是（默认折叠高级项） |
 | `source` | `source.editionIndex` | `1` | 否 | 否（整数 ≥ 1） | YAML 整数，`wim_xml` 选卷参考 | 是 | 是 | 是 |
 | `source` | `source.editionName` | `"Professional"` | 否 | 是 | YAML 字符串，`wim_xml` 按版本匹配 | 是 | 是 | 是 |
 | `bypass` | `bypass.hardwareChecks` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
@@ -47,11 +47,11 @@
 | `likeLtsc` | `likeLtsc.pauseFeatureUpdates` | `false` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `likeLtsc` | `likeLtsc.targetReleaseVersion` | `""` | 否 | 是（空则自动探测源镜像） | YAML 字符串（如 `24H2`/`25H2`/`26H2`，TS 校验 `/^\d{2}H[12]$/`，Phase 2B 补 Rust 校验） | 是 | 是 | 是 |
 | `appx` | `appx.mode` | `"keep_selected"` | 否 | 是（默认 `keep_selected`） | YAML 枚举（`keep_selected` 反向差集 / 兼容旧 `remove_list`） | 是 | 是 | 是 |
-| `appx` | `appx.strict` | `false` | 否 | 否 | YAML 布尔；`wim_engine.rs:1717` 真实生效 | 是 | 是 | **否（隐藏，必须原值保留）** |
+| `appx` | `appx.strict` | `false` | 否 | 否 | YAML 布尔；`wim_engine/pipeline.rs` 真实生效 | 是 | 是 | 是（默认折叠高级项） |
 | `appx` | `appx.keepList` | 预设 31 项数组 | 否 | 是（`[]`） | YAML 字符串数组；未知系统 Appx 默认安全保留 | 是 | 是 | 是 |
 | `appx` | `appx.extraRemoveList` | `[]` | 否 | 是（`[]`） | YAML 字符串数组 | 是 | 是 | 是 |
 | `appx` | `appx.removeList` | *(遗留可选)* | 否 | 是 | 兼容旧配置列表；原样保留 | 是 | 是（兼容） | 否（遗留兼容） |
-| `deployUi` | `deployUi.wtdrTakeover` | `true` | 否 | 否 | YAML 布尔；`wim_engine.rs:1951` 控制 `Setup\CmdLine` 接管 | 是 | 是 | **否（隐藏，必须原值保留）** |
+| `deployUi` | `deployUi.wtdrTakeover` | `true` | 否 | 否 | YAML 布尔；`wim_engine/pipeline.rs` 控制 `Setup\CmdLine` 接管 | 是 | 是 | **否（隐藏，必须原值保留）** |
 | `deployUi` | `deployUi.wshub` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.outDateWarning` | `false` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.outDate.mode` | `"days_after_build"` | 否 | 否 | 枚举：`days_after_build` / `fixed_date` | 是 | 是 | 是 |
@@ -100,7 +100,7 @@
 | `output` | `output.compress` | `"max"` | 否 | 是 | 字符串（`max` / `fast` 等） | 是 | 是 | 是 |
 | `output` | `output.threads` | `"auto"` | 否 | 是 | 字符串 `"auto"` 或正整数 | 是 | 是 | 是 |
 | `output` | `output.isoLabel` | `"W11_X64_${buildver}_${code}"` | 否 | 否 | 字符串模板 | 是 | 是 | 是 |
-| `output` | `output.optimizeWim` | `true` | 否 | 否 | YAML 布尔；`progress.rs:133` 与 `wim_engine.rs` 真实生效 | 是 | 是 | **否（隐藏，必须原值保留）** |
+| `output` | `output.optimizeWim` | `true` | 否 | 否 | YAML 布尔；`progress.rs:133` 与 `wim_engine/pipeline.rs` 真实生效 | 是 | 是 | 是 |
 | `<root>` | `<unknown top-level keys>` | *(无)* | 否 | 是 | `profiles.rs` 保序 `Value` 无损往返；`mergeProfileWithDefaults` 顶层先展开 `...raw` | 是 | 是 | 否（保留） |
 
 ---

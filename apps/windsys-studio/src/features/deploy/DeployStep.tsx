@@ -8,6 +8,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  CollapsibleGroup,
   FormField,
   HelpTip,
   Input,
@@ -136,6 +137,60 @@ export function DeployStep() {
                   />
                 </FormField>
               </div>
+              <CollapsibleGroup
+                title="高级应答文件信息 (unattend.xml)"
+                defaultOpen={false}
+                className="mt-4 overflow-hidden rounded-[6px] border border-border"
+              >
+                <div className="grid grid-cols-1 gap-3 bg-surface p-3.5 sm:grid-cols-3">
+                  <FormField label="注册所有者 (meta.registeredOwner)" htmlFor="metaOwner" help={h('metaRegisteredOwner')}>
+                    <Input
+                      id="metaOwner"
+                      value={p.meta.registeredOwner || ''}
+                      placeholder="WindowsUser"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(e) => s.mutateProfile((d) => { d.meta.registeredOwner = e.target.value.trim(); })}
+                    />
+                  </FormField>
+                  <FormField label="默认时区 (meta.timeZone)" htmlFor="metaTimeZone" help={h('metaTimeZone')}>
+                    <Input
+                      id="metaTimeZone"
+                      list="winTimeZones"
+                      value={p.meta.timeZone || ''}
+                      placeholder="China Standard Time"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(e) => s.mutateProfile((d) => { d.meta.timeZone = e.target.value.trim(); })}
+                    />
+                    <datalist id="winTimeZones">
+                      <option value="China Standard Time" />
+                      <option value="UTC" />
+                      <option value="Taipei Standard Time" />
+                      <option value="Singapore Standard Time" />
+                      <option value="Tokyo Standard Time" />
+                      <option value="Korea Standard Time" />
+                      <option value="Pacific Standard Time" />
+                      <option value="Eastern Standard Time" />
+                      <option value="GMT Standard Time" />
+                      <option value="W. Europe Standard Time" />
+                    </datalist>
+                  </FormField>
+                  <FormField label="默认工作组 (meta.workgroup)" htmlFor="metaWorkgroup" help={h('metaWorkgroup')}>
+                    <Input
+                      id="metaWorkgroup"
+                      value={p.meta.workgroup || ''}
+                      placeholder="WORKGROUP"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(e) => s.mutateProfile((d) => { d.meta.workgroup = e.target.value.trim(); })}
+                    />
+                  </FormField>
+                </div>
+              </CollapsibleGroup>
             </section>
 
             <section className="rounded-[8px] border border-border bg-surface overflow-hidden">
@@ -648,6 +703,22 @@ export function DeployStep() {
                   />
                   输出独立 WIM 镜像
                 </label>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-4 rounded-[6px] border border-border bg-subtle/50 px-3.5 py-2.5">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-fg">
+                    <span>优化重压缩 WIM 镜像 (output.optimizeWim)</span>
+                    <HelpTip help={h('optimizeWim')} />
+                  </div>
+                  <div className="text-[11.5px] text-fg-secondary">
+                    输出 .wim 或 ISO 内置 WIM 时执行 wimlib optimize --recompress；仅输出 ESD 时构建引擎自动跳过。
+                  </div>
+                </div>
+                <Switch
+                  checked={Boolean(p.output.optimizeWim)}
+                  aria-label="优化重压缩 WIM 镜像"
+                  onCheckedChange={(v) => s.mutateProfile((d) => { d.output.optimizeWim = v; })}
+                />
               </div>
             </section>
 
