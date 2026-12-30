@@ -148,7 +148,9 @@ export const DEFAULT_OUTDATE_CONFIG: OutDateConfig = {
 };
 
 export function normalizeOutDateConfig(raw?: Partial<OutDateConfig> | null): OutDateConfig {
+  const extra: Record<string, unknown> = isRecord(raw) ? { ...raw } : {};
   return {
+    ...extra,
     mode: raw?.mode === 'fixed_date' ? 'fixed_date' : 'days_after_build',
     expireDays: typeof raw?.expireDays === 'number' && Number.isFinite(raw.expireDays) ? raw.expireDays : DEFAULT_OUTDATE_CONFIG.expireDays,
     fixedDate: typeof raw?.fixedDate === 'string' ? raw.fixedDate : '',
@@ -157,7 +159,7 @@ export function normalizeOutDateConfig(raw?: Partial<OutDateConfig> | null): Out
     actionUrl: typeof raw?.actionUrl === 'string' ? raw.actionUrl : '',
     actionButtonText: typeof raw?.actionButtonText === 'string' && raw.actionButtonText.trim() ? raw.actionButtonText : DEFAULT_OUTDATE_CONFIG.actionButtonText,
     countdownSeconds: typeof raw?.countdownSeconds === 'number' && Number.isFinite(raw.countdownSeconds) ? Math.max(0, raw.countdownSeconds) : 0,
-  };
+  } as OutDateConfig;
 }
 
 export function expandDateTemplate(
@@ -296,8 +298,8 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     code: 'Standard',
     version: '${date(YYMMDD)}',
     website: '',
-    registeredOrganization: 'Windsys For You',
-    registeredOwner: 'User',
+    registeredOrganization: 'Windsys',
+    registeredOwner: 'WindowsUser',
     timeZone: 'China Standard Time',
     workgroup: 'WORKGROUP',
   },
@@ -337,8 +339,8 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     outDateWarning: false,
     outDate: { ...DEFAULT_OUTDATE_CONFIG },
     oobeBlackTheme: true,
-    wallpaper: '',
-    hostname: { enabled: false, mode: 3, name: 'WIN' },
+    wallpaper: 'runtime/wtdr/Wallpaper.jpg',
+    hostname: { enabled: true, mode: 3, name: 'W11' },
     uacLevel: 2,
     driveLetterRestore: true,
     osUpdateHook: true,
@@ -349,20 +351,20 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     customPacks: [],
   },
   drivers: {
-    injectToInstallWim: false,
-    injectToBootWim: false,
-    copyToIso: false,
-    path: '',
+    injectToInstallWim: true,
+    injectToBootWim: true,
+    copyToIso: true,
+    path: 'assets/drivers',
   },
   volumes: [{ ...DEFAULT_VOLUME }],
   output: {
-    imageName: 'Win11_${code}_${buildver}_${date(YYMMDD)}',
+    imageName: 'Windsys_Win11_X64_Pro_${code}_${buildver}_${date(YYMMDD)}',
     iso: true,
-    esd: false,
+    esd: true,
     wim: false,
     compress: 'max',
     threads: 'auto',
-    isoLabel: 'WIN11_${code}_${date(YYMMDD)}',
+    isoLabel: 'W11_X64_${buildver}_${code}',
     optimizeWim: true,
   },
 };
@@ -397,6 +399,7 @@ export function mergeProfileWithDefaults(
   const safeVolumes: VolumeItem[] = rawVolumes.map((v, i) => {
     const obj: Record<string, unknown> = isRecord(v) ? v : {};
     return {
+      ...obj,
       key: typeof obj.key === 'string' && obj.key.trim() ? obj.key : `Vol${i + 1}`,
       inherit: typeof obj.inherit === 'boolean' ? obj.inherit : i > 0,
       enableAdminUser: Boolean(obj.enableAdminUser),
@@ -413,7 +416,7 @@ export function mergeProfileWithDefaults(
           : typeof obj.nameTemplate === 'string'
           ? obj.nameTemplate
           : DEFAULT_VOLUME.descTemplate,
-    };
+    } as VolumeItem;
   });
 
   const packsPatch: Record<string, unknown> = isRecord(raw.packs) ? raw.packs : {};
@@ -421,23 +424,29 @@ export function mergeProfileWithDefaults(
   if (!Array.isArray(mergedPacks.customPacks)) {
     mergedPacks.customPacks = [];
   }
-  if (Array.isArray(packsPatch.packOrder)) {
-    mergedPacks.packOrder = packsPatch.packOrder
-      .map((x) => String(x || '').trim())
-      .filter(Boolean);
-  } else {
-    delete mergedPacks.packOrder;
+  if ('packOrder' in packsPatch) {
+    if (Array.isArray(packsPatch.packOrder)) {
+      mergedPacks.packOrder = packsPatch.packOrder
+        .map((x) => String(x || '').trim())
+        .filter(Boolean);
+    } else if (packsPatch.packOrder === undefined || packsPatch.packOrder === null) {
+      delete mergedPacks.packOrder;
+    }
   }
   const sanitizeOrderCustomize = (val: unknown): '' | 'BeforeTask' | 'AfterTask' => {
     const s = typeof val === 'string' ? val.trim() : '';
     return s === 'BeforeTask' || s === 'AfterTask' ? s : '';
   };
-  const depOrd = sanitizeOrderCustomize(packsPatch.deployOrderCustomize);
-  const deskOrd = sanitizeOrderCustomize(packsPatch.desktopOrderCustomize);
-  if (depOrd) mergedPacks.deployOrderCustomize = depOrd;
-  else delete mergedPacks.deployOrderCustomize;
-  if (deskOrd) mergedPacks.desktopOrderCustomize = deskOrd;
-  else delete mergedPacks.desktopOrderCustomize;
+  if ('deployOrderCustomize' in packsPatch) {
+    const depOrd = sanitizeOrderCustomize(packsPatch.deployOrderCustomize);
+    if (depOrd) mergedPacks.deployOrderCustomize = depOrd;
+    else delete mergedPacks.deployOrderCustomize;
+  }
+  if ('desktopOrderCustomize' in packsPatch) {
+    const deskOrd = sanitizeOrderCustomize(packsPatch.desktopOrderCustomize);
+    if (deskOrd) mergedPacks.desktopOrderCustomize = deskOrd;
+    else delete mergedPacks.desktopOrderCustomize;
+  }
 
   const appxPatch: Record<string, unknown> = isRecord(raw.appx) ? raw.appx : {};
   const mergedAppx: ProfileData['appx'] = {
@@ -481,6 +490,7 @@ export function mergeProfileWithDefaults(
   }
 
   return {
+    ...(raw as Record<string, unknown>),
     meta: pickObj(base.meta, raw.meta),
     source: pickObj(base.source, raw.source),
     bypass: pickObj(base.bypass, raw.bypass),
@@ -491,6 +501,7 @@ export function mergeProfileWithDefaults(
     deployUi: {
       ...pickObj(base.deployUi, deployPatch),
       hostname: {
+        ...hostnamePatch,
         enabled:
           typeof hostnamePatch.enabled === 'boolean'
             ? hostnamePatch.enabled
@@ -511,7 +522,7 @@ export function mergeProfileWithDefaults(
     drivers: pickObj(base.drivers, raw.drivers),
     volumes: safeVolumes.length > 0 ? safeVolumes : [{ ...DEFAULT_VOLUME }],
     output: pickObj(base.output, raw.output),
-  };
+  } as ProfileData;
 }
 
 function formatYamlScalar(val: unknown): string {

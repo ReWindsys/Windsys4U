@@ -243,8 +243,12 @@ export function DeployStep() {
                             className="h-7 text-[12px]"
                             onChange={(e) =>
                               s.mutateProfile((d) => {
+                                const prevName = d.volumes[idx].nameTemplate;
+                                const prevDesc = d.volumes[idx].descTemplate;
                                 d.volumes[idx].nameTemplate = e.target.value;
-                                d.volumes[idx].descTemplate = e.target.value;
+                                if (!prevDesc || prevDesc === prevName) {
+                                  d.volumes[idx].descTemplate = e.target.value;
+                                }
                               })
                             }
                           />
