@@ -522,16 +522,10 @@ fn commit_staged_pack(
     pattern: &str,
 ) -> Result<PathBuf, String> {
     let out_path = packs_dir.join(out_name);
-    if out_path.exists() {
-        fs::remove_file(&out_path).map_err(|e| {
-            let _ = fs::remove_file(staged_path);
-            format!("Failed removing previous pack '{}': {e}", out_path.display())
-        })?;
-    }
-    fs::rename(staged_path, &out_path).map_err(|e| {
+    if let Err(e) = crate::pack_builder::atomic_replace_file(staged_path, &out_path) {
         let _ = fs::remove_file(staged_path);
-        format!("Failed committing staged pack '{}': {e}", out_path.display())
-    })?;
+        return Err(format!("Failed committing staged pack '{}': {e}", out_path.display()));
+    }
     remove_matching_old_packs_except(packs_dir, pattern, out_name);
     Ok(out_path)
 }
@@ -1449,24 +1443,27 @@ where
                             Some(cancel.as_ref()),
                         )
                         .await?;
-                        let leaf = u
+                        let leaf_raw = u
                             .split('?')
                             .next()
                             .unwrap_or(&u)
-                            .rsplit('/')
+                            .rsplit(['/', '\\'])
                             .next()
-                            .unwrap_or("")
-                            .to_string();
+                            .unwrap_or("");
+                        let leaf = crate::encoding::sanitize_safe_filename(leaf_raw)?;
                         (u, leaf.clone(), leaf)
                     }
                     "direct_url" => (
                         meta.get("downloadUrl").and_then(Value::as_str).unwrap_or("").to_string(),
-                        meta.get("fileName").and_then(Value::as_str).unwrap_or("").to_string(),
+                        crate::encoding::sanitize_safe_filename(
+                            meta.get("fileName").and_then(Value::as_str).unwrap_or(""),
+                        )?,
                         "latest".to_string(),
                     ),
                     _ => return Err(format!("Unsupported sourceType: {src_type}")),
                 };
 
+                file_name = crate::encoding::sanitize_safe_filename(&file_name)?;
                 let mut dl_path = downloads_dir.join(&file_name);
                 on_log("stdout", &format!("[UPDATE_START] pack:{id}|{name}"));
                 on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ({tag_label})..."));
@@ -1490,14 +1487,14 @@ where
                         .and_then(Value::as_str)
                         .filter(|s| !s.trim().is_empty())
                     {
-                        let fb_leaf = fb
+                        let fb_leaf_raw = fb
                             .split('?')
                             .next()
                             .unwrap_or(fb)
-                            .rsplit('/')
+                            .rsplit(['/', '\\'])
                             .next()
-                            .unwrap_or("fallback.bin")
-                            .to_string();
+                            .unwrap_or("fallback.bin");
+                        let fb_leaf = crate::encoding::sanitize_safe_filename(fb_leaf_raw)?;
                         on_log("stderr", &format!("  [{id}] Primary URL failed ({primary_err}); trying fallback {fb}"));
                         dl_url = fb.to_string();
                         file_name = fb_leaf;
@@ -1606,15 +1603,17 @@ where
                         .filter(|s| !s.trim().is_empty())
                         .or_else(|| meta.get("exeFallbackArgs").and_then(Value::as_str))
                         .unwrap_or("");
+                    let safe_fn = crate::encoding::sanitize_wtdr_task_field(&file_name);
+                    let safe_silent = crate::encoding::sanitize_wtdr_task_field(silent);
                     if id == "7zip" {
-                        before_tasks.push(format!("R|{file_name}|{silent}"));
+                        before_tasks.push(format!("R|{safe_fn}|{safe_silent}"));
                         let ext_reg = reg_dir.join("7zip_ext.reg");
                         if ext_reg.is_file() {
                             fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
                             before_tasks.push("R|ext.reg".into());
                         }
                     } else {
-                        after_tasks.push(format!("R|{file_name}|{silent}"));
+                        after_tasks.push(format!("R|{safe_fn}|{safe_silent}"));
                     }
                 }
 
@@ -1755,7 +1754,7 @@ where
                                 .split('?')
                                 .next()
                                 .unwrap_or(&u)
-                                .rsplit('/')
+                                .rsplit(['/', '\\'])
                                 .next()
                                 .unwrap_or("")
                                 .to_string();
@@ -1765,6 +1764,7 @@ where
                             {
                                 leaf = format!("{id}.zip");
                             }
+                            let leaf = crate::encoding::sanitize_safe_filename(&leaf).unwrap_or_else(|_| format!("{id}.zip"));
                             (u, leaf.clone(), leaf)
                         }),
                         "direct_url" => Ok((
@@ -1782,14 +1782,14 @@ where
                                 return Err(CANCELLED_ERR_MSG.into());
                             }
                             if let Some(fb) = fb_direct {
-                                let fb_leaf = fb
+                                let fb_leaf_raw = fb
                                     .split('?')
                                     .next()
                                     .unwrap_or(fb)
-                                    .rsplit('/')
+                                    .rsplit(['/', '\\'])
                                     .next()
-                                    .unwrap_or("fallback.exe")
-                                    .to_string();
+                                    .unwrap_or("fallback.exe");
+                                let fb_leaf = crate::encoding::sanitize_safe_filename(fb_leaf_raw)?;
                                 on_log("stderr", &format!("  [{id}] Primary source failed ({primary_err}); trying fallbackDirectUrl {fb}"));
                                 (fb.to_string(), fb_leaf.clone(), fb_leaf)
                             } else {
@@ -1801,6 +1801,7 @@ where
                     if file_name.is_empty() {
                         file_name = format!("{id}.bin");
                     }
+                    file_name = crate::encoding::sanitize_safe_filename(&file_name)?;
                     let mut dl_path = downloads_dir.join(format!("tb_{id}_{file_name}"));
                     on_log("stdout", &format!("[UPDATE_START] toolbox:{id}|{name}"));
                     on_log("stdout", &format!("  >> [{id}] Downloading {file_name} ..."));
@@ -2029,7 +2030,7 @@ where
         .trim_end_matches(['\\', '/'])
         .to_string();
     let extract_res = (|| -> Result<(), String> {
-        let mut cmd = silent_command("msiexec.exe");
+        let mut cmd = silent_command(crate::tools::system32_exe("msiexec.exe"));
         cmd.args(["/a", &msi_str, "/qn"]);
         #[cfg(windows)]
         {
@@ -2490,7 +2491,9 @@ pub fn replace_core_pack_from_file(
             used_args = resolved_args.clone();
 
             if pack_id.eq_ignore_ascii_case("7zip") {
-                before_tasks.push(format!("R|{main_file}|{resolved_args}"));
+                let safe_mf = crate::encoding::sanitize_wtdr_task_field(&main_file);
+                let safe_ra = crate::encoding::sanitize_wtdr_task_field(&resolved_args);
+                before_tasks.push(format!("R|{safe_mf}|{safe_ra}"));
                 let ext_reg = reg_dir.join("7zip_ext.reg");
                 if ext_reg.is_file() {
                     fs::copy(&ext_reg, meta_payload.join("ext.reg")).map_err(|e| e.to_string())?;
@@ -2507,7 +2510,9 @@ pub fn replace_core_pack_from_file(
                 )?;
                 after_tasks.push("R|install.cmd||1".into());
             } else {
-                after_tasks.push(format!("R|{main_file}|{resolved_args}"));
+                let safe_mf = crate::encoding::sanitize_wtdr_task_field(&main_file);
+                let safe_ra = crate::encoding::sanitize_wtdr_task_field(&resolved_args);
+                after_tasks.push(format!("R|{safe_mf}|{safe_ra}"));
             }
         }
 
@@ -2595,21 +2600,28 @@ pub fn replace_toolbox_tool_from_file(
     }
 
     let id = tool.get("id").and_then(Value::as_str).unwrap_or(tool_id);
+    let safe_id = crate::encoding::sanitize_safe_filename(id)?;
     // For user_imported entries, update assets/toolbox-custom/<customRelPath> directly so rebuild picks it up
-    let tool_dest = if src_type == "user_imported" {
+    let (dest_root, tool_dest) = if src_type == "user_imported" {
         let rel = tool
             .get("customRelPath")
             .and_then(Value::as_str)
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or(id);
+            .unwrap_or(&safe_id);
+        let safe_rel = crate::encoding::sanitize_safe_rel_path(rel)?;
         let custom_root = repo_root.join(r"assets\toolbox-custom");
         fs::create_dir_all(&custom_root).map_err(|e| e.to_string())?;
-        custom_root.join(rel)
+        let dest = custom_root.join(safe_rel);
+        (custom_root, dest)
     } else {
         let cache_root = repo_root.join(r"assets\toolbox-cache");
         fs::create_dir_all(&cache_root).map_err(|e| e.to_string())?;
-        cache_root.join(id)
+        let dest = cache_root.join(&safe_id);
+        (cache_root, dest)
     };
+    if !tool_dest.starts_with(&dest_root) || tool_dest == dest_root {
+        return Err(format!("非法工具目标目录: '{}'", tool_dest.display()));
+    }
     let tmp_dir = repo_root
         .join("work")
         .join(format!("_replace_tb_{id}_{}", Local::now().format("%Y%m%d%H%M%S")));
@@ -2648,26 +2660,29 @@ pub fn replace_toolbox_tool_from_file(
                     .and_then(Value::as_str)
                     .map(str::trim)
                     .filter(|s| !s.is_empty());
-                let dst_rel = match target_exe_raw {
+                let dst_rel_raw = match target_exe_raw {
                     Some(te) => {
-                        let te_path = Path::new(te);
+                        let safe_te = crate::encoding::sanitize_safe_rel_path(te)?;
+                        let te_path = Path::new(&safe_te);
                         let te_ext = te_path
                             .extension()
                             .and_then(|e| e.to_str())
                             .map(|s| s.to_ascii_lowercase())
                             .unwrap_or_default();
                         if te_ext == ext {
-                            PathBuf::from(te)
+                            PathBuf::from(safe_te)
                         } else if let Some(parent) = te_path.parent().filter(|p| !p.as_os_str().is_empty()) {
                             // Never corrupt a .msi/.bat/.cmd by renaming it to .exe; keep its real extension.
-                            parent.join(&leaf)
+                            parent.join(crate::encoding::sanitize_safe_filename(&leaf)?)
                         } else {
-                            PathBuf::from(&leaf)
+                            PathBuf::from(crate::encoding::sanitize_safe_filename(&leaf)?)
                         }
                     }
-                    None => PathBuf::from(&leaf),
+                    None => PathBuf::from(crate::encoding::sanitize_safe_filename(&leaf)?),
                 };
-                let dst_path = tmp_dir.join(dst_rel);
+                let safe_dst_rel =
+                    crate::encoding::sanitize_safe_rel_path(&dst_rel_raw.to_string_lossy())?;
+                let dst_path = tmp_dir.join(safe_dst_rel);
                 ensure_parent_dir(&dst_path)?;
                 fs::copy(source_path, &dst_path).map_err(|e| e.to_string())?;
             } else {
@@ -3180,7 +3195,7 @@ async fn fetch_app_update_text(
         .map_err(|e| AppUpdateFetchError::Network(format!("创建更新检查客户端失败: {e}")))?;
 
     let mut req = client.get(url).header("Accept", accept);
-    if url.contains("api.github.com") {
+    if crate::pack_builder::is_github_api_url(url) {
         if let Ok(tok) = std::env::var("GITHUB_TOKEN") {
             if !tok.trim().is_empty() {
                 req = req.bearer_auth(tok.trim());
@@ -3211,7 +3226,7 @@ async fn fetch_app_update_text(
         Err(e) => AppUpdateFetchError::Network(format!("请求更新信息失败: {e}")),
     };
 
-    if let Some(curl) = crate::tools::find_in_path("curl.exe") {
+    if let Some(curl) = crate::tools::system32_or_path_exe("curl.exe") {
         let mut cmd = tokio::process::Command::new(curl);
         #[cfg(windows)]
         {
@@ -3220,7 +3235,7 @@ async fn fetch_app_update_text(
         cmd.kill_on_drop(true);
         cmd.args(["-sSL"]);
         if !is_loopback_override {
-            cmd.args(["--proto", "=https"]);
+            cmd.args(["--proto", "=https", "--proto-redir", "=https"]);
         }
         let accept_hdr = format!("Accept: {accept}");
         cmd.args([

@@ -1,4 +1,4 @@
-use crate::encoding::{ensure_parent_dir, wildcard_match, write_text_gbk};
+use crate::encoding::{ensure_parent_dir, sanitize_ini_value, wildcard_match, write_text_gbk};
 use crate::tools::silent_command;
 use futures_util::StreamExt;
 use regex::Regex;
@@ -162,6 +162,129 @@ pub fn is_downloaded_file_not_html(path: &Path) -> bool {
     }
 }
 
+pub fn is_github_api_url(url: &str) -> bool {
+    Url::parse(url).is_ok_and(|u| {
+        u.scheme().eq_ignore_ascii_case("https")
+            && u.host_str()
+                .is_some_and(|h| h.eq_ignore_ascii_case("api.github.com"))
+    })
+}
+
+pub fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::GetLastError;
+        use windows_sys::Win32::Storage::FileSystem::{
+            MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
+        };
+        let src_w: Vec<u16> = src
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let dst_w: Vec<u16> = dst
+            .as_os_str()
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let ok = unsafe {
+            MoveFileExW(
+                src_w.as_ptr(),
+                dst_w.as_ptr(),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        };
+        if ok == 0 {
+            let err = unsafe { GetLastError() };
+            return Err(format!(
+                "MoveFileExW failed '{}' -> '{}' (GLE={err})",
+                src.display(),
+                dst.display()
+            ));
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        fs::rename(src, dst).map_err(|e| {
+            format!(
+                "Failed replacing '{}' -> '{}': {e}",
+                src.display(),
+                dst.display()
+            )
+        })
+    }
+}
+
+pub fn validate_7z_slt_entries(stdout: &str) -> Result<(), String> {
+    let mut in_entries = false;
+    let mut cur_path = String::new();
+    let mut cur_symlink = String::new();
+    let mut cur_attrs = String::new();
+    let mut cur_mode = String::new();
+
+    let flush = |path: &mut String,
+                 symlink: &mut String,
+                 attrs: &mut String,
+                 mode: &mut String|
+     -> Result<(), String> {
+        if !path.is_empty() || !symlink.is_empty() || !attrs.is_empty() || !mode.is_empty() {
+            if !symlink.trim().is_empty() {
+                return Err(format!(
+                    "压缩包包含符号链接条目，已拒绝解压: '{}' -> '{}'",
+                    path, symlink
+                ));
+            }
+            if attrs.contains('L') {
+                return Err(format!("压缩包包含重解析点/链接属性条目，已拒绝解压: '{path}'"));
+            }
+            if mode.trim_start().starts_with('l') {
+                return Err(format!("压缩包包含符号链接模式条目，已拒绝解压: '{path}'"));
+            }
+            if !path.is_empty() {
+                let norm = path.replace('/', "\\");
+                if norm.starts_with('\\') || norm.contains(':') || norm.contains('\0') {
+                    return Err(format!("压缩包包含非法绝对路径条目，已拒绝解压: '{path}'"));
+                }
+                if norm.split('\\').any(|seg| seg == "..") {
+                    return Err(format!("压缩包包含路径穿越条目 ('..')，已拒绝解压: '{path}'"));
+                }
+            }
+            path.clear();
+            symlink.clear();
+            attrs.clear();
+            mode.clear();
+        }
+        Ok(())
+    };
+
+    for raw_line in stdout.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if !in_entries {
+            if line.trim() == "----------" {
+                in_entries = true;
+            }
+            continue;
+        }
+        if line.trim().is_empty() {
+            flush(&mut cur_path, &mut cur_symlink, &mut cur_attrs, &mut cur_mode)?;
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(" = ") {
+            match k.trim() {
+                "Path" => cur_path = v.to_string(),
+                "Symbolic Link" => cur_symlink = v.to_string(),
+                "Attributes" => cur_attrs = v.to_string(),
+                "Mode" => cur_mode = v.to_string(),
+                _ => {}
+            }
+        }
+    }
+    flush(&mut cur_path, &mut cur_symlink, &mut cur_attrs, &mut cur_mode)?;
+    Ok(())
+}
+
 pub async fn http_get_text(
     client: &Client,
     url: &str,
@@ -172,7 +295,7 @@ pub async fn http_get_text(
     if let Some(a) = accept {
         req = req.header("Accept", a);
     }
-    if url.contains("api.github.com") {
+    if is_github_api_url(url) {
         if let Ok(tok) = std::env::var("GITHUB_TOKEN") {
             if !tok.trim().is_empty() {
                 req = req.bearer_auth(tok.trim());
@@ -247,7 +370,7 @@ pub async fn http_download_file(
     }
 
     // Fallback to curl.exe if available (writes to unique .part temp file first)
-    if let Some(curl) = crate::tools::find_in_path("curl.exe") {
+    if let Some(curl) = crate::tools::system32_or_path_exe("curl.exe") {
         let tmp_part = unique_part_path(dest_path);
         let mut part_guard = TempFileGuard::new(tmp_part.clone());
         let mut cmd = tokio::process::Command::new(curl);
@@ -259,6 +382,8 @@ pub async fn http_download_file(
         cmd.args([
             "-fsSL",
             "--proto",
+            "=https",
+            "--proto-redir",
             "=https",
             "--connect-timeout",
             "15",
@@ -300,10 +425,7 @@ pub async fn http_download_file(
                             "Downloaded file for '{url}' failed binary magic validation (HTML error page or corrupted payload)."
                         ));
                     }
-                    if dest_path.exists() {
-                        let _ = fs::remove_file(dest_path);
-                    }
-                    fs::rename(&tmp_part, dest_path).map_err(|e| e.to_string())?;
+                    atomic_replace_file(&tmp_part, dest_path)?;
                     part_guard.disarm();
                     return Ok(dest_path.to_path_buf());
                 }
@@ -370,10 +492,7 @@ async fn download_once(client: &Client, url: &str, dest_path: &Path) -> Result<(
             "Downloaded file for '{url}' failed binary magic validation (HTML error page or corrupted payload)."
         ));
     }
-    if dest_path.exists() {
-        let _ = fs::remove_file(dest_path);
-    }
-    fs::rename(&tmp, dest_path).map_err(|e| e.to_string())?;
+    atomic_replace_file(&tmp, dest_path)?;
     tmp_guard.disarm();
     Ok(())
 }
@@ -604,30 +723,36 @@ pub fn new_wtdr_pack(
     let meta_dir = stage_dir.join("@@Pack@@");
     fs::create_dir_all(&meta_dir).map_err(|e| e.to_string())?;
 
-    let safe_title = title.replace(['\r', '\n', '\0'], " ");
+    let safe_title = sanitize_ini_value(title);
+    let safe_sys = sanitize_ini_value(sys);
+    let safe_arch = sanitize_ini_value(arch);
+    let safe_apply_path = sanitize_ini_value(apply_path);
+    let safe_run_timing = sanitize_ini_value(run_timing);
     let mut lines: Vec<String> = vec![
         "[Pack]".into(),
         "ConfigVer=2".into(),
         format!("Title={safe_title}"),
-        format!("Sys={sys}"),
-        format!("Arch={arch}"),
-        format!("Apply_Path={apply_path}"),
-        format!("RunTiming={run_timing}"),
+        format!("Sys={safe_sys}"),
+        format!("Arch={safe_arch}"),
+        format!("Apply_Path={safe_apply_path}"),
+        format!("RunTiming={safe_run_timing}"),
         "SetupPath=".into(),
         "[Pack.Before]".into(),
     ];
     let mut idx = 1usize;
     for bt in before_tasks {
-        if !bt.trim().is_empty() {
-            lines.push(format!("Task{idx}={bt}"));
+        let clean_bt = sanitize_ini_value(bt);
+        if !clean_bt.is_empty() {
+            lines.push(format!("Task{idx}={clean_bt}"));
             idx += 1;
         }
     }
     lines.push("[Pack.After]".into());
     idx = 1;
     for at in after_tasks {
-        if !at.trim().is_empty() {
-            lines.push(format!("Task{idx}={at}"));
+        let clean_at = sanitize_ini_value(at);
+        if !clean_at.is_empty() {
+            lines.push(format!("Task{idx}={clean_at}"));
             idx += 1;
         }
     }
@@ -662,20 +787,32 @@ pub fn new_wtdr_pack(
             crate::encoding::decode_text_auto(&status.stderr).trim()
         ));
     }
-    if output_pack_path.exists() {
-        if let Err(e) = fs::remove_file(output_pack_path) {
-            let _ = fs::remove_file(&tmp_out);
-            return Err(e.to_string());
-        }
-    }
-    if let Err(e) = fs::rename(&tmp_out, output_pack_path) {
+    if let Err(e) = atomic_replace_file(&tmp_out, output_pack_path) {
         let _ = fs::remove_file(&tmp_out);
-        return Err(e.to_string());
+        return Err(e);
     }
     Ok(output_pack_path.to_path_buf())
 }
 
 pub fn extract_archive_7z(seven_zip_path: &Path, archive: &Path, dest_dir: &Path) -> Result<(), String> {
+    let list_out = silent_command(seven_zip_path)
+        .args(["l", "-slt", "-sccUTF-8"])
+        .arg(archive)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("Failed spawning 7z.exe l: {e}"))?;
+    if !list_out.status.success() {
+        return Err(format!(
+            "Failed listing '{}' (exit {:?}): {}",
+            archive.display(),
+            list_out.status.code(),
+            crate::encoding::decode_text_auto(&list_out.stderr).trim()
+        ));
+    }
+    let listing = String::from_utf8_lossy(&list_out.stdout);
+    validate_7z_slt_entries(&listing)?;
+
     fs::create_dir_all(dest_dir).map_err(|e| e.to_string())?;
     let out_flag = format!("-o{}", crate::encoding::strip_win_verbatim_prefix(dest_dir));
     let out = silent_command(seven_zip_path)
@@ -807,6 +944,52 @@ mod tests {
         .await;
         assert_eq!(res.unwrap_err(), CANCELLED_ERR_MSG);
         assert!(!dest.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn validates_github_api_url_and_7z_slt_entries_and_atomic_replace() {
+        assert!(is_github_api_url("https://api.github.com/repos/a/b/releases/latest"));
+        assert!(!is_github_api_url("http://api.github.com/repos/a/b"));
+        assert!(!is_github_api_url("https://evil.test/?x=api.github.com"));
+        assert!(!is_github_api_url("https://api.github.com.evil.test/repos"));
+
+        // Archive header path containing C:\ must NOT trip validator before ----------
+        let safe_slt = "\
+Path = C:\\temp\\foo.7z\n\
+Type = 7z\n\
+----------\n\
+Path = sub\\app.exe\n\
+Attributes = A\n\
+Mode = -rw-r--r--\n\
+\n";
+        assert!(validate_7z_slt_entries(safe_slt).is_ok());
+
+        let traversal = "----------\nPath = ..\\evil.exe\n\n";
+        assert!(validate_7z_slt_entries(traversal).is_err());
+
+        let abs = "----------\nPath = C:\\Windows\\evil.exe\n\n";
+        assert!(validate_7z_slt_entries(abs).is_err());
+
+        let symlink = "----------\nPath = link\nSymbolic Link = ..\\target\n\n";
+        assert!(validate_7z_slt_entries(symlink).is_err());
+
+        let attr_l = "----------\nPath = reparse\nAttributes = DL\n\n";
+        assert!(validate_7z_slt_entries(attr_l).is_err());
+
+        let mode_l = "----------\nPath = unixlink\nMode = lrwxrwxrwx\n\n";
+        assert!(validate_7z_slt_entries(mode_l).is_err());
+
+        let dir = std::env::temp_dir().join(format!("ws_atomic_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let dst = dir.join("target.bin");
+        let src = dir.join("new.bin");
+        fs::write(&dst, b"old").unwrap();
+        fs::write(&src, b"new").unwrap();
+        atomic_replace_file(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"new");
+        assert!(!src.exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

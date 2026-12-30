@@ -310,7 +310,8 @@ pub fn resolve_toolbox_item_source(tool: &Value, repo_root: &Path) -> Option<(Pa
             .and_then(Value::as_str)
             .unwrap_or("");
         if !rel.trim().is_empty() {
-            let sp = repo_root.join(rel);
+            let safe_rel = crate::encoding::sanitize_safe_rel_path(rel).ok()?;
+            let sp = repo_root.join(safe_rel);
             if sp.is_file() {
                 return Some((sp, "builtin"));
             }
@@ -318,7 +319,8 @@ pub fn resolve_toolbox_item_source(tool: &Value, repo_root: &Path) -> Option<(Pa
         return None;
     }
 
-    let cache_dir = cache_root.join(id);
+    let safe_id = crate::encoding::sanitize_safe_filename(id).ok()?;
+    let cache_dir = cache_root.join(safe_id);
     if is_nonempty_dir_or_file(&cache_dir) {
         return Some((cache_dir, "cache"));
     }
@@ -329,7 +331,8 @@ pub fn resolve_toolbox_item_source(tool: &Value, repo_root: &Path) -> Option<(Pa
             .and_then(Value::as_str)
             .unwrap_or("");
         if !rt_rel.trim().is_empty() {
-            let rp = repo_root.join(rt_rel);
+            let safe_rel = crate::encoding::sanitize_safe_rel_path(rt_rel).ok()?;
+            let rp = repo_root.join(safe_rel);
             if is_nonempty_dir_or_file(&rp) {
                 return Some((rp, "runtime"));
             }
@@ -343,7 +346,8 @@ pub fn resolve_toolbox_item_source(tool: &Value, repo_root: &Path) -> Option<(Pa
             .and_then(Value::as_str)
             .unwrap_or("");
         if !rel.trim().is_empty() {
-            let cp = custom_root.join(rel);
+            let safe_rel = crate::encoding::sanitize_safe_rel_path(rel).ok()?;
+            let cp = custom_root.join(safe_rel);
             if is_nonempty_dir_or_file(&cp) {
                 return Some((cp, "custom"));
             }
@@ -356,7 +360,8 @@ pub fn resolve_toolbox_item_source(tool: &Value, repo_root: &Path) -> Option<(Pa
         .and_then(Value::as_str)
         .unwrap_or("");
     if !legacy_rel.trim().is_empty() {
-        let lp = legacy_root.join(legacy_rel);
+        let safe_rel = crate::encoding::sanitize_safe_rel_path(legacy_rel).ok()?;
+        let lp = legacy_root.join(safe_rel);
         if is_nonempty_dir_or_file(&lp) {
             return Some((lp, "legacy"));
         }
@@ -756,7 +761,8 @@ where
             let dest_dir = if target_sub.trim().is_empty() {
                 tool_root.clone()
             } else {
-                tool_root.join(target_sub)
+                let safe_sub = crate::encoding::sanitize_safe_rel_path(target_sub)?;
+                tool_root.join(safe_sub)
             };
 
             let Some((src_path, source_tag)) = resolve_toolbox_item_source(tool, repo_root) else {

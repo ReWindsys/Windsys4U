@@ -650,7 +650,7 @@ where
     loop {
         if cancel.load(Ordering::Relaxed) && !cancelled {
             cancelled = true;
-            let _ = silent_command("taskkill.exe")
+            let _ = silent_command(crate::tools::system32_exe("taskkill.exe"))
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

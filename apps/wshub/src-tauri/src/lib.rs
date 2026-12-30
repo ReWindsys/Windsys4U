@@ -95,12 +95,24 @@ async fn get_system_info() -> Result<SystemInfo, String> {
         .map_err(|e| format!("Failed collecting system info: {e}"))
 }
 
+fn validate_external_https_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("Only https:// URLs are permitted.".into());
+    }
+    if trimmed.len() <= "https://".len()
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+    {
+        return Err("Invalid characters in URL.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
-        return Err("Only http/https URLs are permitted.".into());
-    }
+    let trimmed = validate_external_https_url(&url)?;
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -194,5 +206,23 @@ pub fn run() {
         Err(e) => {
             eprintln!("error while running WSHub: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_url_allows_clean_https_only() {
+        assert!(validate_external_https_url("https://github.com/Windsys4U/repo").is_ok());
+        assert!(validate_external_https_url("http://example.com").is_err());
+        assert!(validate_external_https_url("file:///C:/Windows/cmd.exe").is_err());
+        assert!(validate_external_https_url("https://example.com/a b").is_err());
+        assert!(validate_external_https_url("https://example.com/\"x").is_err());
+        assert!(validate_external_https_url("https://example.com/'x").is_err());
+        assert!(validate_external_https_url("https://example.com/<x>").is_err());
+        assert!(validate_external_https_url("https://example.com/\nx").is_err());
+        assert!(validate_external_https_url("https://").is_err());
     }
 }

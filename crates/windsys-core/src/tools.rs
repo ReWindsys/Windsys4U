@@ -63,6 +63,15 @@ pub fn system32_powershell() -> PathBuf {
         .join("powershell.exe")
 }
 
+pub fn system32_or_path_exe(exe_name: &str) -> Option<PathBuf> {
+    let sys = system32_exe(exe_name);
+    if sys.is_file() {
+        Some(sys)
+    } else {
+        find_in_path(exe_name)
+    }
+}
+
 pub fn find_in_path(exe_name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
@@ -219,13 +228,13 @@ pub fn find_workflow_tools(repo_root: &Path) -> WorkflowTools {
     ]);
 
     let dism = first_existing(&[
-        find_in_path("dism.exe"),
         Some(sys_root.join("System32").join("Dism.exe")),
+        find_in_path("dism.exe"),
     ]);
 
     let curl = first_existing(&[
-        find_in_path("curl.exe"),
         Some(sys_root.join("System32").join("curl.exe")),
+        find_in_path("curl.exe"),
     ]);
 
     let wshub_built = is_wshub_ready(repo_root);

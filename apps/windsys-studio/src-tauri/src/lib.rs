@@ -575,13 +575,34 @@ fn read_profile(name: String, state: State<'_, AppState>) -> Result<Value, Strin
     }))
 }
 
+const MAX_EXTERNAL_PROFILE_BYTES: u64 = 2 * 1024 * 1024;
+
+fn validate_external_profile_path_and_size(p: &Path, clean: &str) -> Result<(), String> {
+    if !p.is_file() {
+        return Err(format!("找不到配置文件或快照: {clean}"));
+    }
+    let ext_ok = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| matches!(s.to_ascii_lowercase().as_str(), "yaml" | "yml"))
+        .unwrap_or(false);
+    if !ext_ok {
+        return Err("仅支持读取 .yaml 或 .yml 格式的配置文件或快照。".into());
+    }
+    let len = std::fs::metadata(p)
+        .map_err(|e| format!("读取配置文件大小失败: {e}"))?
+        .len();
+    if len > MAX_EXTERNAL_PROFILE_BYTES {
+        return Err(format!("配置文件过大 ({len} 字节)，超过 2 MiB 安全上限。"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn read_external_profile(path: String) -> Result<Value, String> {
     let clean = path.trim().trim_matches('"');
     let p = PathBuf::from(clean);
-    if !p.is_file() {
-        return Err(format!("找不到配置文件或快照: {clean}"));
-    }
+    validate_external_profile_path_and_size(&p, clean)?;
     let raw = std::fs::read_to_string(&p).map_err(|e| format!("读取快照失败: {e}"))?;
     let data = parse_yaml_str_as_json(&raw).map_err(|e| format!("解析快照 YAML 失败: {e}"))?;
     if data.get("meta").is_none() || data.get("appx").is_none() {
@@ -1436,5 +1457,31 @@ mod tests {
 
         // Empty digest rejected
         assert!(validate_and_parse_worker_request(&raw, Some(""), None).is_err());
+    }
+
+    #[test]
+    fn external_profile_validation_enforces_yaml_ext_and_size_limit() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("ws_ext_prof_{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ok_yaml = dir.join("ok.yaml");
+        let ok_yml = dir.join("ok.yml");
+        let bad_txt = dir.join("bad.txt");
+        std::fs::write(&ok_yaml, b"meta: {}\n").unwrap();
+        std::fs::write(&ok_yml, b"meta: {}\n").unwrap();
+        std::fs::write(&bad_txt, b"meta: {}\n").unwrap();
+
+        assert!(validate_external_profile_path_and_size(&ok_yaml, "ok.yaml").is_ok());
+        assert!(validate_external_profile_path_and_size(&ok_yml, "ok.yml").is_ok());
+        assert!(validate_external_profile_path_and_size(&bad_txt, "bad.txt").is_err());
+
+        let huge_yaml = dir.join("huge.yaml");
+        std::fs::write(&huge_yaml, vec![b'a'; (MAX_EXTERNAL_PROFILE_BYTES as usize) + 1]).unwrap();
+        assert!(validate_external_profile_path_and_size(&huge_yaml, "huge.yaml").is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

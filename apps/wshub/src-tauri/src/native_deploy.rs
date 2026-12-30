@@ -15,7 +15,7 @@ use windows_sys::Win32::Graphics::Gdi::{
     FW_NORMAL, FW_SEMIBOLD, HDC, LOGPIXELSX, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY,
     TRANSPARENT,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
     GetSystemMetrics, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, SetTimer,
@@ -176,8 +176,9 @@ unsafe fn proc_sym<T: Copy>(module: HMODULE, name: &[u8]) -> Option<T> {
 
 impl GdiPlusApi {
     unsafe fn load() -> Option<Self> {
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
         let dll = wide("gdiplus.dll");
-        let module = LoadLibraryW(dll.as_ptr());
+        let module = LoadLibraryExW(dll.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if module.is_null() {
             return None;
         }

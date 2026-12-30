@@ -365,7 +365,7 @@ pub fn parse_wimmount_registry_output(text: &str) -> Vec<WimMountRegEntry> {
 }
 
 fn list_wimmount_entries() -> Vec<WimMountRegEntry> {
-    let Ok(out) = silent_command("reg.exe")
+    let Ok(out) = silent_command(crate::tools::system32_exe("reg.exe"))
         .args(["query", r"HKLM\SOFTWARE\Microsoft\WIMMount\Mounted Images", "/s"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -1614,8 +1614,10 @@ where
 
     let mut name_vars = vars.clone();
     name_vars.insert("code".into(), rendered.code.clone());
-    let base_image_name =
-        expand_workflow_template(get_str(profile, &["output", "imageName"]), &name_vars);
+    let base_image_name = crate::encoding::sanitize_safe_filename(&expand_workflow_template(
+        get_str(profile, &["output", "imageName"]),
+        &name_vars,
+    ))?;
     let snapshot_yaml = new_profile_snapshot_yaml(
         profile,
         profile_base,
@@ -2872,12 +2874,12 @@ pub fn run_elevated_self_test(
             vec!["add".into(), format!(r"{hk_base}\USER\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "/f".into()],
             vec!["save".into(), format!(r"{hk_base}\USER"), strip_win_verbatim_prefix(&src_dir.join(r"Users\Default\NTUSER.DAT")), "/y".into()],
         ] {
-            let st = silent_command("reg.exe").args(&args).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| e.to_string())?;
+            let st = silent_command(crate::tools::system32_exe("reg.exe")).args(&args).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(|e| e.to_string())?;
             if !st.success() {
                 return Err(format!("reg.exe failed for {args:?}"));
             }
         }
-        let _ = silent_command("reg.exe").args(["delete", &hk_base, "/f"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let _ = silent_command(crate::tools::system32_exe("reg.exe")).args(["delete", &hk_base, "/f"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
         fs::write(src_dir.join(r"Windsys_Setup\WTDR\marker.txt"), "windsys-elev-test").map_err(|e| e.to_string())?;
 
         let st_cap = silent_command(&wimlib)
@@ -2988,7 +2990,7 @@ pub fn run_elevated_self_test(
             rep.check(sticky_flags == "506", "NTUSER.DAT StickyKeys Flags=506", &sticky_flags);
             let low_risk = read_hklm_reg_sz(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Policies\Associations"), "LowRiskFileTypes").unwrap_or_default();
             rep.check(!low_risk.is_empty() && !low_risk.to_ascii_lowercase().contains(".vbs"), "NTUSER.DAT LowRiskFileTypes set cleanly", &low_risk);
-            let link_out = silent_command("reg.exe")
+            let link_out = silent_command(crate::tools::system32_exe("reg.exe"))
                 .args(["query", &format!(r"HKLM\{m}\Software\Microsoft\Windows\CurrentVersion\Explorer"), "/v", "Link"])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
@@ -3055,7 +3057,7 @@ pub fn run_elevated_self_test(
         Ok(())
     })();
 
-    let _ = silent_command("reg.exe").args(["delete", &hk_base, "/f"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let _ = silent_command(crate::tools::system32_exe("reg.exe")).args(["delete", &hk_base, "/f"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
     let _ = fs::remove_dir_all(&tmp_root);
 
     let exit_ok = test_res.is_ok() && rep.failed == 0;

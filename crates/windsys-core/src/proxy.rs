@@ -145,6 +145,7 @@ pub fn parse_winhttp_proxy_list(raw: &str) -> Option<String> {
         if lower.starts_with("socks") {
             continue;
         }
+        let owned_https: String;
         let addr = if let Some(rest) = item
             .strip_prefix("PROXY ")
             .or_else(|| item.strip_prefix("proxy "))
@@ -154,7 +155,13 @@ pub fn parse_winhttp_proxy_list(raw: &str) -> Option<String> {
             .strip_prefix("HTTPS ")
             .or_else(|| item.strip_prefix("https "))
         {
-            rest.trim()
+            let r = rest.trim();
+            if r.contains("://") {
+                r
+            } else {
+                owned_https = format!("https://{r}");
+                owned_https.as_str()
+            }
         } else if let Some(rest) = item
             .strip_prefix("HTTP ")
             .or_else(|| item.strip_prefix("http "))
@@ -164,7 +171,10 @@ pub fn parse_winhttp_proxy_list(raw: &str) -> Option<String> {
             let mut parts = item.split_whitespace();
             let first = parts.next()?;
             if let Some(second) = parts.next() {
-                if first.eq_ignore_ascii_case("proxy")
+                if first.eq_ignore_ascii_case("https") && !second.contains("://") {
+                    owned_https = format!("https://{second}");
+                    owned_https.as_str()
+                } else if first.eq_ignore_ascii_case("proxy")
                     || first.eq_ignore_ascii_case("http")
                     || first.eq_ignore_ascii_case("https")
                 {
@@ -293,7 +303,7 @@ fn resolve_pac_proxy(pac_url: &str, target_url: &str) -> Option<String> {
     use std::ffi::c_void;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{FreeLibrary, GlobalFree, BOOL, TRUE};
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW};
 
     #[repr(C)]
     struct WinHttpAutoProxyOptions {
@@ -346,8 +356,9 @@ fn resolve_pac_proxy(pac_url: &str, target_url: &str) -> Option<String> {
     };
 
     unsafe {
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
         let dll_w = wide("winhttp.dll");
-        let hmod = LoadLibraryW(dll_w.as_ptr());
+        let hmod = LoadLibraryExW(dll_w.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if hmod.is_null() {
             return None;
         }
@@ -630,7 +641,11 @@ mod tests {
         );
         assert_eq!(
             parse_winhttp_proxy_list("SOCKS5 127.0.0.1:1080; HTTPS proxy.corp.local:8080; DIRECT"),
-            Some("http://proxy.corp.local:8080".into())
+            Some("https://proxy.corp.local:8080".into())
+        );
+        assert_eq!(
+            parse_winhttp_proxy_list("https\tproxy.corp.local:8443"),
+            Some("https://proxy.corp.local:8443".into())
         );
     }
 

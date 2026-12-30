@@ -1,5 +1,6 @@
 use crate::encoding::{
-    expand_workflow_template, wildcard_match, write_text_gbk, write_text_utf8_nobom,
+    expand_workflow_template, sanitize_ini_value, wildcard_match, write_text_gbk,
+    write_text_utf8_nobom,
 };
 use crate::profiles::is_windows_reserved_device_name;
 use chrono::Local;
@@ -326,7 +327,7 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
     } else {
         ""
     };
-    let custom_user_val = get_str(volume, &["customUser"]);
+    let custom_user_val = sanitize_ini_value(get_str(volume, &["customUser"]));
     let admin_group_val = if get_bool(volume, &["adminGroup"], false) {
         "1"
     } else {
@@ -797,7 +798,7 @@ pub fn render_pack_config(
                 lines.push(format!("[Pack{pack_idx}]"));
                 lines.push("Run=1".into());
                 lines.push(format!("Pack_Name={archive_name}"));
-                lines.push(format!("Pack_Title={}", get_str(meta, &["name"])));
+                lines.push(format!("Pack_Title={}", sanitize_ini_value(get_str(meta, &["name"]))));
                 if get_bool(meta, &["osUpdate"], false) {
                     lines.push("OSUpdate=1".into());
                 }
@@ -822,7 +823,7 @@ pub fn render_pack_config(
                 lines.push(format!("[Pack{pack_idx}]"));
                 lines.push("Run=1".into());
                 lines.push(format!("Pack_Name={file}"));
-                lines.push(format!("Pack_Title={title}"));
+                lines.push(format!("Pack_Title={}", sanitize_ini_value(&title)));
                 if os_update {
                     lines.push("OSUpdate=1".into());
                 }
@@ -1125,12 +1126,18 @@ pub fn render_workflow_artifacts(
     fs::create_dir_all(stage_dir)
         .map_err(|e| format!("Failed creating stage dir '{}': {e}", stage_dir.display()))?;
 
-    let code = expand_workflow_template(get_str(profile, &["meta", "code"]), template_vars);
-    let ver = expand_workflow_template(get_str(profile, &["meta", "version"]), template_vars);
+    let code = sanitize_ini_value(&expand_workflow_template(
+        get_str(profile, &["meta", "code"]),
+        template_vars,
+    ));
+    let ver = sanitize_ini_value(&expand_workflow_template(
+        get_str(profile, &["meta", "version"]),
+        template_vars,
+    ));
     let mut effective_vars = template_vars.clone();
     effective_vars.insert("code".into(), code.clone());
     effective_vars.insert("version".into(), ver.clone());
-    let website = get_str(profile, &["meta", "website"]);
+    let website = sanitize_ini_value(get_str(profile, &["meta", "website"]));
     let build_time = Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
 
     let common_dir = stage_dir.join("common");

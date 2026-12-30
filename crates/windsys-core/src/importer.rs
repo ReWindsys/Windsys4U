@@ -85,6 +85,27 @@ pub struct ImportRequest {
     pub description: Option<String>,
 }
 
+fn reject_any_vbs_in_dir(dir: &Path) -> Result<(), String> {
+    for entry_res in WalkDir::new(dir) {
+        let entry = entry_res.map_err(|e| format!("扫描目录 '{}' 失败: {e}", dir.display()))?;
+        if entry.file_type().is_file() {
+            let is_vbs = entry
+                .path()
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.eq_ignore_ascii_case("vbs"))
+                .unwrap_or(false);
+            if is_vbs {
+                return Err(format!(
+                    "出于安全与 Win11 兼容性规范，检测到禁止携带的 .vbs 脚本: '{}'。",
+                    entry.path().file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn is_supported_run_ext(ext_no_dot: &str) -> bool {
     matches!(
         ext_no_dot,
@@ -905,6 +926,9 @@ pub fn import_custom_software(
             .ok_or_else(|| "需要 7z.exe 才能校验 WTDR.Pack 软件包。".to_string())?;
         let (meta_opt, has_vbs_warning, _) =
             inspect_wtdr_pack_archive(src, Some(sz), ext_low == "pack")?;
+        if has_vbs_warning {
+            return Err("出于安全与 Win11 兼容性规范，该 WTDR.Pack 内含 .vbs 脚本，已拒绝导入镜像。".into());
+        }
         let Some(meta) = meta_opt else {
             return Err("所选压缩包不含 @@Pack@@\\Config.ini，不是有效的 WTDR.Pack 软件包。".into());
         };
@@ -1060,6 +1084,8 @@ pub fn import_custom_software(
                     main_file = leaf.to_string_lossy().to_string();
                 }
             }
+
+            reject_any_vbs_in_dir(&meta_payload)?;
 
             if main_file.trim().is_empty() {
                 main_file = WalkDir::new(&meta_payload)
@@ -1310,6 +1336,15 @@ pub fn import_custom_software(
     }
 
     // portable_toolbox or manual_installer
+    if !is_dir
+        && src
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.eq_ignore_ascii_case("vbs"))
+            .unwrap_or(false)
+    {
+        return Err("出于安全与 Win11 兼容性规范，不支持将 .vbs 脚本导入工具箱。".into());
+    }
     if is_builtin_toolbox_id(repo_root, &safe_id)? {
         return Err(format!(
             "ID '{safe_id}' 与内置工具箱条目冲突，请更改 ID 或使用「手动替换」功能。"
@@ -1321,35 +1356,43 @@ pub fn import_custom_software(
     }
     fs::create_dir_all(&custom_dir).map_err(|e| e.to_string())?;
 
-    if req.mode == "portable_toolbox" {
-        if is_dir {
+    let copy_and_check = (|| -> Result<(), String> {
+        if req.mode == "portable_toolbox" {
+            if is_dir {
+                copy_dir_recursive(src, &custom_dir)?;
+            } else {
+                let ext = src
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_default();
+                if ext == "zip" || ext == "7z" {
+                    let sz = seven_zip_path
+                        .filter(|p| p.is_file())
+                        .ok_or_else(|| "7z.exe is required to extract archive.".to_string())?;
+                    extract_archive_7z(sz, src, &custom_dir)?;
+                    flatten_single_wrapper_dir(&custom_dir, None)?;
+                } else {
+                    let leaf = src
+                        .file_name()
+                        .ok_or_else(|| "Invalid source filename".to_string())?;
+                    fs::copy(src, custom_dir.join(leaf)).map_err(|e| e.to_string())?;
+                }
+            }
+        } else if is_dir {
             copy_dir_recursive(src, &custom_dir)?;
         } else {
-            let ext = src
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|s| s.to_ascii_lowercase())
-                .unwrap_or_default();
-            if ext == "zip" || ext == "7z" {
-                let sz = seven_zip_path
-                    .filter(|p| p.is_file())
-                    .ok_or_else(|| "7z.exe is required to extract archive.".to_string())?;
-                extract_archive_7z(sz, src, &custom_dir)?;
-                flatten_single_wrapper_dir(&custom_dir, None)?;
-            } else {
-                let leaf = src
-                    .file_name()
-                    .ok_or_else(|| "Invalid source filename".to_string())?;
-                fs::copy(src, custom_dir.join(leaf)).map_err(|e| e.to_string())?;
-            }
+            let leaf = src
+                .file_name()
+                .ok_or_else(|| "Invalid source filename".to_string())?;
+            fs::copy(src, custom_dir.join(leaf)).map_err(|e| e.to_string())?;
         }
-    } else if is_dir {
-        copy_dir_recursive(src, &custom_dir)?;
-    } else {
-        let leaf = src
-            .file_name()
-            .ok_or_else(|| "Invalid source filename".to_string())?;
-        fs::copy(src, custom_dir.join(leaf)).map_err(|e| e.to_string())?;
+        reject_any_vbs_in_dir(&custom_dir)?;
+        Ok(())
+    })();
+    if let Err(e) = copy_and_check {
+        let _ = fs::remove_dir_all(&custom_dir);
+        return Err(e);
     }
 
     let resolved_exe = if let Some(te) = req.target_exe.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -1733,11 +1776,59 @@ mod tests {
         )
         .unwrap();
 
-        // Build synthetic .Pack with GBK Chinese Title + a .vbs file to confirm warning detection
+        // Build synthetic .Pack with GBK Chinese Title + a .vbs file to confirm warning detection AND rejection
         let src_pack_stage = tmp.join("src_pack");
-        let pack_out = tmp.join("MySample.Pack");
+        let vbs_pack_out = tmp.join("BadSample.Pack");
         fs::create_dir_all(src_pack_stage.join("@@Pack@@")).unwrap();
         fs::write(src_pack_stage.join(r"@@Pack@@\helper.vbs"), b"WScript.Echo 1").unwrap();
+        new_wtdr_pack(
+            &src_pack_stage,
+            &vbs_pack_out,
+            "自定义中文包",
+            sz,
+            "Win11",
+            "X64",
+            "",
+            "2",
+            &[],
+            &["R|run.exe|/S|1".into()],
+        )
+        .unwrap();
+
+        let insp = inspect_software_import_source(&vbs_pack_out, Some(sz)).unwrap();
+        assert!(insp.IsWtdrPack);
+        assert!(insp.HasVbsWarning);
+        assert_eq!(insp.SuggestedMode, "import_wtdr_pack");
+        assert_eq!(insp.SuggestedName, "自定义中文包");
+        assert_eq!(insp.WtdrPackMeta.as_ref().unwrap().run_timing, "2");
+
+        // .Pack containing .vbs must be rejected on import
+        assert!(import_custom_software(
+            &tmp,
+            &ImportRequest {
+                source_path: vbs_pack_out.to_string_lossy().into_owned(),
+                mode: "import_wtdr_pack".into(),
+                name: "自定义中文包".into(),
+                id: Some("bad-sample-pack".into()),
+                category: None,
+                target_exe: None,
+                shortcut_name: None,
+                silent_args: None,
+                first_desktop: None,
+                os_update: Some(true),
+                run_timing: Some("pack_default".into()),
+                hide_window: None,
+                no_wait: None,
+                profile_name: Some("my-branch".into()),
+                description: None,
+            },
+            Some(sz),
+        )
+        .is_err());
+
+        // Clean .Pack without .vbs imports normally
+        let _ = fs::remove_file(src_pack_stage.join(r"@@Pack@@\helper.vbs"));
+        let pack_out = tmp.join("MySample.Pack");
         new_wtdr_pack(
             &src_pack_stage,
             &pack_out,
@@ -1751,13 +1842,8 @@ mod tests {
             &["R|run.exe|/S|1".into()],
         )
         .unwrap();
-
-        let insp = inspect_software_import_source(&pack_out, Some(sz)).unwrap();
-        assert!(insp.IsWtdrPack);
-        assert!(insp.HasVbsWarning);
-        assert_eq!(insp.SuggestedMode, "import_wtdr_pack");
-        assert_eq!(insp.SuggestedName, "自定义中文包");
-        assert_eq!(insp.WtdrPackMeta.as_ref().unwrap().run_timing, "2");
+        let clean_insp = inspect_software_import_source(&pack_out, Some(sz)).unwrap();
+        assert!(!clean_insp.HasVbsWarning);
 
         let imp_res = import_custom_software(
             &tmp,
@@ -1865,31 +1951,48 @@ mod tests {
         let after_prof = read_yaml_as_json(&tmp.join(r"profiles\my-branch.yaml")).unwrap();
         assert_eq!(after_prof["packs"]["packOrder"], json!(["7zip"]));
 
-        // Ensure .vbs direct import is rejected
+        // Ensure .vbs direct import, folder with .vbs, archive with .vbs, and portable_toolbox .vbs are all rejected
         let vbs_path = tmp.join("evil.vbs");
         fs::write(&vbs_path, b"MsgBox 1").unwrap();
-        assert!(import_custom_software(
-            &tmp,
-            &ImportRequest {
-                source_path: vbs_path.to_string_lossy().into_owned(),
-                mode: "silent_install".into(),
-                name: "Bad".into(),
-                id: Some("bad-vbs".into()),
-                category: None,
-                target_exe: None,
-                shortcut_name: None,
-                silent_args: None,
-                first_desktop: None,
-                os_update: None,
-                run_timing: None,
-                hide_window: None,
-                no_wait: None,
-                profile_name: None,
-                description: None,
-            },
-            Some(sz),
-        )
-        .is_err());
+        let base_req = |src: &Path, mode: &str, id: &str| ImportRequest {
+            source_path: src.to_string_lossy().into_owned(),
+            mode: mode.into(),
+            name: "Bad".into(),
+            id: Some(id.into()),
+            category: None,
+            target_exe: None,
+            shortcut_name: None,
+            silent_args: None,
+            first_desktop: None,
+            os_update: None,
+            run_timing: None,
+            hide_window: None,
+            no_wait: None,
+            profile_name: None,
+            description: None,
+        };
+        assert!(import_custom_software(&tmp, &base_req(&vbs_path, "silent_install", "bad-vbs"), Some(sz)).is_err());
+        assert!(import_custom_software(&tmp, &base_req(&vbs_path, "portable_toolbox", "bad-tb-vbs"), Some(sz)).is_err());
+
+        let vbs_dir = tmp.join("dir_with_vbs");
+        fs::create_dir_all(vbs_dir.join("sub")).unwrap();
+        fs::write(vbs_dir.join("app.exe"), b"MZ").unwrap();
+        fs::write(vbs_dir.join(r"sub\hidden.vbs"), b"MsgBox 1").unwrap();
+        assert!(import_custom_software(&tmp, &base_req(&vbs_dir, "silent_install", "bad-dir-vbs"), Some(sz)).is_err());
+        assert!(import_custom_software(&tmp, &base_req(&vbs_dir, "portable_toolbox", "bad-tb-dir-vbs"), Some(sz)).is_err());
+        assert!(!tmp.join(r"assets\toolbox-custom\bad-tb-dir-vbs").exists());
+
+        let vbs_archive = tmp.join("dir_with_vbs.7z");
+        let st = silent_command(sz)
+            .current_dir(&vbs_dir)
+            .args(["a", "-t7z", "-y"])
+            .arg(&vbs_archive)
+            .arg("*")
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert!(st.success());
+        assert!(import_custom_software(&tmp, &base_req(&vbs_archive, "silent_install", "bad-arch-vbs"), Some(sz)).is_err());
 
         let _ = fs::remove_dir_all(&tmp);
     }

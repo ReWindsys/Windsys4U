@@ -17,7 +17,7 @@ use windsys_core::pack_manager::{
 use windsys_core::profiles::{auto_detect_workspace, is_valid_workspace, read_yaml_as_json};
 use windsys_core::progress::BuildEvent;
 use windsys_core::scanner::scan_source_image_appx;
-use windsys_core::tools::{find_in_path, find_workflow_tools, is_current_process_admin};
+use windsys_core::tools::{find_workflow_tools, is_current_process_admin};
 use windsys_core::wim_engine::{run_build_pipeline, run_elevated_self_test, BuildRequest};
 
 #[derive(Parser)]
@@ -289,7 +289,7 @@ async fn run_cli(cli: Cli) -> Result<(), String> {
                     .unwrap_or(0);
                     let sudo_enabled = sudo_policy.unwrap_or(1) != 0 && sudo_setting != 0;
                     if sudo_enabled {
-                        if let Some(sudo_exe) = find_in_path("sudo.exe") {
+                        if let Some(sudo_exe) = windsys_core::tools::system32_or_path_exe("sudo.exe") {
                             if let Ok(status) = std::process::Command::new(&sudo_exe)
                                 .arg(&exe)
                                 .args(&raw_args)

@@ -27,7 +27,7 @@ impl OfflineHiveGuard {
             ));
         }
         let reg_mount_key = format!(r"HKLM\{mount_name}");
-        let out = silent_command("reg.exe")
+        let out = silent_command(crate::tools::system32_exe("reg.exe"))
             .args(["load", &reg_mount_key])
             .arg(hive_path)
             .stdout(Stdio::piped())
@@ -66,7 +66,7 @@ impl OfflineHiveGuard {
         let delays_ms = [300u64, 500, 800, 1000, 1500];
         let mut last_err = String::new();
         for attempt in 1..=max_attempts {
-            match silent_command("reg.exe")
+            match silent_command(crate::tools::system32_exe("reg.exe"))
                 .args(["unload", &self.reg_mount_key])
                 .stdout(Stdio::null())
                 .stderr(Stdio::piped())
@@ -145,7 +145,7 @@ pub fn set_offline_reg_value(
     reg_type: &str,
     value: &str,
 ) -> Result<(), String> {
-    let out = silent_command("reg.exe")
+    let out = silent_command(crate::tools::system32_exe("reg.exe"))
         .args(["add", key_path, "/v", name, "/t", reg_type, "/d", value, "/f"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -255,7 +255,7 @@ pub fn set_offline_reg_default_value(
     reg_type: &str,
     value: &str,
 ) -> Result<(), String> {
-    let out = silent_command("reg.exe")
+    let out = silent_command(crate::tools::system32_exe("reg.exe"))
         .args(["add", key_path, "/ve", "/t", reg_type, "/d", value, "/f"])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -280,7 +280,7 @@ pub fn resolve_offline_control_set(mount_name: &str) -> String {
 }
 
 pub fn remove_offline_reg_value(key_path: &str, name: &str) {
-    let _ = silent_command("reg.exe")
+    let _ = silent_command(crate::tools::system32_exe("reg.exe"))
         .args(["delete", key_path, "/v", name, "/f"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -288,7 +288,7 @@ pub fn remove_offline_reg_value(key_path: &str, name: &str) {
 }
 
 pub fn remove_offline_reg_key(key_path: &str) {
-    let _ = silent_command("reg.exe")
+    let _ = silent_command(crate::tools::system32_exe("reg.exe"))
         .args(["delete", key_path, "/f"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
