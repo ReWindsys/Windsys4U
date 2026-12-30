@@ -25,38 +25,9 @@ function Write-DeskLog {
     } catch { }
 }
 
-function Set-RegValue {
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][ValidateSet('DWord', 'String', 'ExpandString', 'Binary')][string]$Type,
-        [Parameter(Mandatory)]$Value
-    )
-    try {
-        if ($Type -ne 'Binary' -and (Test-Path -LiteralPath $Path)) {
-            $existing = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-            if ($null -ne $existing -and $null -ne $existing.PSObject.Properties[$Name]) {
-                $curVal = $existing.$Name
-                if ($Type -eq 'DWord' -and [int]$curVal -eq [int]$Value) {
-                    return
-                } elseif (($Type -eq 'String' -or $Type -eq 'ExpandString') -and ([string]$curVal -ceq [string]$Value)) {
-                    return
-                }
-            }
-        }
-        if (-not (Test-Path -LiteralPath $Path)) {
-            New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
-        }
-        if ($Type -eq 'Binary') {
-            New-ItemProperty -Path $Path -Name $Name -Value ([byte[]]$Value) -PropertyType Binary -Force -ErrorAction Stop | Out-Null
-        } else {
-            New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
-        }
-    } catch [System.UnauthorizedAccessException] {
-        Write-DeskLog "INFO: $Path\$Name protected online by Windows UCPD (already pre-applied offline)."
-    } catch {
-        Write-DeskLog "WARN: Failed to set $Path\$Name -> $($_.Exception.Message)"
-    }
+$commonLib = Join-Path $PSScriptRoot 'Common-OptLib.ps1'
+if (Test-Path -LiteralPath $commonLib) {
+    . $commonLib
 }
 
 $isElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -114,95 +85,7 @@ if ($cfg.tweaks.runOOSU10 -and $isElevated) {
 # 1. Smart Power Plan (auto | ultimate | balanced) - elevated only
 if ($isElevated) {
     $powerMode = [string]$cfg.tweaks.powerPlan
-    if ([string]::IsNullOrWhiteSpace($powerMode)) { $powerMode = 'auto' }
-    $ultimateGuid = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-    $balancedGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
-
-    $applyUltimate = $false
-    if ($powerMode -eq 'ultimate') {
-        $applyUltimate = $true
-        Write-DeskLog 'PowerPlan=ultimate (forced by user config).'
-    } elseif ($powerMode -eq 'balanced') {
-        $applyUltimate = $false
-        Write-DeskLog 'PowerPlan=balanced (forced by user config).'
-    } else {
-        $reason = @()
-        try {
-            $pwrLines = @(& powercfg.exe /a 2>&1 | ForEach-Object { [string]$_ })
-            $availLines = New-Object 'System.Collections.Generic.List[string]'
-            $inFirstBlock = $false
-            foreach ($ln in $pwrLines) {
-                if ([string]::IsNullOrWhiteSpace($ln)) {
-                    if ($inFirstBlock) { break }
-                    continue
-                }
-                if (-not $inFirstBlock) {
-                    $inFirstBlock = $true
-                    continue
-                }
-                $availLines.Add($ln)
-            }
-            $availBlock = $availLines -join "`n"
-            if ($availBlock -match '(?i)(?<![A-Z0-9])S0(?![A-Z0-9])') {
-                $reason += 'ModernStandby(S0ix)'
-            }
-        } catch { }
-        try {
-            $bats = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue
-            if ($bats) {
-                $reason += 'BatteryPresent'
-            }
-        } catch { }
-        try {
-            $cpus = Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue
-            foreach ($cpu in $cpus) {
-                if ($cpu.Name -match '(7900|7950|9900|9950)X3D') {
-                    $reason += "DualCcdX3D($($cpu.Name.Trim()))"
-                }
-            }
-        } catch { }
-
-        if ($reason.Count -eq 0) {
-            $applyUltimate = $true
-            Write-DeskLog 'PowerPlan=auto -> Standard S3 desktop detected, activating Ultimate Performance.'
-        } else {
-            $applyUltimate = $false
-            Write-DeskLog ("PowerPlan=auto -> Keeping Balanced due to: " + ($reason -join ', '))
-        }
-    }
-
-    try {
-        if ($applyUltimate) {
-            $targetGuid = $null
-            $listLines = @(& powercfg.exe /list 2>&1 | ForEach-Object { [string]$_ })
-            foreach ($ln in $listLines) {
-                if ($ln -match [regex]::Escape($ultimateGuid)) {
-                    $targetGuid = $ultimateGuid
-                    break
-                }
-            }
-            if (-not $targetGuid) {
-                foreach ($ln in $listLines) {
-                    if ($ln -match '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}).*\((?:Ultimate Performance|卓越性能)\)') {
-                        $targetGuid = $Matches[1]
-                        break
-                    }
-                }
-            }
-            if (-not $targetGuid) {
-                $dupOut = (& powercfg.exe -duplicatescheme $ultimateGuid 2>&1) -join ' '
-                $m = [regex]::Match($dupOut, '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})')
-                $targetGuid = if ($m.Success) { $m.Groups[1].Value } else { $ultimateGuid }
-            }
-            & powercfg.exe -setactive $targetGuid | Out-Null
-            Write-DeskLog "Activated Ultimate Performance scheme: $targetGuid (exit=$LASTEXITCODE)"
-        } else {
-            & powercfg.exe -setactive $balancedGuid | Out-Null
-            Write-DeskLog "Activated Balanced scheme: $balancedGuid (exit=$LASTEXITCODE)"
-        }
-    } catch {
-        Write-DeskLog "WARN: Power scheme switch failed: $($_.Exception.Message)"
-    }
+    Invoke-SmartPowerPlan -PowerMode $powerMode
 } else {
     Write-DeskLog 'INFO: Skipping powerPlan change (non-elevated token; handled during FirstLogon phase).'
 }
@@ -410,43 +293,8 @@ if ($cfg.tweaks.enableClassicContextMenu) {
 
 # 10. Post-OOBE EEA / EU DMA per-user Geo sync + elevated DeviceRegion re-assert & Edge fallback
 if ($cfg.eeaRegion -and $cfg.eeaRegion.enabled) {
-    $geoMap = @{
-        # EU 27
-        'AT' = @{ Nation = '14'; Name = 'AT'; Id = 14 }
-        'BE' = @{ Nation = '21'; Name = 'BE'; Id = 21 }
-        'BG' = @{ Nation = '35'; Name = 'BG'; Id = 35 }
-        'CY' = @{ Nation = '59'; Name = 'CY'; Id = 59 }
-        'CZ' = @{ Nation = '75'; Name = 'CZ'; Id = 75 }
-        'DE' = @{ Nation = '94'; Name = 'DE'; Id = 94 }
-        'DK' = @{ Nation = '61'; Name = 'DK'; Id = 61 }
-        'EE' = @{ Nation = '70'; Name = 'EE'; Id = 70 }
-        'ES' = @{ Nation = '217'; Name = 'ES'; Id = 217 }
-        'FI' = @{ Nation = '77'; Name = 'FI'; Id = 77 }
-        'FR' = @{ Nation = '84'; Name = 'FR'; Id = 84 }
-        'GR' = @{ Nation = '98'; Name = 'GR'; Id = 98 }
-        'HR' = @{ Nation = '108'; Name = 'HR'; Id = 108 }
-        'HU' = @{ Nation = '109'; Name = 'HU'; Id = 109 }
-        'IE' = @{ Nation = '68'; Name = 'IE'; Id = 68 }
-        'IT' = @{ Nation = '118'; Name = 'IT'; Id = 118 }
-        'LT' = @{ Nation = '141'; Name = 'LT'; Id = 141 }
-        'LU' = @{ Nation = '147'; Name = 'LU'; Id = 147 }
-        'LV' = @{ Nation = '140'; Name = 'LV'; Id = 140 }
-        'MT' = @{ Nation = '163'; Name = 'MT'; Id = 163 }
-        'NL' = @{ Nation = '176'; Name = 'NL'; Id = 176 }
-        'PL' = @{ Nation = '191'; Name = 'PL'; Id = 191 }
-        'PT' = @{ Nation = '193'; Name = 'PT'; Id = 193 }
-        'RO' = @{ Nation = '200'; Name = 'RO'; Id = 200 }
-        'SE' = @{ Nation = '221'; Name = 'SE'; Id = 221 }
-        'SI' = @{ Nation = '212'; Name = 'SI'; Id = 212 }
-        'SK' = @{ Nation = '143'; Name = 'SK'; Id = 143 }
-        # EFTA-EEA 3
-        'IS' = @{ Nation = '110'; Name = 'IS'; Id = 110 }
-        'LI' = @{ Nation = '145'; Name = 'LI'; Id = 145 }
-        'NO' = @{ Nation = '177'; Name = 'NO'; Id = 177 }
-    }
-    $country = ([string]$cfg.eeaRegion.country).Trim().ToUpper()
-    if (-not $geoMap.ContainsKey($country)) { $country = 'IE' }
-    $geoInfo = $geoMap[$country]
+    $cfgGeoId = if ($null -ne $cfg.eeaRegion.PSObject.Properties['geoId']) { [int]$cfg.eeaRegion.geoId } else { 0 }
+    $geoInfo = Get-EeaGeoInfo -CountryCode ([string]$cfg.eeaRegion.country) -ConfiguredGeoId $cfgGeoId
 
     if ($cfg.eeaRegion.syncUserGeo) {
         Set-RegValue -Path 'HKCU:\Control Panel\International\Geo' -Name 'Nation' -Type String -Value $geoInfo.Nation
@@ -466,21 +314,7 @@ if ($cfg.eeaRegion -and $cfg.eeaRegion.enabled) {
     if ($cfg.eeaRegion.uninstallEdge) {
         $edgeAppDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application'
         if ((Test-Path -LiteralPath $edgeAppDir) -and $isElevated) {
-            Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
-            $setupCandidates = Get-ChildItem -Path $edgeAppDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
-                Where-Object { $_.Directory.Name -eq 'Installer' -and $_.FullName -notmatch 'EdgeWebView' } |
-                Sort-Object LastWriteTime -Descending
-            if ($setupCandidates -and $setupCandidates.Count -gt 0) {
-                $edgeSetup = $setupCandidates[0].FullName
-                Write-DeskLog "Attempting post-OOBE EEA Edge uninstall via: $edgeSetup"
-                try {
-                    $proc = Start-Process -FilePath $edgeSetup -ArgumentList '--uninstall --msedge --system-level --verbose-logging --force-uninstall' -Wait -PassThru -WindowStyle Hidden
-                    $stillPresent = Test-Path -LiteralPath (Join-Path $edgeAppDir 'msedge.exe')
-                    Write-DeskLog "Edge uninstall exited with code: $($proc.ExitCode); msedge.exe still present: $stillPresent"
-                } catch {
-                    Write-DeskLog "WARN: Edge uninstall failed: $($_.Exception.Message)"
-                }
-            }
+            Invoke-EeaEdgeUninstall -ContextLabel 'post-OOBE'
         } elseif (Test-Path -LiteralPath $edgeAppDir) {
             Write-DeskLog 'INFO: Skipping desktop-phase system-level Edge uninstall (non-elevated token; handled during SYSTEM deploy phase).'
         }

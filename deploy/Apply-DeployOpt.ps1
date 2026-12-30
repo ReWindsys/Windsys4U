@@ -23,75 +23,9 @@ function Write-OptLog {
     } catch { }
 }
 
-function Set-RegValue {
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][ValidateSet('DWord', 'String', 'ExpandString', 'MultiString', 'Binary')][string]$Type,
-        [Parameter(Mandatory)]$Value
-    )
-    try {
-        if ($Type -ne 'Binary' -and (Test-Path -LiteralPath $Path)) {
-            $existing = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-            if ($null -ne $existing -and $null -ne $existing.PSObject.Properties[$Name]) {
-                $curVal = $existing.$Name
-                if ($Type -eq 'DWord' -and [int]$curVal -eq [int]$Value) {
-                    return
-                } elseif (($Type -eq 'String' -or $Type -eq 'ExpandString') -and ([string]$curVal -ceq [string]$Value)) {
-                    return
-                }
-            }
-        }
-        if (-not (Test-Path -LiteralPath $Path)) {
-            New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
-        }
-        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
-    } catch [System.UnauthorizedAccessException] {
-        Write-OptLog "INFO: $Path\$Name protected online by Windows UCPD (already pre-applied offline)."
-    } catch {
-        Write-OptLog "WARN: Failed to set $Path\$Name -> $($_.Exception.Message)"
-    }
-}
-
-function Get-EeaGeoInfo {
-    param([string]$CountryCode)
-    $geoMap = @{
-        # EU 27
-        'AT' = @{ Id = 14; Name = 'AT' }
-        'BE' = @{ Id = 21; Name = 'BE' }
-        'BG' = @{ Id = 35; Name = 'BG' }
-        'CY' = @{ Id = 59; Name = 'CY' }
-        'CZ' = @{ Id = 75; Name = 'CZ' }
-        'DE' = @{ Id = 94; Name = 'DE' }
-        'DK' = @{ Id = 61; Name = 'DK' }
-        'EE' = @{ Id = 70; Name = 'EE' }
-        'ES' = @{ Id = 217; Name = 'ES' }
-        'FI' = @{ Id = 77; Name = 'FI' }
-        'FR' = @{ Id = 84; Name = 'FR' }
-        'GR' = @{ Id = 98; Name = 'GR' }
-        'HR' = @{ Id = 108; Name = 'HR' }
-        'HU' = @{ Id = 109; Name = 'HU' }
-        'IE' = @{ Id = 68; Name = 'IE' }
-        'IT' = @{ Id = 118; Name = 'IT' }
-        'LT' = @{ Id = 141; Name = 'LT' }
-        'LU' = @{ Id = 147; Name = 'LU' }
-        'LV' = @{ Id = 140; Name = 'LV' }
-        'MT' = @{ Id = 163; Name = 'MT' }
-        'NL' = @{ Id = 176; Name = 'NL' }
-        'PL' = @{ Id = 191; Name = 'PL' }
-        'PT' = @{ Id = 193; Name = 'PT' }
-        'RO' = @{ Id = 200; Name = 'RO' }
-        'SE' = @{ Id = 221; Name = 'SE' }
-        'SI' = @{ Id = 212; Name = 'SI' }
-        'SK' = @{ Id = 143; Name = 'SK' }
-        # EFTA-EEA 3
-        'IS' = @{ Id = 110; Name = 'IS' }
-        'LI' = @{ Id = 145; Name = 'LI' }
-        'NO' = @{ Id = 177; Name = 'NO' }
-    }
-    $c = ([string]$CountryCode).Trim().ToUpper()
-    if (-not $geoMap.ContainsKey($c)) { $c = 'IE' }
-    return $geoMap[$c]
+$commonLib = Join-Path $PSScriptRoot 'Common-OptLib.ps1'
+if (Test-Path -LiteralPath $commonLib) {
+    . $commonLib
 }
 
 function Invoke-OOSU10 {
@@ -112,7 +46,8 @@ function Invoke-OOSU10 {
 
 function Apply-EeaDeviceRegion {
     if (-not ($cfg.eeaRegion -and $cfg.eeaRegion.enabled)) { return }
-    $geo = Get-EeaGeoInfo -CountryCode ([string]$cfg.eeaRegion.country)
+    $cfgGeoId = if ($null -ne $cfg.eeaRegion.PSObject.Properties['geoId']) { [int]$cfg.eeaRegion.geoId } else { 0 }
+    $geo = Get-EeaGeoInfo -CountryCode ([string]$cfg.eeaRegion.country) -ConfiguredGeoId $cfgGeoId
     Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion' -Name 'DeviceRegion' -Type DWord -Value $geo.Id
     Write-OptLog "Set EEA DeviceRegion = $($geo.Id) ($($geo.Name))"
     if ($cfg.eeaRegion.syncUserGeo) {
@@ -183,121 +118,12 @@ function Apply-EeaDeviceRegion {
 
 function Apply-EdgeUninstall {
     if (-not ($cfg.eeaRegion -and $cfg.eeaRegion.enabled -and $cfg.eeaRegion.uninstallEdge)) { return }
-    $edgeAppDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application'
-    if (Test-Path -LiteralPath $edgeAppDir) {
-        Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
-        $setupCandidates = Get-ChildItem -Path $edgeAppDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
-            Where-Object { $_.Directory.Name -eq 'Installer' -and $_.FullName -notmatch 'EdgeWebView' } |
-            Sort-Object LastWriteTime -Descending
-        if ($setupCandidates -and $setupCandidates.Count -gt 0) {
-            $edgeSetup = $setupCandidates[0].FullName
-            Write-OptLog "Attempting SYSTEM-level EEA Edge uninstall via: $edgeSetup"
-            try {
-                $proc = Start-Process -FilePath $edgeSetup -ArgumentList '--uninstall --msedge --system-level --verbose-logging --force-uninstall' -Wait -PassThru -WindowStyle Hidden
-                $stillPresent = Test-Path -LiteralPath (Join-Path $edgeAppDir 'msedge.exe')
-                Write-OptLog "Edge uninstall exited with code: $($proc.ExitCode); msedge.exe still present: $stillPresent"
-            } catch {
-                Write-OptLog "WARN: Edge uninstall failed: $($_.Exception.Message)"
-            }
-        } else {
-            Write-OptLog 'INFO: Edge installer setup.exe not found; skipped.'
-        }
-    } else {
-        Write-OptLog 'INFO: Microsoft Edge application directory not present.'
-    }
+    Invoke-EeaEdgeUninstall -ContextLabel 'SYSTEM-level'
 }
 
 function Apply-PowerPlan {
     $powerMode = [string]$cfg.tweaks.powerPlan
-    if ([string]::IsNullOrWhiteSpace($powerMode)) { $powerMode = 'auto' }
-    $ultimateGuid = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-    $balancedGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
-
-    $applyUltimate = $false
-    if ($powerMode -eq 'ultimate') {
-        $applyUltimate = $true
-        Write-OptLog 'PowerPlan=ultimate (forced by user config).'
-    } elseif ($powerMode -eq 'balanced') {
-        $applyUltimate = $false
-        Write-OptLog 'PowerPlan=balanced (forced by user config).'
-    } else {
-        $reason = @()
-        try {
-            $pwrLines = @(& powercfg.exe /a 2>&1 | ForEach-Object { [string]$_ })
-            $availLines = New-Object 'System.Collections.Generic.List[string]'
-            $inFirstBlock = $false
-            foreach ($ln in $pwrLines) {
-                if ([string]::IsNullOrWhiteSpace($ln)) {
-                    if ($inFirstBlock) { break }
-                    continue
-                }
-                if (-not $inFirstBlock) {
-                    $inFirstBlock = $true
-                    continue
-                }
-                $availLines.Add($ln)
-            }
-            $availBlock = $availLines -join "`n"
-            if ($availBlock -match '(?i)(?<![A-Z0-9])S0(?![A-Z0-9])') {
-                $reason += 'ModernStandby(S0ix)'
-            }
-        } catch { }
-        try {
-            $bats = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue
-            if ($bats) {
-                $reason += 'BatteryPresent'
-            }
-        } catch { }
-        try {
-            $cpus = Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue
-            foreach ($cpu in $cpus) {
-                if ($cpu.Name -match '(7900|7950|9900|9950)X3D') {
-                    $reason += "DualCcdX3D($($cpu.Name.Trim()))"
-                }
-            }
-        } catch { }
-
-        if ($reason.Count -eq 0) {
-            $applyUltimate = $true
-            Write-OptLog 'PowerPlan=auto -> Standard S3 desktop detected, activating Ultimate Performance.'
-        } else {
-            $applyUltimate = $false
-            Write-OptLog ("PowerPlan=auto -> Keeping Balanced due to: " + ($reason -join ', '))
-        }
-    }
-
-    try {
-        if ($applyUltimate) {
-            $targetGuid = $null
-            $listLines = @(& powercfg.exe /list 2>&1 | ForEach-Object { [string]$_ })
-            foreach ($ln in $listLines) {
-                if ($ln -match [regex]::Escape($ultimateGuid)) {
-                    $targetGuid = $ultimateGuid
-                    break
-                }
-            }
-            if (-not $targetGuid) {
-                foreach ($ln in $listLines) {
-                    if ($ln -match '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}).*\((?:Ultimate Performance|卓越性能)\)') {
-                        $targetGuid = $Matches[1]
-                        break
-                    }
-                }
-            }
-            if (-not $targetGuid) {
-                $dupOut = (& powercfg.exe -duplicatescheme $ultimateGuid 2>&1) -join ' '
-                $m = [regex]::Match($dupOut, '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})')
-                $targetGuid = if ($m.Success) { $m.Groups[1].Value } else { $ultimateGuid }
-            }
-            & powercfg.exe -setactive $targetGuid | Out-Null
-            Write-OptLog "Activated Ultimate Performance scheme: $targetGuid (exit=$LASTEXITCODE)"
-        } else {
-            & powercfg.exe -setactive $balancedGuid | Out-Null
-            Write-OptLog "Activated Balanced scheme: $balancedGuid (exit=$LASTEXITCODE)"
-        }
-    } catch {
-        Write-OptLog "WARN: Power scheme switch failed: $($_.Exception.Message)"
-    }
+    Invoke-SmartPowerPlan -PowerMode $powerMode
 }
 
 function Apply-ReservedStorage {

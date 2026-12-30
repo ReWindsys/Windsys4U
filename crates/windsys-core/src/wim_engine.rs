@@ -906,26 +906,26 @@ fn set_wim_image_metadata<F: FnMut(BuildEvent)>(
     }
 }
 
+pub const MODERNOPT_DEPLOY_SCRIPTS: &[&str] = &[
+    "Common-OptLib.ps1",
+    "Apply-DeployOpt.ps1",
+    "Apply-DesktopOpt.ps1",
+    "Show-OutDateWarning.ps1",
+];
+
 fn copy_deploy_ps1_only(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dst_dir).map_err(|e| format!("Failed creating '{}': {e}", dst_dir.display()))?;
-    for entry in fs::read_dir(src_dir)
-        .map_err(|e| format!("Failed reading deploy dir '{}': {e}", src_dir.display()))?
-        .flatten()
-    {
-        let p = entry.path();
-        if p.is_file()
-            && p.extension()
-                .and_then(|e| e.to_str())
-                .map(|s| s.eq_ignore_ascii_case("ps1"))
-                .unwrap_or(false)
-        {
-            fs::copy(&p, dst_dir.join(entry.file_name())).map_err(|e| {
-                format!(
-                    "Failed copying deploy script '{}': {e}",
-                    p.display()
-                )
-            })?;
+    for name in MODERNOPT_DEPLOY_SCRIPTS {
+        let src = src_dir.join(name);
+        if !src.is_file() {
+            return Err(format!(
+                "Required ModernOpt deploy script missing: '{}'",
+                src.display()
+            ));
         }
+        fs::copy(&src, dst_dir.join(name)).map_err(|e| {
+            format!("Failed copying deploy script '{}': {e}", src.display())
+        })?;
     }
     Ok(())
 }
@@ -3281,5 +3281,35 @@ HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\WIMMount\\Mounted Images\\11111111-2222
         .is_err());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn copy_deploy_ps1_only_enforces_modernopt_allowlist() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!("ws_copy_deploy_{nanos}"));
+        let src = base.join("src");
+        let dst = base.join("dst");
+        fs::create_dir_all(&src).unwrap();
+        for name in MODERNOPT_DEPLOY_SCRIPTS {
+            fs::write(src.join(name), format!("# {name}")).unwrap();
+        }
+        fs::write(src.join("SuperfetchSet.ps1"), b"# toolbox only").unwrap();
+        fs::write(src.join("Create-Win32CalcShortcut.ps1"), b"# pack only").unwrap();
+
+        copy_deploy_ps1_only(&src, &dst).unwrap();
+        for name in MODERNOPT_DEPLOY_SCRIPTS {
+            assert!(dst.join(name).is_file(), "expected allowlisted script {name}");
+        }
+        assert!(!dst.join("SuperfetchSet.ps1").exists());
+        assert!(!dst.join("Create-Win32CalcShortcut.ps1").exists());
+
+        // Missing required script must error cleanly
+        let _ = fs::remove_file(src.join("Common-OptLib.ps1"));
+        assert!(copy_deploy_ps1_only(&src, &base.join("dst2")).is_err());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

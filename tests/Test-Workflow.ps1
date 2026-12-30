@@ -417,6 +417,7 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
 
     $moJson = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\ModernOpt\config.json'), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     Assert-True ($moJson.meta.version -notmatch '\$\{date\(') "$prof ModernOpt meta.version expanded"
+    Assert-True ($moJson.eeaRegion.geoId -eq 68) "$prof ModernOpt eeaRegion.geoId defaults to 68 (IE)"
     Assert-True ($moJson.tweaks.defender -eq 'enabled' -and $moJson.tweaks.firewall -eq 'disabled_profiles' -and $moJson.features.builtinSudoMode -eq 'inline') "$prof ModernOpt core defaults preserved"
     Assert-True (
         $null -ne $moJson.tweaks.PSObject.Properties['disableExecuteRiskWarn'] -and
@@ -461,16 +462,32 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage 'common\Windows\System32\Oobe\Info\Oobe.xml'))) "$prof baseline DryRun does not emit Oobe.xml"
 }
 
-# 7b. 30-country EEA GeoID & Oobe.xml / Default NTUSER.DAT reinforcement check
+# 7b. 30-country EEA GeoID SSOT, Common-OptLib.ps1 delegation & Tools+ manifest check
+$eeaCommonTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Common-OptLib.ps1'), [System.Text.Encoding]::UTF8)
 $eeaDeployTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1'), [System.Text.Encoding]::UTF8)
 $eeaDeskTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1'), [System.Text.Encoding]::UTF8)
 $eeaRustTxt    = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\schema.rs'), [System.Text.Encoding]::UTF8)
 $offlineRegTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg.rs'), [System.Text.Encoding]::UTF8)
 $eeaTsTxt     = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\lib\validation.ts'), [System.Text.Encoding]::UTF8)
 foreach ($sample in @('AT', 'NL', 'SE', 'IS', 'LI', 'NO')) {
-    Assert-True ($eeaDeployTxt -match "'$sample'\s*=" -and $eeaDeskTxt -match "'$sample'\s*=" -and $eeaRustTxt -match """$sample""" -and $eeaTsTxt -match "code:\s*'$sample'") "EEA country $sample synced across deploy/desktop/rust/studio"
+    Assert-True ($eeaCommonTxt -match "'$sample'\s*=" -and $eeaRustTxt -match """$sample""" -and $eeaTsTxt -match "code:\s*'$sample'") "EEA country $sample synced across Common-OptLib/schema/studio"
 }
-Assert-True ($eeaDeployTxt -match "'SE'\s*=\s*@\{\s*Id\s*=\s*221" -and $eeaDeskTxt -match "'SE'\s*=\s*@\{\s*Nation\s*=\s*'221'" -and $eeaRustTxt -match '\("SE",\s*221\)' -and $eeaTsTxt -match "code:\s*'SE',\s*geoId:\s*221") 'EEA Sweden GeoID is 221 across all layers'
+Assert-True ($eeaCommonTxt -match "'SE'\s*=\s*@\{\s*Id\s*=\s*221;\s*Nation\s*=\s*'221';\s*Name\s*=\s*'SE'\s*\}" -and $eeaRustTxt -match '\("SE",\s*221\)' -and $eeaTsTxt -match "code:\s*'SE',\s*geoId:\s*221") 'EEA Sweden GeoID is 221 across all 3 SSOT layers'
+Assert-True (
+    $eeaDeployTxt -match 'Common-OptLib\.ps1' -and $eeaDeployTxt -match 'Invoke-SmartPowerPlan' -and $eeaDeployTxt -match 'Invoke-EeaEdgeUninstall' -and
+    $eeaDeskTxt -match 'Common-OptLib\.ps1' -and $eeaDeskTxt -match 'Invoke-SmartPowerPlan' -and $eeaDeskTxt -match 'Invoke-EeaEdgeUninstall' -and
+    $eeaCommonTxt -match 'EdgeWebView2 integrity' -and $eeaCommonTxt -match 'msedgewebview2\.exe'
+) 'Deploy/Desktop scripts delegate to Common-OptLib.ps1 with EdgeWebView2 verification'
+$packTpTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\Pack-WindsysToolsPlus.ps1'), [System.Text.Encoding]::UTF8)
+$tpManifestOk = $false
+if ($cliExe) {
+    $tpRaw = & $cliExe --repo-root $RepoRoot tools-plus-manifest --json
+    if ($LASTEXITCODE -eq 0) {
+        $tpObj = ($tpRaw | Select-Object -Last 1) | ConvertFrom-Json
+        $tpManifestOk = ($null -ne $tpObj.allPaths -and @($tpObj.trackedLegacyFiles).Count -ge 2)
+    }
+}
+Assert-True ($tpManifestOk -and $packTpTxt -match 'tools-plus-manifest' -and $packTpTxt -notmatch 'toolbox-catalog\.yaml') 'Pack-WindsysToolsPlus.ps1 uses windsys-cli tools-plus-manifest SSOT'
 Assert-True ($eeaDeployTxt -match 'Oobe\.xml' -and $eeaDeployTxt -match 'WFY_DEFUSER_GEO' -and $eeaDeployTxt -match 'NTUSER\.DAT') 'Apply-DeployOpt.ps1 writes Oobe.xml and re-syncs Default NTUSER.DAT pre-OOBE'
 $tweaksStepTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\features\tweaks\TweaksStep.tsx'), [System.Text.Encoding]::UTF8)
 Assert-True (
