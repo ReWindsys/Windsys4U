@@ -5,8 +5,8 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use windsys_core::encoding::{quote_win32_arg, strip_win_verbatim_prefix};
 use windsys_core::importer::{
-    get_custom_software_inventory, import_custom_software, inspect_software_import_source,
-    remove_custom_software, ImportRequest,
+    get_custom_software_inventory, import_custom_software, import_legacy_tis_ini,
+    inspect_software_import_source, remove_custom_software, ImportRequest,
 };
 use windsys_core::ipc::launch_elevated_executable;
 use windsys_core::offline_reg::read_hklm_reg_dword;
@@ -194,6 +194,13 @@ enum ImportAction {
         json: bool,
     },
     List {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Read-only analyzer/mapper for legacy TIS config.ini files
+    TisIni {
+        #[arg(long)]
+        source: String,
         #[arg(long)]
         json: bool,
     },
@@ -554,6 +561,29 @@ async fn run_cli(cli: Cli) -> Result<(), String> {
                     println!("{}", serde_json::to_string(&res).map_err(|e| e.to_string())?);
                 } else {
                     println!("{}", serde_json::to_string_pretty(&res).map_err(|e| e.to_string())?);
+                }
+                Ok(())
+            }
+            ImportAction::TisIni { source, json } => {
+                let tweaks_cat = read_yaml_as_json(&root.join(r"catalog\tweaks-catalog.yaml"))?;
+                let res = import_legacy_tis_ini(Path::new(&source), &tweaks_cat)?;
+                if json {
+                    println!("{}", serde_json::to_string(&res).map_err(|e| e.to_string())?);
+                } else {
+                    println!(
+                        "Legacy TIS INI: {} (sections={}, active={}, mapped={}, blocked={})",
+                        res.source_path,
+                        res.total_sections,
+                        res.active_sections,
+                        res.mapped.len(),
+                        res.blocked.len()
+                    );
+                    for m in &res.mapped {
+                        println!("  [MAP] {} -> {} = {}", m.tis_key, m.target_path, m.value);
+                    }
+                    for b in &res.blocked {
+                        println!("  [BLOCK/{}] {} ({})", b.category, b.tis_key, b.reason);
+                    }
                 }
                 Ok(())
             }
