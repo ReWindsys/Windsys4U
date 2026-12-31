@@ -106,12 +106,8 @@ pub fn resolve_normalized_dir_path(raw: &str, base_dir: Option<&Path>) -> String
     let resolved = if !has_root {
         if let Some(base) = base_dir {
             let mut rel = clean;
-            loop {
-                if let Some(r) = rel.strip_prefix(r".\").or_else(|| rel.strip_prefix("./")) {
-                    rel = r;
-                } else {
-                    break;
-                }
+            while let Some(r) = rel.strip_prefix(r".\").or_else(|| rel.strip_prefix("./")) {
+                rel = r;
             }
             let rel = rel.trim_start_matches(['\\', '/']);
             let joined = if rel.is_empty() || rel == "." {
@@ -281,15 +277,15 @@ pub fn decode_text_auto(bytes: &[u8]) -> String {
     }
     if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
         let mut units = Vec::with_capacity((bytes.len() - 2) / 2);
-        for chunk in bytes[2..].chunks_exact(2) {
-            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        for chunk in bytes[2..].as_chunks::<2>().0 {
+            units.push(u16::from_le_bytes(*chunk));
         }
         return String::from_utf16_lossy(&units);
     }
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let mut units = Vec::with_capacity((bytes.len() - 2) / 2);
-        for chunk in bytes[2..].chunks_exact(2) {
-            units.push(u16::from_be_bytes([chunk[0], chunk[1]]));
+        for chunk in bytes[2..].as_chunks::<2>().0 {
+            units.push(u16::from_be_bytes(*chunk));
         }
         return String::from_utf16_lossy(&units);
     }

@@ -393,6 +393,7 @@ impl GdiPlusApi {
         path
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn fill_round_rect(&self, g: GpPtr, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
         let path = self.make_round_rect_path(x, y, w, h, r);
         if path.is_null() {
@@ -406,6 +407,7 @@ impl GdiPlusApi {
         (self.delete_path)(path);
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn stroke_round_rect(
         &self,
         g: GpPtr,
@@ -1123,7 +1125,7 @@ unsafe extern "system" fn wnd_proc(
             SelectObject(mem_dc, old_bmp);
             DeleteObject(mem_bmp);
             DeleteDC(mem_dc);
-            EndPaint(hwnd, &mut ps);
+            EndPaint(hwnd, &ps);
             0
         }
         WM_CLOSE => {

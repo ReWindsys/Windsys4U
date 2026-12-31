@@ -184,11 +184,9 @@ pub fn is_wshub_ready(repo_root: &Path) -> bool {
 }
 
 fn first_existing(candidates: &[Option<PathBuf>]) -> Option<PathBuf> {
-    for c in candidates {
-        if let Some(p) = c {
-            if p.is_file() {
-                return Some(p.clone());
-            }
+    for p in candidates.iter().flatten() {
+        if p.is_file() {
+            return Some(p.clone());
         }
     }
     None

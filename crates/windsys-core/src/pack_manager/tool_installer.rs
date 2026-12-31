@@ -187,6 +187,7 @@ where
     extract_res
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn update_wimlib_tool<F>(
     repo_root: &Path,
     sz: Option<&Path>,

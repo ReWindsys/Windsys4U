@@ -74,8 +74,8 @@ pub fn run() {
                             .or_else(|| monitors.first().cloned())
                         {
                             let ms = mon.size();
-                            let cw = w.min(ms.width.max(960)).max(960.min(ms.width.max(960)));
-                            let ch = h.min(ms.height.max(640)).max(640.min(ms.height.max(640)));
+                            let cw = w.clamp(960, ms.width.max(960));
+                            let ch = h.clamp(640, ms.height.max(640));
                             let _ = win.set_size(PhysicalSize::new(cw, ch));
                         } else {
                             let _ = win.set_size(PhysicalSize::new(w, h));

@@ -352,21 +352,19 @@ pub fn build_windsys_tools_plus_manifest(
             if legacy_rel.is_empty() {
                 continue;
             }
-            if tool.get("coreTracked").and_then(Value::as_bool) == Some(true) {
-                if !tracked_legacy_files
+            if tool.get("coreTracked").and_then(Value::as_bool) == Some(true)
+                && !tracked_legacy_files
                     .iter()
                     .any(|x| x.eq_ignore_ascii_case(legacy_rel))
-                {
-                    tracked_legacy_files.push(legacy_rel.to_string());
-                }
+            {
+                tracked_legacy_files.push(legacy_rel.to_string());
             }
-            if toolbox_item_requires_windsys_tools_plus(tool) {
-                if !allowed_offline_names
+            if toolbox_item_requires_windsys_tools_plus(tool)
+                && !allowed_offline_names
                     .iter()
                     .any(|x| x.eq_ignore_ascii_case(legacy_rel))
-                {
-                    allowed_offline_names.push(legacy_rel.to_string());
-                }
+            {
+                allowed_offline_names.push(legacy_rel.to_string());
             }
         }
     }

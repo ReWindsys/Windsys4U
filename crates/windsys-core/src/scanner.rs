@@ -637,7 +637,7 @@ pub fn scan_source_image_appx(
         .into_values()
         .map(|(id, ver, _)| (id, ver))
         .collect();
-    sorted_items.sort_by(|a, b| a.0.to_ascii_lowercase().cmp(&b.0.to_ascii_lowercase()));
+    sorted_items.sort_by_key(|a| a.0.to_ascii_lowercase());
 
     let mut packages = Vec::new();
     let mut unknown_packages = Vec::new();

@@ -155,10 +155,8 @@ fn parse_wtdr_pack_config_ini(raw: &str) -> WtdrPackInspection {
                     info.before_tasks.push(val.to_string());
                 }
             }
-            "pack.after" => {
-                if key.to_ascii_lowercase().starts_with("task") && !val.is_empty() {
-                    info.after_tasks.push(val.to_string());
-                }
+            "pack.after" if key.to_ascii_lowercase().starts_with("task") && !val.is_empty() => {
+                info.after_tasks.push(val.to_string());
             }
             _ => {}
         }
@@ -274,9 +272,10 @@ fn format_wtdr_timing_label(run_timing: &str) -> &'static str {
 
 fn strip_pack_suffix_for_id(stem: &str) -> &str {
     let bytes = stem.as_bytes();
-    if bytes.len() > 5 && stem[bytes.len() - 5..].eq_ignore_ascii_case("_pack") {
-        &stem[..bytes.len() - 5]
-    } else if bytes.len() > 5 && stem[bytes.len() - 5..].eq_ignore_ascii_case(".pack") {
+    if bytes.len() > 5
+        && (stem[bytes.len() - 5..].eq_ignore_ascii_case("_pack")
+            || stem[bytes.len() - 5..].eq_ignore_ascii_case(".pack"))
+    {
         &stem[..bytes.len() - 5]
     } else {
         stem
@@ -492,7 +491,7 @@ pub fn inspect_software_import_source(
                 }
             }
         }
-        exes.sort_by(|a, b| b.0.cmp(&a.0));
+        exes.sort_by_key(|b| std::cmp::Reverse(b.0));
         for (_, r) in exes.into_iter().take(20) {
             candidate_exes.push(r);
         }
@@ -1442,7 +1441,7 @@ pub fn import_custom_software(
                 )
             })
             .collect();
-        cands.sort_by(|a, b| b.0.cmp(&a.0));
+        cands.sort_by_key(|b| std::cmp::Reverse(b.0));
         cands.into_iter().next().map(|x| x.1).unwrap_or_default()
     };
 

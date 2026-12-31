@@ -301,6 +301,7 @@ pub fn generate_build_command(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn run_workflow_task(
     task_id: String,
     action: String,
@@ -525,6 +526,7 @@ pub async fn scan_source_image_appx(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn launch_elevated_build(
     profile: String,
     iso_path: String,

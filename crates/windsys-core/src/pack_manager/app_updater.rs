@@ -297,8 +297,7 @@ fn convert_html_table_to_markdown(table_html: &str) -> String {
                 is_header = true;
             }
             let text = render_inline_html_to_markdown(&c[2])
-                .replace('\r', " ")
-                .replace('\n', " ")
+                .replace(['\r', '\n'], " ")
                 .replace('|', "\\|")
                 .trim()
                 .to_string();

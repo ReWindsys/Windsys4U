@@ -5,7 +5,6 @@ mod policy;
 #[cfg(windows)]
 mod win {
     use crate::policy::{SystemSnapshot, WatcherAction, WatcherConfig, WatcherState};
-    use std::ffi::c_void;
     use std::fs::{create_dir_all, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
@@ -98,7 +97,7 @@ mod win {
         unsafe {
             let hmod = GetModuleHandleW(ntdll.as_ptr());
             if !hmod.is_null() {
-                if let Some(proc_ptr) = GetProcAddress(hmod, b"RtlGetVersion\0".as_ptr()) {
+                if let Some(proc_ptr) = GetProcAddress(hmod, c"RtlGetVersion".as_ptr().cast()) {
                     let rtl_get_version: unsafe extern "system" fn(*mut RtlOsVersionInfoW) -> i32 =
                         std::mem::transmute_copy(&proc_ptr);
                     let mut info: RtlOsVersionInfoW = std::mem::zeroed();
@@ -151,7 +150,7 @@ mod win {
                     None
                 };
             }
-            let mut buf = vec![0u16; (buf_bytes as usize + 1) / 2];
+            let mut buf = vec![0u16; (buf_bytes as usize).div_ceil(2)];
             let rc2 = RegQueryValueExW(
                 hkey,
                 val_w.as_ptr(),
@@ -394,7 +393,7 @@ mod win {
                 null(),
                 FALSE,
                 creation_flags,
-                null() as *const c_void,
+                null(),
                 null(),
                 &si,
                 &mut pi,

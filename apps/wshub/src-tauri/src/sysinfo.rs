@@ -207,7 +207,7 @@ unsafe fn reg_read_string(
     {
         return None;
     }
-    let mut buf = vec![0u16; (size as usize + 1) / 2];
+    let mut buf = vec![0u16; (size as usize).div_ceil(2)];
     if RegQueryValueExW(
         hkey,
         wname.as_ptr(),

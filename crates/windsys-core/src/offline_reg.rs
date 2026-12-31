@@ -366,7 +366,7 @@ pub fn read_hklm_reg_sz(subkey: &str, value_name: &str) -> Option<String> {
             RegCloseKey(hkey);
             return Some(String::new());
         }
-        let mut buf = vec![0u16; (buf_bytes as usize + 1) / 2];
+        let mut buf = vec![0u16; (buf_bytes as usize).div_ceil(2)];
         let rc2 = RegQueryValueExW(
             hkey,
             val_w.as_ptr(),

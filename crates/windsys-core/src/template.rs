@@ -92,7 +92,7 @@ pub fn resolve_pack_archive_file(packs_dir: &Path, pack_meta: &Value) -> String 
                     Some((mtime, name))
                 })
                 .collect();
-            hits.sort_by(|a, b| b.0.cmp(&a.0));
+            hits.sort_by_key(|b| std::cmp::Reverse(b.0));
             if let Some((_, best)) = hits.into_iter().next() {
                 return best;
             }
@@ -864,6 +864,7 @@ pub fn render_oobe_xml(geo_id: u32) -> Result<String, String> {
     Ok(xml)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_workflow_artifacts(
     stage_dir: &Path,
     profile: &Value,

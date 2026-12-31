@@ -185,7 +185,7 @@ pub(super) fn extract_chrome_mini_installer(
                 )
             })
             .collect();
-        cands.sort_by(|a, b| b.0.cmp(&a.0));
+        cands.sort_by_key(|b| std::cmp::Reverse(b.0));
         let Some((_, mini_path)) = cands.into_iter().next() else {
             return Ok(None);
         };
@@ -445,7 +445,7 @@ pub(super) fn find_latest_matching_pack(packs_dir: &Path, pattern: &str) -> Opti
             Some((mtime, name))
         })
         .collect();
-    hits.sort_by(|a, b| b.0.cmp(&a.0));
+    hits.sort_by_key(|b| std::cmp::Reverse(b.0));
     hits.into_iter().next().map(|(t, n)| (n, t))
 }
 
@@ -589,7 +589,7 @@ pub(super) fn archive_has_vbs_entry_after_separator(slt_stdout: &str) -> bool {
 /// Shared core-pack packaging primitive used by both automated updates (`run_update_packs_async`)
 /// and manual replacements (`replace_core_pack_from_file`). Expects caller to have already staged
 /// `main_file` (or extracted the zip payload for `vcredist`) into `meta_payload`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(super) fn stage_and_build_core_pack(
     stage_dir: &Path,
     meta_payload: &Path,

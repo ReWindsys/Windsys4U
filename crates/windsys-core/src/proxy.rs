@@ -269,7 +269,7 @@ fn read_hkcu_internet_settings() -> InternetSettingsProxy {
             {
                 return String::new();
             }
-            let mut buf = vec![0u16; (bytes as usize + 1) / 2];
+            let mut buf = vec![0u16; (bytes as usize).div_ceil(2)];
             let rc2 = RegQueryValueExW(
                 hkey,
                 name_w.as_ptr(),
@@ -365,10 +365,10 @@ fn resolve_pac_proxy(pac_url: &str, target_url: &str) -> Option<String> {
             return None;
         }
 
-        let open_p = GetProcAddress(hmod, b"WinHttpOpen\0".as_ptr());
-        let timeouts_p = GetProcAddress(hmod, b"WinHttpSetTimeouts\0".as_ptr());
-        let proxy_p = GetProcAddress(hmod, b"WinHttpGetProxyForUrl\0".as_ptr());
-        let close_p = GetProcAddress(hmod, b"WinHttpCloseHandle\0".as_ptr());
+        let open_p = GetProcAddress(hmod, c"WinHttpOpen".as_ptr().cast());
+        let timeouts_p = GetProcAddress(hmod, c"WinHttpSetTimeouts".as_ptr().cast());
+        let proxy_p = GetProcAddress(hmod, c"WinHttpGetProxyForUrl".as_ptr().cast());
+        let close_p = GetProcAddress(hmod, c"WinHttpCloseHandle".as_ptr().cast());
 
         let result = if let (Some(open_p), Some(timeouts_p), Some(proxy_p), Some(close_p)) =
             (open_p, timeouts_p, proxy_p, close_p)

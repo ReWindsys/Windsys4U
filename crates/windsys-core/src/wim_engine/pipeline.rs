@@ -201,6 +201,7 @@ fn copy_deploy_ps1_only(src_dir: &Path, dst_dir: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn invoke_dism_esd_export<F>(
     source_wim: &Path,
     dest_esd: &Path,
@@ -939,7 +940,7 @@ where
             return Err(format!("DISM Export-Image failed (exit {})", r.exit_code));
         }
     }
-    if has_iso_structure && raw_install_path.starts_with(&iso_stage_dir) && raw_install_path.is_file() {
+    if has_iso_structure && raw_install_path.starts_with(iso_stage_dir) && raw_install_path.is_file() {
         let _ = fs::remove_file(&raw_install_path);
     }
     tracker.update(
@@ -1055,9 +1056,9 @@ where
         dism,
         &[
             "/Mount-Image".into(),
-            format!("/ImageFile:{}", strip_win_verbatim_prefix(&working_wim)),
+            format!("/ImageFile:{}", strip_win_verbatim_prefix(working_wim)),
             "/Index:1".into(),
-            format!("/MountDir:{}", strip_win_verbatim_prefix(&mount_dir)),
+            format!("/MountDir:{}", strip_win_verbatim_prefix(mount_dir)),
         ],
         None,
         Some(tracker),
@@ -1070,7 +1071,7 @@ where
         on_event,
     )?;
     if r_mnt.cancelled {
-        if query_wimmount_status(&mount_dir).is_some() {
+        if query_wimmount_status(mount_dir).is_some() {
             let mut partial_guard = DismMountGuard::new(
                 dism.to_path_buf(),
                 mount_dir.clone(),
@@ -1083,7 +1084,7 @@ where
         return Err("构建已中止。".into());
     }
     if r_mnt.exit_code != 0 {
-        if query_wimmount_status(&mount_dir).is_some() {
+        if query_wimmount_status(mount_dir).is_some() {
             let mut partial_guard = DismMountGuard::new(
                 dism.to_path_buf(),
                 mount_dir.clone(),
@@ -1104,7 +1105,7 @@ where
     );
     tracker.update("mount", 100.0, "工作 WIM 挂载完成", true, on_event);
 
-    let off_ver = get_offline_windows_display_version(&mount_dir)?;
+    let off_ver = get_offline_windows_display_version(mount_dir)?;
     if !off_ver.display_version.is_empty() {
         log_out(
             on_event,
@@ -1161,7 +1162,7 @@ where
     let remove_list = resolve_appx_removal_list(profile, appx_catalog);
     let strict_appx = get_bool(profile, &["appx", "strict"], false);
     if !remove_list.is_empty() {
-        let prov_pkgs = list_provisioned_appx_via_dism(dism, &mount_dir)?;
+        let prov_pkgs = list_provisioned_appx_via_dism(dism, mount_dir)?;
         for (ri, target) in remove_list.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) {
                 return Err("构建已中止。".into());
@@ -1184,7 +1185,7 @@ where
                     tracker.update("appx", pct, &format!("移除 UWP: {target}"), false, on_event);
                     let rm_out = silent_command(dism)
                         .args([
-                            &format!("/Image:{}", strip_win_verbatim_prefix(&mount_dir)),
+                            &format!("/Image:{}", strip_win_verbatim_prefix(mount_dir)),
                             "/Remove-ProvisionedAppxPackage",
                             &format!("/PackageName:{}", mp.package_name),
                         ])
@@ -1211,12 +1212,12 @@ where
 
     tracker.update("appx", 78.0, "检查并禁用 Recall 可选特性...", true, on_event);
     if get_bool(profile, &["features", "removeRecall"], false)
-        && is_recall_feature_enabled(dism, &mount_dir)
+        && is_recall_feature_enabled(dism, mount_dir)
     {
         log_out(on_event, "  >> Disabling Windows optional feature: Recall");
         match silent_command(dism)
             .args([
-                &format!("/Image:{}", strip_win_verbatim_prefix(&mount_dir)),
+                &format!("/Image:{}", strip_win_verbatim_prefix(mount_dir)),
                 "/Disable-Feature",
                 "/FeatureName:Recall",
                 "/NoRestart",
@@ -1252,7 +1253,7 @@ where
                 let r_drv = run_tracked_command(
                     dism,
                     &[
-                        format!("/Image:{}", strip_win_verbatim_prefix(&mount_dir)),
+                        format!("/Image:{}", strip_win_verbatim_prefix(mount_dir)),
                         "/Add-Driver".into(),
                         format!("/Driver:{}", strip_win_verbatim_prefix(drv_dir)),
                         "/Recurse".into(),
@@ -1376,7 +1377,7 @@ where
         }
     }
 
-    copy_deploy_ps1_only(&deploy_scripts_dir, &mount_dir.join(r"Windsys_Setup\ModernOpt"))?;
+    copy_deploy_ps1_only(deploy_scripts_dir, &mount_dir.join(r"Windsys_Setup\ModernOpt"))?;
 
     let dest_pack_dir = mount_dir.join(r"Windsys_Setup\WTDR\WTDR.Pack\Pack");
     fs::create_dir_all(&dest_pack_dir).map_err(|e| e.to_string())?;
@@ -1418,9 +1419,9 @@ where
     }
 
     if custom_overlay.is_dir() {
-        copy_dir_recursive(&custom_overlay, &mount_dir)?;
+        copy_dir_recursive(custom_overlay, mount_dir)?;
     }
-    copy_dir_recursive(&rendered.common_dir, &mount_dir)?;
+    copy_dir_recursive(&rendered.common_dir, mount_dir)?;
     if wallpaper_missing {
         let fallback_sysopt = render_wtdr_sysopt_with_catalog(profile, tweaks_catalog, Some(""));
         write_text_utf8_nobom(&wtdr_dest.join("WTDR_SysOpt.ini"), &fallback_sysopt)?;
@@ -1429,7 +1430,7 @@ where
     if !req.no_embed_profile {
         write_text_utf8_nobom(
             &mount_dir.join(r"Windsys_Setup\Windsys_Profile.yaml"),
-            &snapshot_yaml,
+            snapshot_yaml,
         )?;
         log_out(on_event, "  >> Embedded profile snapshot: Windsys_Setup\\Windsys_Profile.yaml");
     }
@@ -1450,7 +1451,7 @@ where
 
     tracker.update("inject", 60.0, "正在写入离线注册表策略...", true, on_event);
     apply_offline_registry_tweaks_with_log(
-        &mount_dir,
+        mount_dir,
         profile,
         tweaks_catalog,
         &off_ver.display_version,
@@ -1550,10 +1551,10 @@ where
             .map(|b| (r"\Windsys_Setup\ModernOpt\config.json", b));
         mount_guard.unmount_commit(Some(tracker), "commit", 0.0, 50.0, sentinel, cancel, on_event)?;
         if tools.wimlib_path.is_none() {
-            fs::copy(&working_wim, &clean_base_wim).map_err(|e| e.to_string())?;
+            fs::copy(working_wim, &clean_base_wim).map_err(|e| e.to_string())?;
         }
     } else {
-        copy_dir_recursive(&v1.dir, &mount_dir)?;
+        copy_dir_recursive(&v1.dir, mount_dir)?;
         let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\WTDR\WTDR_Config.ini")).ok();
         let sentinel = sentinel_bytes
             .as_deref()
@@ -1567,9 +1568,9 @@ where
             wimlib,
             &[
                 "export".into(),
-                strip_win_verbatim_prefix(&working_wim),
+                strip_win_verbatim_prefix(working_wim),
                 "1".into(),
-                strip_win_verbatim_prefix(&temp_out_wim),
+                strip_win_verbatim_prefix(temp_out_wim),
                 v1.name.clone(),
                 v1.description.clone(),
                 "--compress=LZX".into(),
@@ -1591,7 +1592,7 @@ where
             return Err(format_cmd_error("Failed exporting Volume 1", &r_v1));
         }
         if any_non_inherit {
-            apply_vol_dir_wimlib(wimlib, &temp_out_wim, 1, &v1.dir, on_event)?;
+            apply_vol_dir_wimlib(wimlib, temp_out_wim, 1, &v1.dir, on_event)?;
         }
     } else {
         if any_non_inherit {
@@ -1599,9 +1600,9 @@ where
                 dism,
                 &[
                     "/Mount-Image".into(),
-                    format!("/ImageFile:{}", strip_win_verbatim_prefix(&working_wim)),
+                    format!("/ImageFile:{}", strip_win_verbatim_prefix(working_wim)),
                     "/Index:1".into(),
-                    format!("/MountDir:{}", strip_win_verbatim_prefix(&mount_dir)),
+                    format!("/MountDir:{}", strip_win_verbatim_prefix(mount_dir)),
                 ],
                 None,
                 Some(tracker),
@@ -1626,7 +1627,7 @@ where
                 1,
                 tools.wimlib_path.clone(),
             );
-            copy_dir_recursive(&v1.dir, &mount_dir)?;
+            copy_dir_recursive(&v1.dir, mount_dir)?;
             let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\WTDR\WTDR_Config.ini")).ok();
             let sentinel = sentinel_bytes
                 .as_deref()
@@ -1637,9 +1638,9 @@ where
             dism,
             &[
                 "/Export-Image".into(),
-                format!("/SourceImageFile:{}", strip_win_verbatim_prefix(&working_wim)),
+                format!("/SourceImageFile:{}", strip_win_verbatim_prefix(working_wim)),
                 "/SourceIndex:1".into(),
-                format!("/DestinationImageFile:{}", strip_win_verbatim_prefix(&temp_out_wim)),
+                format!("/DestinationImageFile:{}", strip_win_verbatim_prefix(temp_out_wim)),
                 format!("/DestinationName:{}", v1.name),
                 "/Compress:max".into(),
             ],
@@ -1661,7 +1662,7 @@ where
         }
     }
     set_wim_image_metadata(
-        &temp_out_wim,
+        temp_out_wim,
         1,
         &v1.name,
         &v1.description,
@@ -1705,7 +1706,7 @@ where
                     "export".into(),
                     strip_win_verbatim_prefix(src_wim),
                     src_idx,
-                    strip_win_verbatim_prefix(&temp_out_wim),
+                    strip_win_verbatim_prefix(temp_out_wim),
                     vol.name.clone(),
                     vol.description.clone(),
                     "--compress=LZX".into(),
@@ -1729,10 +1730,10 @@ where
                     &r_clone,
                 ));
             }
-            apply_vol_dir_wimlib(wimlib, &temp_out_wim, out_idx, &vol.dir, on_event)?;
+            apply_vol_dir_wimlib(wimlib, temp_out_wim, out_idx, &vol.dir, on_event)?;
         } else {
             if !vol.inherit && clean_base_wim.is_file() {
-                fs::copy(&clean_base_wim, &working_wim).map_err(|e| e.to_string())?;
+                fs::copy(&clean_base_wim, working_wim).map_err(|e| e.to_string())?;
             }
             let mid1 = span_s + (span_e - span_s) * 0.3;
             let mid2 = span_s + (span_e - span_s) * 0.65;
@@ -1740,9 +1741,9 @@ where
                 dism,
                 &[
                     "/Mount-Image".into(),
-                    format!("/ImageFile:{}", strip_win_verbatim_prefix(&working_wim)),
+                    format!("/ImageFile:{}", strip_win_verbatim_prefix(working_wim)),
                     "/Index:1".into(),
-                    format!("/MountDir:{}", strip_win_verbatim_prefix(&mount_dir)),
+                    format!("/MountDir:{}", strip_win_verbatim_prefix(mount_dir)),
                 ],
                 None,
                 Some(tracker),
@@ -1770,7 +1771,7 @@ where
                 1,
                 tools.wimlib_path.clone(),
             );
-            copy_dir_recursive(&vol.dir, &mount_dir)?;
+            copy_dir_recursive(&vol.dir, mount_dir)?;
             let sentinel_bytes = fs::read(mount_dir.join(r"Windsys_Setup\WTDR\WTDR_Config.ini")).ok();
             let sentinel = sentinel_bytes
                 .as_deref()
@@ -1780,9 +1781,9 @@ where
                 dism,
                 &[
                     "/Export-Image".into(),
-                    format!("/SourceImageFile:{}", strip_win_verbatim_prefix(&working_wim)),
+                    format!("/SourceImageFile:{}", strip_win_verbatim_prefix(working_wim)),
                     "/SourceIndex:1".into(),
-                    format!("/DestinationImageFile:{}", strip_win_verbatim_prefix(&temp_out_wim)),
+                    format!("/DestinationImageFile:{}", strip_win_verbatim_prefix(temp_out_wim)),
                     format!("/DestinationName:{}", vol.name),
                     "/Compress:max".into(),
                 ],
@@ -1807,7 +1808,7 @@ where
             }
         }
         set_wim_image_metadata(
-            &temp_out_wim,
+            temp_out_wim,
             out_idx,
             &vol.name,
             &vol.description,
@@ -1820,7 +1821,7 @@ where
         let _ = fs::remove_file(&clean_base_wim);
     }
     if working_wim.exists() {
-        let _ = fs::remove_file(&working_wim);
+        let _ = fs::remove_file(working_wim);
     }
     tracker.update("commit", 100.0, "全部卷构建完成", true, on_event);
 
@@ -1877,7 +1878,7 @@ where
                 wimlib,
                 &[
                     "optimize".into(),
-                    strip_win_verbatim_prefix(&temp_out_wim),
+                    strip_win_verbatim_prefix(temp_out_wim),
                     "--recompress".into(),
                     format!("--threads={lzx_threads}"),
                 ],
@@ -1916,9 +1917,9 @@ where
 
     if plan.do_wim {
         if !plan.need_esd && !plan.use_wim_in_iso {
-            move_or_copy_file(&temp_out_wim, &out_wim_path)?;
+            move_or_copy_file(temp_out_wim, &out_wim_path)?;
         } else {
-            fs::copy(&temp_out_wim, &out_wim_path).map_err(|e| e.to_string())?;
+            fs::copy(temp_out_wim, &out_wim_path).map_err(|e| e.to_string())?;
         }
         generated_files.push(out_wim_path);
     }
@@ -1938,7 +1939,7 @@ where
                     wimlib,
                     &[
                         "export".into(),
-                        strip_win_verbatim_prefix(&temp_out_wim),
+                        strip_win_verbatim_prefix(temp_out_wim),
                         "all".into(),
                         strip_win_verbatim_prefix(&work_esd),
                         "--compress=LZX".into(),
@@ -1959,14 +1960,14 @@ where
                 }
                 if r_esd.exit_code != 0 {
                     log_err(on_event, &format!("  WARN: wimlib LZX export failed (exit {}). Falling back to DISM...", r_esd.exit_code));
-                    invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
+                    invoke_dism_esd_export(temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
                 }
             } else {
                 let free_gb = get_free_physical_memory_gb();
                 let solid_threads = get_safe_wimlib_threads("lzms_solid", &cfg_threads, 0, free_gb);
                 let mut solid_args = vec![
                     "export".into(),
-                    strip_win_verbatim_prefix(&temp_out_wim),
+                    strip_win_verbatim_prefix(temp_out_wim),
                     "all".into(),
                     strip_win_verbatim_prefix(&work_esd),
                     "--solid".into(),
@@ -2026,7 +2027,7 @@ where
                             ),
                         );
                         tracker.reset_stage("esd", "检测到 WIM 损坏块，直接回退原生 DISM...", on_event);
-                        invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
+                        invoke_dism_esd_export(temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
                         break;
                     }
                     log_err(
@@ -2056,17 +2057,17 @@ where
                             ),
                         );
                         tracker.reset_stage("esd", "回退至原生 DISM /Compress:recovery...", on_event);
-                        invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
+                        invoke_dism_esd_export(temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
                         break;
                     }
                 }
             }
         } else {
-            invoke_dism_esd_export(&temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
+            invoke_dism_esd_export(temp_out_wim, &work_esd, volumes.len(), compress_mode, dism, Some(tracker), cancel, on_event)?;
         }
         tracker.update("esd", 100.0, "ESD 压缩导出完成", true, on_event);
         if !plan.use_wim_in_iso && temp_out_wim.exists() {
-            let _ = fs::remove_file(&temp_out_wim);
+            let _ = fs::remove_file(temp_out_wim);
         }
     }
 
@@ -2088,8 +2089,8 @@ where
                 || (get_bool(profile, &["drivers", "injectToBootWim"], false)
                     && drivers_dir.as_deref().is_some_and(has_any_inf));
             if boot_wim.is_file() && need_boot_patch {
-                fs::create_dir_all(&boot_mount_dir).map_err(|e| e.to_string())?;
-                mark_dir_not_content_indexed(&boot_mount_dir);
+                fs::create_dir_all(boot_mount_dir).map_err(|e| e.to_string())?;
+                mark_dir_not_content_indexed(boot_mount_dir);
                 log_out(on_event, "  >> Patching boot.wim Index 2 (LabConfig + storage drivers)...");
                 let r_bm = run_tracked_command(
                     dism,
@@ -2097,7 +2098,7 @@ where
                         "/Mount-Image".into(),
                         format!("/ImageFile:{}", strip_win_verbatim_prefix(&boot_wim)),
                         "/Index:2".into(),
-                        format!("/MountDir:{}", strip_win_verbatim_prefix(&boot_mount_dir)),
+                        format!("/MountDir:{}", strip_win_verbatim_prefix(boot_mount_dir)),
                     ],
                     None,
                     Some(tracker),
@@ -2122,10 +2123,10 @@ where
                     2,
                     tools.wimlib_path.clone(),
                 );
-                if get_bool(profile, &["bypass", "hardwareChecks"], false) {
-                    if apply_boot_wim_labconfig(&boot_mount_dir)? {
-                        log_out(on_event, "  OK Injected LabConfig hardware bypasses into boot.wim Index 2.");
-                    }
+                if get_bool(profile, &["bypass", "hardwareChecks"], false)
+                    && apply_boot_wim_labconfig(boot_mount_dir)?
+                {
+                    log_out(on_event, "  OK Injected LabConfig hardware bypasses into boot.wim Index 2.");
                 }
                 if get_bool(profile, &["drivers", "injectToBootWim"], false) {
                     if let Some(ref drv_dir) = drivers_dir {
@@ -2133,7 +2134,7 @@ where
                             let r_bdrv = run_tracked_command(
                                 dism,
                                 &[
-                                    format!("/Image:{}", strip_win_verbatim_prefix(&boot_mount_dir)),
+                                    format!("/Image:{}", strip_win_verbatim_prefix(boot_mount_dir)),
                                     "/Add-Driver".into(),
                                     format!("/Driver:{}", strip_win_verbatim_prefix(drv_dir)),
                                     "/Recurse".into(),
@@ -2184,13 +2185,13 @@ where
                 let _ = fs::remove_file(&old_esd);
             }
             if plan.use_wim_in_iso {
-                move_or_copy_file(&temp_out_wim, &old_wim)?;
+                move_or_copy_file(temp_out_wim, &old_wim)?;
             } else {
                 move_or_copy_file(&work_esd, &old_esd)?;
             }
 
             if !req.no_embed_profile {
-                write_text_utf8_nobom(&iso_stage_dir.join("Windsys_Profile.yaml"), &snapshot_yaml)?;
+                write_text_utf8_nobom(&iso_stage_dir.join("Windsys_Profile.yaml"), snapshot_yaml)?;
             }
 
             let oscdimg = tools.oscdimg_path.as_ref().ok_or_else(|| {
@@ -2231,7 +2232,7 @@ where
                     "-udfver102".into(),
                     format!("-l{label}"),
                     boot_data,
-                    strip_win_verbatim_prefix(&iso_stage_dir),
+                    strip_win_verbatim_prefix(iso_stage_dir),
                     strip_win_verbatim_prefix(&out_iso_path),
                 ],
                 None,
@@ -2258,7 +2259,7 @@ where
 
     if !req.no_profile_sidecar {
         let sidecar = output_dir.join(format!("{base_image_name}.profile.yaml"));
-        write_text_utf8_nobom(&sidecar, &snapshot_yaml)?;
+        write_text_utf8_nobom(&sidecar, snapshot_yaml)?;
         log_out(on_event, &format!("  >> Saved sidecar profile snapshot: {}", sidecar.display()));
         generated_files.push(sidecar);
     }

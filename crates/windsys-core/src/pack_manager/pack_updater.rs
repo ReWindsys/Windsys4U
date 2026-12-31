@@ -838,7 +838,7 @@ pub fn replace_core_pack_from_file(
                         ))
                     })
                     .collect();
-                cands.sort_by(|a, b| b.0.cmp(&a.0));
+                cands.sort_by_key(|b| std::cmp::Reverse(b.0));
                 cands
                     .into_iter()
                     .next()

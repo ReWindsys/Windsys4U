@@ -46,6 +46,7 @@ pub struct BuildProgressSnapshot {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
+#[allow(clippy::large_enum_variant)]
 pub enum BuildEvent {
     Log {
         stream: String,

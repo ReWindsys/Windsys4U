@@ -56,6 +56,7 @@ use std::time::{Duration, SystemTime};
 use walkdir::WalkDir;
 use super::helpers::*;
 
+#[allow(clippy::too_many_arguments)]
 pub async fn check_updates_async<F>(
     repo_root: &Path,
     scope: &str,
@@ -84,6 +85,7 @@ where
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn check_updates_with_events_async<F, E>(
     repo_root: &Path,
     scope: &str,
