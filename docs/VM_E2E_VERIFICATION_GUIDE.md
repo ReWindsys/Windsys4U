@@ -50,7 +50,17 @@
 5. 预启动不变量检查：
    - `bootmgfw.efi`、`Windows\Panther\unattend.xml`、`Windsys_Setup\WTDR\WTDR_Config.ini` 存在。
    - 验证已退役目录不存在（如 `-not (Test-Path Windsys_Setup\tis)`）。
-6. 在 `finally` 中无条件执行 `diskpart` `detach vdisk` 并清理 `build_work`。
+6. 在 `finally` 中**先移除两个临时盘符再分离 VHD**，并在分离后执行 `mountvol /R` 清理残留卷挂载项（避免卸载带盘符的 GPT EFI 分区后在资源管理器留下幽灵盘符）：
+   ```text
+   select volume <efiLetter>
+   remove letter=<efiLetter>
+   select volume <winLetter>
+   remove letter=<winLetter>
+   select vdisk file="<VhdPath>"
+   detach vdisk
+   exit
+   ```
+   随后执行 `mountvol.exe /R`（并删除临时 `build_work` 目录）。
 
 ### Stage 2：`Admin` 卷全新安装（非提权）
 1. 创建 VirtualBox VM（`--ostype Windows11_64 --memory 4096 --cpus 4 --firmware efi --tpm-type 2.0 --vram 128 --graphicscontroller vboxsvga --nic1 none --audio-enabled off --boot1 disk --boot2 dvd --rtcuseutc off`），SATA AHCI 控制器挂载 `admin.vhd`（port 0）与空光驱（port 1）。
@@ -122,6 +132,7 @@
 5. **只读卷无法直接 `reg.exe load`**：Windows 内核加载 Hive 需要读写日志回放权限。**解决**：始终先将 Hive 本体及 `.LOG1`/`.LOG2` 拷贝至 `%TEMP%` 临时目录再挂载，兼顾 100% 镜像只读完整性与零锁冲突。
 6. **双卷 ISO 原地升级交互页**：不传 `/imageindex 1` 时 `setup.exe` 会停在「选择映像」页。**解决**：命令行显式携带 `/imageindex 1` 实现全自动无人值守升级。
 7. **切勿挂载外部 WinPE `autounattend.xml`**：外部应答文件会覆写镜像内 `Windows\Panther\unattend.xml`，导致 `WTDR` 生命周期失效。
+8. **`detach vdisk` 前未移除 GPT EFI 分区盘符会留下幽灵盘符（如 `Y:`、`Z:` 与 `MountedDevices` `X:`）**：Windows 下给动态 VHD 的 EFI 分区分配临时盘符后直接 `detach vdisk`，内核可能遗留悬空 DOS 设备符号链接（`QueryDosDeviceW` 仍指向已分离的 `\Device\HarddiskVolumeXX`，资源管理器与 `Win32_LogicalDisk` 显示空盘/不可访问），且 `HKLM\SYSTEM\MountedDevices` 会残留已移除盘符。**预防**：如 Stage 1 第 6 步所示，在 `detach vdisk` 前必须先执行 `remove letter=<efiLetter>` 与 `remove letter=<winLetter>`（或 `mountvol <efiLetter>: /D`），分离后补跑 `mountvol /R`。**免重启修复**：提权确认目标盘符无活动卷/分区且目标路径不属于 `C:`–`F:` 等在用盘后，调用 `DefineDosDeviceW(7, "<L>:", "<rawTarget>")`（`DDD_RAW_TARGET_PATH | DDD_REMOVE_DEFINITION | DDD_EXACT_MATCH_ON_REMOVE`）移除悬空符号链接、发送 `SHChangeNotify(SHCNE_DRIVEREMOVED)` 刷新资源管理器，最后运行 `mountvol.exe /R`。
 
 ---
 
