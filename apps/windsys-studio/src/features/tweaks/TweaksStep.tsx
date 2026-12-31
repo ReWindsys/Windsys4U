@@ -1,16 +1,10 @@
 import * as React from 'react';
 import {
-  ArrowRight,
   Copy,
-  Globe,
-  LayoutGrid,
   Lock,
-  PackageX,
   RotateCcw,
   SearchX,
   ShieldAlert,
-  ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { cn, copyToClipboard } from '../../lib/utils';
@@ -18,14 +12,11 @@ import {
   EEA_COUNTRIES,
   EEA_LINKED_TWEAK_IDS,
   EEA_LINKED_TWEAK_ID_SET,
-  formatEeaCountryLabel,
-  validateTargetReleaseVersion,
 } from '../../lib/validation';
 import type { TweakItem } from '../../types';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import { InspectorPanel } from '../../components/shell/InspectorPanel';
 import {
-  AlertBanner,
   Badge,
   Button,
   CollapsibleGroup,
@@ -35,124 +26,21 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
   EmptyState,
-  FormField,
-  HelpTip,
-  Input,
   SearchInput,
   SegmentedTabsList,
   SegmentedTabsTrigger,
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
   Switch,
   Tabs,
   TabsContent,
 } from '../../components/ui';
-
-const GROUP_NAMES: Record<string, string> = {
-  security: '安全与权限',
-  win11_modern: 'Win11 24H2–26H2 现代治理',
-  eea_benefits: 'EEA 权益关联项',
-  performance: '性能与电源',
-  privacy: '隐私与去广告',
-  explorer: '资源管理器与桌面',
-  taskbar: '任务栏',
-  ime: '输入法',
-  updates: 'Windows 更新',
-};
-
-const ENUM_OPTION_LABELS: Record<string, Record<string, string>> = {
-  defender: {
-    enabled: '保持开启（推荐）',
-    disabled: '策略禁用',
-  },
-  firewall: {
-    enabled: '全部开启',
-    disabled_profiles: '关闭配置档（保留服务）',
-  },
-  smartScreen: {
-    enabled: '开启筛选',
-    disabled: '关闭拦截',
-  },
-  powerPlan: {
-    auto: '智能自动（推荐）',
-    ultimate: '强制卓越性能',
-    balanced: '保持平衡',
-  },
-  taskbarAlign: {
-    default: '系统默认（居中）',
-    center: '居中对齐',
-    left: '经典左对齐',
-  },
-  taskbarSearchMode: {
-    iconOnly: '仅显示图标',
-    hide: '完全隐藏',
-    iconAndLabel: '图标和标签',
-    bar: '完整搜索框',
-  },
-  taskbarCombine: {
-    default: '系统默认（始终合并）',
-    always: '始终合并并隐藏标签',
-    whenFull: '任务栏已满时合并',
-    never: '从不合并',
-  },
-};
-
-interface EeaBenefitItem {
-  id: string;
-  title: string;
-  description: string;
-  Icon: React.ComponentType<{ className?: string; strokeWidth?: number; 'aria-hidden'?: boolean }>;
-}
-
-const EEA_AUTO_BENEFITS: readonly EeaBenefitItem[] = [
-  {
-    id: 'uninstallable',
-    title: '原生卸载 Microsoft Edge 与应用商店',
-    description:
-      '解锁 Edge 官方系统级卸载入口并保留 WebView2，装机后亦可在系统设置中随时卸载或重装 Microsoft Store。',
-    Icon: PackageX,
-  },
-  {
-    id: 'default-browser',
-    title: '默认浏览器一键关联与防劫持',
-    description:
-      '在默认应用中一键关联 .pdf、.svg、.mht、.xhtml、ftp、read 并支持固定任务栏；禁止推广弹窗绕过默认浏览器拉起 Edge，小组件与搜索外链均改走默认浏览器。',
-    Icon: Globe,
-  },
-  {
-    id: 'privacy-consent',
-    title: '关闭跨应用自动登录与数据共享限制',
-    description:
-      '停用微软账户跨应用自动静默登录并启用显式同步同意；限制搜索框与小组件向 Bing 发送客户端数据，并将相关遥测事件标记为受限。',
-    Icon: ShieldCheck,
-  },
-  {
-    id: 'update-guard',
-    title: '防止累计更新返潮与 Copilot 实体键改走搜索',
-    description:
-      '阻止 LCU 月度补丁自动重新固定 Copilot PWA，禁止 Copilot 读取前台窗口 OCR 内容，并将 Copilot 实体键默认行为切为系统搜索。',
-    Icon: Sparkles,
-  },
-  {
-    id: 'interop',
-    title: '开放第三方生态与清晰区分系统组件',
-    description:
-      '允许第三方搜索引擎、小组件资讯流与系统共享扩展接入，在已安装的应用列表中将系统组件与普通应用分区展示。',
-    Icon: LayoutGrid,
-  },
-];
-
-const preEeaTweaksCache = new Map<string, Record<string, boolean>>();
-
-function formatEnumOption(tweakId: string, opt: string): string {
-  return ENUM_OPTION_LABELS[tweakId]?.[opt] || opt;
-}
+import { formatEnumOption, GROUP_NAMES } from './tweaksConstants';
+import { ModernOptionsTabPanel } from './ModernOptionsTabPanel';
+import { EeaRegionTabPanel } from './EeaRegionTabPanel';
 
 export function TweaksStep() {
   const s = useStudio();
@@ -281,14 +169,6 @@ export function TweaksStep() {
 
   if (!p) return null;
 
-  const h = (id: string) => s.helpFor(id);
-  const chromeEnabled = Boolean((p.packs['chrome'] as { enabled?: boolean } | undefined)?.enabled);
-  const showEdgeWarn = p.eeaRegion.enabled && p.eeaRegion.uninstallEdge && !chromeEnabled;
-  const ltscVerCheck = validateTargetReleaseVersion(
-    p.likeLtsc.pauseFeatureUpdates,
-    p.likeLtsc.targetReleaseVersion || ''
-  );
-
   const selectedTweak: TweakItem | null = tweaks.find((x) => x.id === selectedId) || null;
   const st = p.securityAndTweaks;
 
@@ -320,343 +200,25 @@ export function TweaksStep() {
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Main pane */}
         <div className={cn('min-w-0 flex-1', isListTab ? 'overflow-hidden' : 'overflow-y-auto p-5')}>
-          {/* Sub-tab 1: Modern features & hardware bypass */}
-          <TabsContent value="modern" className="animate-view-enter mx-auto flex max-w-[920px] flex-col gap-4 focus:outline-none">
-            <section className="rounded-[8px] border border-border bg-surface p-4">
-              <h2 className="mb-3 text-[13.5px] font-semibold text-fg">现代特性与版本策略</h2>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <FormField label="原生 Windows 11 sudo 模式" help={h('builtinSudoMode')}>
-                  <Select
-                    value={p.features.builtinSudoMode}
-                    onValueChange={(v) => s.mutateProfile((d) => { d.features.builtinSudoMode = v; })}
-                  >
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="inline">inline（当前终端内联运行，推荐）</SelectItem>
-                      <SelectItem value="disableInput">disableInput（禁用输入新会话）</SelectItem>
-                      <SelectItem value="newWindow">newWindow（弹出新窗口）</SelectItem>
-                      <SelectItem value="off">off（保持关闭）</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </FormField>
-                <FormField
-                  label="类 LTSC 锁定版本号（留空自动探测）"
-                  htmlFor="ltscVer"
-                  help={h('likeLtscTargetVer')}
-                  error={ltscVerCheck.valid ? undefined : ltscVerCheck.error}
-                  description={
-                    !p.likeLtsc.pauseFeatureUpdates
-                      ? '开启下方「类 LTSC：锁定当前大版本」后生效'
-                      : undefined
-                  }
-                >
-                  <Input
-                    id="ltscVer"
-                    disabled={!p.likeLtsc.pauseFeatureUpdates}
-                    aria-invalid={!ltscVerCheck.valid}
-                    value={p.likeLtsc.targetReleaseVersion || ''}
-                    placeholder="如 25H2 / 26H2"
-                    onChange={(e) => s.mutateProfile((d) => { d.likeLtsc.targetReleaseVersion = e.target.value; })}
-                    onBlur={(e) => {
-                      const norm = e.target.value.trim().toUpperCase();
-                      if (norm !== (p.likeLtsc.targetReleaseVersion || '')) {
-                        s.mutateProfile((d) => { d.likeLtsc.targetReleaseVersion = norm; });
-                      }
-                    }}
-                  />
-                </FormField>
-              </div>
+          <ModernOptionsTabPanel profileData={p} />
 
-              <div className="mt-4 divide-y divide-border rounded-[6px] border border-border overflow-hidden">
-                {[
-                  {
-                    id: 'removeRecall',
-                    label: '离线禁用 Windows Recall 可选特性',
-                    desc: 'DISM 离线禁用 AI 屏幕记忆快照功能，防止未来更新挂载。',
-                    checked: p.features.removeRecall,
-                    set: (v: boolean) => s.mutateProfile((d) => { d.features.removeRecall = v; }),
-                  },
-                  {
-                    id: 'likeLtscPause',
-                    label: '类 LTSC：锁定当前大版本',
-                    desc: '仅接收质量与安全补丁，不推送年度大版本更新。',
-                    checked: p.likeLtsc.pauseFeatureUpdates,
-                    set: (v: boolean) => s.mutateProfile((d) => { d.likeLtsc.pauseFeatureUpdates = v; }),
-                  },
-                ].map((r) => (
-                  <div key={r.id} className="flex items-center justify-between gap-4 px-3.5 py-2.5">
-                    <div>
-                      <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-                        <span>{r.label}</span>
-                        <HelpTip help={h(r.id)} />
-                      </div>
-                      <div className="text-[11.5px] text-fg-secondary">{r.desc}</div>
-                    </div>
-                    <Switch checked={r.checked} onCheckedChange={r.set} />
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <section className="rounded-[8px] border border-border bg-surface divide-y divide-border overflow-hidden">
-              <div className="px-4 py-2.5 text-[13.5px] font-semibold text-fg">硬件与安装绕过</div>
-              {[
-                {
-                  id: 'bypassHardware',
-                  label: '双端 LabConfig 硬件绕过',
-                  desc: '同时写入 boot.wim 卷 2 与 install.wim，兼容旧硬件与虚拟机。',
-                  checked: p.bypass.hardwareChecks,
-                  set: (v: boolean) => s.mutateProfile((d) => { d.bypass.hardwareChecks = v; }),
-                },
-                {
-                  id: 'bypassBitLocker',
-                  label: '禁用 BitLocker 自动设备加密',
-                  desc: '防止 Win11 24H2+ 全新安装自动加密系统盘丢失密钥。',
-                  checked: p.bypass.preventBitLockerAutoEncrypt,
-                  set: (v: boolean) => s.mutateProfile((d) => { d.bypass.preventBitLockerAutoEncrypt = v; }),
-                },
-                {
-                  id: 'bypassNro',
-                  label: '离线写入 OOBE\\BypassNRO = 1',
-                  desc: '支持断网创建本地账户，不强制联网登录微软账户。',
-                  checked: p.bypass.oobeBypassNro,
-                  set: (v: boolean) => s.mutateProfile((d) => { d.bypass.oobeBypassNro = v; }),
-                },
-                {
-                  id: 'bypassWatermark',
-                  label: '隐藏不支持硬件桌面水印',
-                  desc: '移除旧硬件桌面右下角的系统要求警告文字。',
-                  checked: p.bypass.hideUnsupportedHardwareWatermark,
-                  set: (v: boolean) => s.mutateProfile((d) => { d.bypass.hideUnsupportedHardwareWatermark = v; }),
-                },
-              ].map((r) => (
-                <div key={r.id} className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-hover/35">
-                  <div>
-                    <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-                      <span>{r.label}</span>
-                      <HelpTip help={h(r.id)} />
-                    </div>
-                    <div className="text-[11.5px] text-fg-secondary">{r.desc}</div>
-                  </div>
-                  <Switch checked={r.checked} onCheckedChange={r.set} />
-                </div>
-              ))}
-            </section>
-          </TabsContent>
-
-          {/* Sub-tab 2: EEA / EU region compliance */}
-          <TabsContent value="eea" className="animate-view-enter mx-auto flex max-w-[920px] flex-col gap-4 focus:outline-none">
-            {showEdgeWarn && (
-              <AlertBanner
-                tone="warning"
-                title="缺少备用浏览器："
-                action={
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => {
-                      s.mutateProfile((d) => {
-                        if (!d.packs['chrome'] || typeof d.packs['chrome'] !== 'object') d.packs['chrome'] = {};
-                        (d.packs['chrome'] as { enabled: boolean }).enabled = true;
-                      });
-                      s.notify('已在第 5 步启用 Google Chrome', 'success');
-                    }}
-                  >
-                    一键启用 Chrome
-                  </Button>
-                }
-              >
-                你已勾选「卸载 Edge 本体」但尚未启用 Google Chrome，建议先启用作为备用浏览器。
-              </AlertBanner>
-            )}
-
-            <section className="rounded-[8px] border border-border bg-surface divide-y divide-border overflow-hidden">
-              <div className="flex items-center justify-between gap-4 px-4 py-3">
-                <div>
-                  <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-                    <span>启用欧盟 / EEA 区域合规模式</span>
-                    <Badge variant="info">欧盟权益</Badge>
-                    <HelpTip help={h('eeaEnabled')} />
-                  </div>
-                  <div className="text-[11.5px] text-fg-secondary">
-                    写入 DeviceRegion 注册表，启用Windows在欧盟区域内允许的功能。
-                  </div>
-                </div>
-                <Switch
-                  checked={p.eeaRegion.enabled}
-                  onCheckedChange={(v) => {
-                    const cacheKey = s.profileName;
-                    if (v) {
-                      const snap: Record<string, boolean> = {};
-                      for (const id of activeEeaLinkedIds) {
-                        const meta = tweaks.find((item) => item.id === id);
-                        snap[id] =
-                          p.securityAndTweaks[id] !== undefined
-                            ? Boolean(p.securityAndTweaks[id])
-                            : Boolean(meta?.defaultValue);
-                      }
-                      preEeaTweaksCache.set(cacheKey, snap);
-                      s.mutateProfile((d) => {
-                        d.eeaRegion.enabled = true;
-                        for (const id of activeEeaLinkedIds) {
-                          d.securityAndTweaks[id] = true;
-                        }
-                      });
-                    } else {
-                      const snap = preEeaTweaksCache.get(cacheKey);
-                      preEeaTweaksCache.delete(cacheKey);
-                      s.mutateProfile((d) => {
-                        d.eeaRegion.enabled = false;
-                        if (snap) {
-                          for (const id of activeEeaLinkedIds) {
-                            d.securityAndTweaks[id] = snap[id];
-                          }
-                        }
-                      });
-                    }
-                  }}
-                />
-              </div>
-
-              <div
-                className={cn(
-                  'flex items-center justify-between gap-4 px-4 py-3',
-                  !p.eeaRegion.enabled && 'opacity-60'
-                )}
-              >
-                <div>
-                  <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-                    <span>同步默认 / 当前用户区域为欧盟</span>
-                    <HelpTip help={h('eeaSyncGeo')} />
-                  </div>
-                  <div className="text-[11.5px] text-fg-secondary">
-                    同步 OOBE 地区预选与用户区域，显示语言与时区不受影响
-                  </div>
-                </div>
-                <Switch
-                  disabled={!p.eeaRegion.enabled}
-                  checked={p.eeaRegion.syncUserGeo}
-                  onCheckedChange={(v) => s.mutateProfile((d) => { d.eeaRegion.syncUserGeo = v; })}
-                />
-              </div>
-
-              <div
-                className={cn(
-                  'flex items-center justify-between gap-4 px-4 py-3',
-                  !p.eeaRegion.enabled && 'opacity-60'
-                )}
-              >
-                <div>
-                  <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-                    <span>部署后卸载 Edge 本体</span>
-                    <Badge variant="warning">保留 WebView2</Badge>
-                    <HelpTip help={h('eeaUninstallEdge')} />
-                  </div>
-                  <div className="text-[11.5px] text-fg-secondary">
-                    开启EEA合规模式后调用官方卸载器移除浏览器本体，保留 EdgeWebView2 运行时。
-                  </div>
-                </div>
-                <Switch
-                  disabled={!p.eeaRegion.enabled}
-                  checked={p.eeaRegion.uninstallEdge}
-                  onCheckedChange={(v) => s.mutateProfile((d) => { d.eeaRegion.uninstallEdge = v; })}
-                />
-              </div>
-
-              <div className={cn('px-4 py-3', !p.eeaRegion.enabled && 'opacity-60')}>
-                <FormField label="目标 EEA 国家 / 地区 (GeoID)" help={h('eeaCountry')} className="max-w-[380px]">
-                  <Select
-                    disabled={!p.eeaRegion.enabled}
-                    value={p.eeaRegion.country}
-                    onValueChange={(v) => s.mutateProfile((d) => { d.eeaRegion.country = v; })}
-                  >
-                    <SelectTrigger><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectGroup>
-                        <SelectLabel>欧盟成员国（27 国）</SelectLabel>
-                        {activeEeaCountries.filter((c) => c.group === 'eu').map((c) => (
-                          <SelectItem key={c.code} value={c.code}>
-                            {formatEeaCountryLabel(c.code, activeEeaCountries)}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                      <SelectSeparator />
-                      <SelectGroup>
-                        <SelectLabel>EEA 非欧盟成员国（3 国）</SelectLabel>
-                        {activeEeaCountries.filter((c) => c.group === 'efta').map((c) => (
-                          <SelectItem key={c.code} value={c.code}>
-                            {formatEeaCountryLabel(c.code, activeEeaCountries)}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                </FormField>
-              </div>
-            </section>
-
-            <section className="overflow-hidden rounded-[8px] border border-border bg-surface">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-[13.5px] font-semibold text-fg">开启 EEA 后自动生效的系统权益</h2>
-                  <Badge variant={p.eeaRegion.enabled ? 'success' : 'neutral'}>
-                    {p.eeaRegion.enabled ? '当前配置已启用' : '开启上方模式后生效'}
-                  </Badge>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setSearch('');
-                    setOpenGroups((prev) => ({ ...prev, eea_benefits: true }));
-                    const firstId = activeEeaLinkedIds[0];
-                    setSelectedId(firstId);
-                    s.setTweaksTab('list');
-                    requestAnimationFrame(() => {
-                      rowRefs.current[firstId]?.scrollIntoView({ block: 'center' });
-                    });
-                  }}
-                >
-                  <span>查看 EEA 权益关联项</span>
-                  <ArrowRight className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden={true} />
-                </Button>
-              </div>
-              <p className="border-b border-border/70 bg-subtle px-4 py-2 text-[11.5px] leading-relaxed text-fg-secondary">
-                以下权益由 Windows 11 按 <code>DeviceRegion</code> 自动生效；锁屏小组件、搜索亮点、更新推广页、Windows 备份与资源管理器云端推荐等 6 项已单独归入「安全、隐私与调优 → EEA 权益关联项」，开启 EEA 时同步锁定开启，关闭 EEA 时可按需单独开关。
-              </p>
-              <ul
-                role="list"
-                className={cn(
-                  'divide-y divide-border/70 transition-opacity duration-150',
-                  !p.eeaRegion.enabled && 'opacity-80'
-                )}
-              >
-                {EEA_AUTO_BENEFITS.map(({ id, title, description, Icon }) => (
-                  <li key={id} className="flex items-start gap-3 px-4 py-3">
-                    <span
-                      className={cn(
-                        'mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[6px]',
-                        p.eeaRegion.enabled
-                          ? 'bg-primary-soft text-primary'
-                          : 'bg-hover text-fg-muted'
-                      )}
-                    >
-                      <Icon className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden={true} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[12.5px] font-medium text-fg">{title}</div>
-                      <p className="mt-0.5 text-[11.5px] leading-relaxed text-fg-secondary">
-                        {description}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          </TabsContent>
+          <EeaRegionTabPanel
+            profileData={p}
+            tweaks={tweaks}
+            activeEeaCountries={activeEeaCountries}
+            activeEeaLinkedIds={activeEeaLinkedIds}
+            onJumpToEeaBenefits={() => {
+              setSearch('');
+              setOpenGroups((prev) => ({ ...prev, eea_benefits: true }));
+              const firstId = activeEeaLinkedIds[0];
+              setSelectedId(firstId);
+              s.setTweaksTab('list');
+              requestAnimationFrame(() => {
+                rowRefs.current[firstId]?.scrollIntoView({ block: 'center' });
+              });
+            }}
+          />
 
           {/* Sub-tab 3: Dense Master-Detail Tweaks List */}
           <TabsContent value="list" className="animate-view-enter flex h-full min-h-0 flex-col focus:outline-none">

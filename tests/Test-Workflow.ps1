@@ -507,7 +507,7 @@ if ($cliExe) {
 }
 Assert-True ($tpManifestOk -and $packTpTxt -match 'tools-plus-manifest' -and $packTpTxt -notmatch 'toolbox-catalog\.yaml') 'Pack-WindsysToolsPlus.ps1 uses windsys-cli tools-plus-manifest SSOT'
 Assert-True ($eeaDeployTxt -match 'Oobe\.xml' -and $eeaDeployTxt -match 'WFY_DEFUSER_GEO' -and $eeaDeployTxt -match 'NTUSER\.DAT') 'Apply-DeployOpt.ps1 writes Oobe.xml and re-syncs Default NTUSER.DAT pre-OOBE'
-$tweaksStepTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\features\tweaks\TweaksStep.tsx'), [System.Text.Encoding]::UTF8)
+$tweaksStepTxt = (Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\src\features\tweaks') -File | Where-Object { $_.Extension -in '.ts', '.tsx' } | Sort-Object Name | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n"
 Assert-True (
     $eeaDeployTxt -match 'DisableWidgetsOnLockScreen' -and
     $eeaDeployTxt -match 'EnableDynamicContentInWSB' -and
