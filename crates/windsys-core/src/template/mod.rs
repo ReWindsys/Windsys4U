@@ -2,6 +2,8 @@ mod modernopt;
 mod pack_config;
 mod unattend;
 mod wtdr;
+#[cfg(test)]
+mod matrix_tests;
 
 pub use crate::schema::{
     get_bool, get_i64, get_str, is_tweak_forced_by_eea, resolve_tweak_bool, resolve_tweak_str,

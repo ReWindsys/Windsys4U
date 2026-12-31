@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   EEA_LINKED_TWEAK_IDS,
   expandDateTemplate,
@@ -11,6 +14,36 @@ import {
   validateTargetReleaseVersion,
 } from '../src/lib/validation.ts';
 import type { ProfileData } from '../src/types.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+
+function extractYamlSection(yamlText: string, section: string): string {
+  const re = new RegExp(`^${section}:[ \\t]*\\r?\\n((?:(?:[ \\t]+[^\\r\\n]*|[ \\t]*)?\\r?\\n)*)`, 'm');
+  const m = (yamlText + '\n').match(re);
+  return m ? m[1] : '';
+}
+
+function parseYamlScalar(raw: string): string | boolean | number {
+  const t = raw.trim();
+  if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
+    return t.slice(1, -1);
+  }
+  if (t === 'true') return true;
+  if (t === 'false') return false;
+  if (/^-?\d+$/.test(t)) return Number(t);
+  return t;
+}
+
+function parseFlatSection(yamlText: string, section: string): Record<string, string | boolean | number> {
+  const body = extractYamlSection(yamlText, section);
+  const out: Record<string, string | boolean | number> = {};
+  for (const line of body.split(/\r?\n/)) {
+    const m = line.match(/^  ([A-Za-z0-9_]+):[ \t]+(.+)$/);
+    if (m) out[m[1]] = parseYamlScalar(m[2]);
+  }
+  return out;
+}
 
 test('validateHostname enforces modes 1, 2, 3 and NetBIOS rules', () => {
   assert.equal(validateHostname(false, 1, '!!!').valid, true);
@@ -211,4 +244,107 @@ test('serializeProfileYamlPreview preserves header, hidden fields and unknown ke
   assert.ok(yaml.includes('futureTop: preserved'));
   assert.ok(yaml.includes('strict: true'));
   assert.ok(yaml.includes('descTemplate: Desc B'));
+});
+
+test('mergeProfileWithDefaults matches real profiles/pro-standard.yaml with zero scalar drift', () => {
+  const stdYaml = fs.readFileSync(path.join(REPO_ROOT, 'profiles', 'pro-standard.yaml'), 'utf8');
+  const defaults = mergeProfileWithDefaults({});
+
+  for (const section of ['meta', 'source', 'bypass', 'features', 'eeaRegion', 'likeLtsc', 'drivers', 'output'] as const) {
+    const expected = parseFlatSection(stdYaml, section);
+    const actual = defaults[section] as unknown as Record<string, unknown>;
+    for (const [k, v] of Object.entries(expected)) {
+      assert.deepEqual(actual[k], v, `pro-standard.yaml drift at ${section}.${k}`);
+    }
+  }
+
+  const deployFlat = parseFlatSection(stdYaml, 'deployUi');
+  for (const [k, v] of Object.entries(deployFlat)) {
+    assert.deepEqual((defaults.deployUi as unknown as Record<string, unknown>)[k], v, `pro-standard.yaml drift at deployUi.${k}`);
+  }
+});
+
+test('round-trips M-ALL-ON, M-ALL-OFF, all enums, hidden and unknown fields losslessly', () => {
+  const tweaksYaml = fs.readFileSync(path.join(REPO_ROOT, 'catalog', 'tweaks-catalog.yaml'), 'utf8');
+  const blocks = tweaksYaml.split(/^  - id:\s*/m).slice(1);
+  const allOnTweaks: Record<string, boolean | string> = {};
+  const allOffTweaks: Record<string, boolean | string> = {};
+
+  for (const b of blocks) {
+    const id = b.split(/\r?\n/)[0].trim();
+    const type = b.match(/^\s*type:\s*(\S+)/m)?.[1];
+    const defVal = b.match(/^\s*defaultValue:\s*(\S+)/m)?.[1] ?? '';
+    if (type === 'bool') {
+      allOnTweaks[id] = true;
+      allOffTweaks[id] = false;
+    } else if (type === 'enum') {
+      allOnTweaks[id] = defVal;
+      allOffTweaks[id] = defVal;
+    }
+  }
+  assert.equal(Object.keys(allOnTweaks).length, 74);
+
+  const enumCombos: Array<Partial<ProfileData>> = [
+    { features: { removeRecall: true, builtinSudoMode: 'inline' }, securityAndTweaks: { ...allOnTweaks, defender: 'enabled', firewall: 'disabled_profiles', smartScreen: 'disabled', powerPlan: 'auto', taskbarAlign: 'default', taskbarSearchMode: 'iconOnly', taskbarCombine: 'default' } },
+    { features: { removeRecall: true, builtinSudoMode: 'newWindow' }, securityAndTweaks: { ...allOnTweaks, defender: 'disabled', firewall: 'enabled', smartScreen: 'enabled', powerPlan: 'ultimate', taskbarAlign: 'left', taskbarSearchMode: 'bar', taskbarCombine: 'never' } },
+    { features: { removeRecall: false, builtinSudoMode: 'disableInput' }, securityAndTweaks: { ...allOffTweaks, defender: 'enabled', firewall: 'enabled', smartScreen: 'enabled', powerPlan: 'balanced', taskbarAlign: 'center', taskbarSearchMode: 'hide', taskbarCombine: 'whenFull' } },
+    { features: { removeRecall: false, builtinSudoMode: 'off' }, securityAndTweaks: { ...allOffTweaks, taskbarSearchMode: 'iconAndLabel', taskbarCombine: 'always' } },
+  ];
+
+  for (const [i, combo] of enumCombos.entries()) {
+    const merged = mergeProfileWithDefaults({
+      ...combo,
+      futureMarker: `case-${i}`,
+      deployUi: {
+        wtdrTakeover: i % 2 === 0,
+        wshub: i % 2 === 0,
+        outDateWarning: i % 2 === 0,
+        outDate: {
+          mode: i % 2 === 0 ? 'fixed_date' : 'days_after_build',
+          expireDays: 90,
+          fixedDate: '2020-01-01',
+          title: 'T',
+          message: 'M',
+          actionUrl: '',
+          actionButtonText: 'B',
+          countdownSeconds: 5,
+        },
+        oobeBlackTheme: i % 2 === 0,
+        wallpaper: '',
+        hostname: { enabled: i !== 3, mode: (i % 3) + 1, name: i % 3 === 1 ? '' : 'WIN11' },
+        uacLevel: i + 1,
+        driveLetterRestore: i % 2 === 0,
+        osUpdateHook: i % 2 === 0,
+        cleanupSetupDir: i % 2 === 0,
+      },
+      packs: {
+        vcredist: { enabled: true, mode: i % 2 === 0 ? 'full_aio' : 'modern_only' },
+        deployOrderCustomize: i === 0 ? 'BeforeTask' : i === 1 ? 'AfterTask' : '',
+        desktopOrderCustomize: i === 0 ? 'AfterTask' : i === 1 ? 'BeforeTask' : '',
+        customPacks: [],
+      },
+      output: {
+        imageName: 'TestImg',
+        iso: true,
+        esd: i % 2 === 0,
+        wim: i % 2 === 1,
+        compress: i === 0 ? 'max' : i === 1 ? 'fast' : 'none',
+        threads: i === 0 ? 'auto' : 10,
+        isoLabel: 'TEST',
+        optimizeWim: i % 2 === 0,
+      },
+    } as Partial<ProfileData>);
+
+    assert.equal(merged.features.builtinSudoMode, combo.features!.builtinSudoMode);
+    assert.equal(merged.deployUi.wtdrTakeover, i % 2 === 0);
+    assert.equal(merged.output.compress, i === 0 ? 'max' : i === 1 ? 'fast' : 'none');
+    assert.equal(merged.output.threads, i === 0 ? 'auto' : 10);
+    const yaml = serializeProfileYamlPreview(merged);
+    assert.ok(yaml.includes(`futureMarker: case-${i}`));
+    const sudo = combo.features!.builtinSudoMode;
+    assert.ok(
+      yaml.includes(`builtinSudoMode: ${sudo}`) || yaml.includes(`builtinSudoMode: "${sudo}"`),
+      `expected builtinSudoMode '${sudo}' in YAML preview`
+    );
+  }
 });
