@@ -1,8 +1,8 @@
 import * as React from 'react';
-import { studioApi } from '../../api/bridge';
-import { useStudio } from '../../store/studioStore';
-import { cn, formatBytes, getPathLeaf } from '../../lib/utils';
-import type { PackRunTiming } from '../../types';
+import { studioApi } from '../../../api/bridge';
+import { useStudio } from '../../../store/studioStore';
+import { cn, formatBytes, getPathLeaf } from '../../../lib/utils';
+import type { PackRunTiming } from '../../../types';
 import {
   AlertBanner,
   Button,
@@ -23,7 +23,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '../ui';
+} from '../../ui';
 
 type ImportMode =
   | 'import_wtdr_pack'

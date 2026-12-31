@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { FileCode2, Disc3 } from 'lucide-react';
-import { useStudio } from '../../store/studioStore';
-import { mergeProfileWithDefaults } from '../../lib/validation';
+import { useStudio } from '../../../store/studioStore';
+import { mergeProfileWithDefaults } from '../../../lib/validation';
 import {
   AlertBanner,
   Badge,
@@ -13,7 +13,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '../ui';
+} from '../../ui';
 
 export function SnapshotDialog() {
   const s = useStudio();

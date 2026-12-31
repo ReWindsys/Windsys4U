@@ -9,9 +9,9 @@ import {
   UploadCloud,
   AlertTriangle,
 } from 'lucide-react';
-import { studioApi } from '../../api/bridge';
-import { useStudio } from '../../store/studioStore';
-import type { SoftwareUpdateItem } from '../../types';
+import { studioApi } from '../../../api/bridge';
+import { useStudio } from '../../../store/studioStore';
+import type { SoftwareUpdateItem } from '../../../types';
 import {
   AlertBanner,
   Badge,
@@ -25,7 +25,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '../ui';
+} from '../../ui';
 
 export function SoftwareUpdateDialog() {
   const s = useStudio();

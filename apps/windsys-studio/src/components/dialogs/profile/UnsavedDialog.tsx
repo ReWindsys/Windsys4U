@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { useStudio } from '../../store/studioStore';
+import { useStudio } from '../../../store/studioStore';
 import {
   Button,
   Dialog,
@@ -9,7 +9,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '../ui';
+} from '../../ui';
 
 export function UnsavedDialog() {
   const s = useStudio();

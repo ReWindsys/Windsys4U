@@ -1,8 +1,8 @@
 import * as React from 'react';
 import { Copy, ExternalLink, FolderOpen, UploadCloud } from 'lucide-react';
-import { studioApi } from '../../api/bridge';
-import { useStudio } from '../../store/studioStore';
-import { copyToClipboard } from '../../lib/utils';
+import { studioApi } from '../../../api/bridge';
+import { useStudio } from '../../../store/studioStore';
+import { copyToClipboard } from '../../../lib/utils';
 import {
   AlertBanner,
   Badge,
@@ -17,7 +17,7 @@ import {
   FormField,
   Input,
   PathInput,
-} from '../ui';
+} from '../../ui';
 
 export function ReplaceSoftwareDialog() {
   const s = useStudio();

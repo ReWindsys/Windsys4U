@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { GitBranch, Trash2 } from 'lucide-react';
-import { isBuiltinProfileName, useStudio } from '../../store/studioStore';
-import { isSafeProfileName } from '../../lib/validation';
+import { isBuiltinProfileName, useStudio } from '../../../store/studioStore';
+import { isSafeProfileName } from '../../../lib/validation';
 import {
   AlertBanner,
   Button,
@@ -14,7 +14,7 @@ import {
   DialogTitle,
   FormField,
   Input,
-} from '../ui';
+} from '../../ui';
 
 export function RenameBranchDialog() {
   const s = useStudio();
