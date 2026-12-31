@@ -12,6 +12,8 @@ apps/windsys-studio/dist-bin/
 # ignore downloaded/generated packs (e.g. 237 MB toolbox pack), Win32Calc (copyrighted MS binaries),
 # and bulky/proprietary legacy tools
 assets/*
+!assets/README.md
+!assets/AGENTS.md
 !assets/packs/
 assets/packs/*
 !assets/packs/Notepad_Open_Pack.7z
