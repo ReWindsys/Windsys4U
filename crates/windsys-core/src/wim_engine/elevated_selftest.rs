@@ -602,7 +602,7 @@ pub fn run_elevated_self_test(
         let blank_ico_path = blank_ico_dir.join("Blank.ico");
         fs::write(&blank_ico_path, crate::offline_reg::build_transparent_ico_16x16()).map_err(|e| e.to_string())?;
         let blank_ico_len = fs::metadata(&blank_ico_path).map(|m| m.len()).unwrap_or(0);
-        rep.check(blank_ico_len == 1150, "Windows\\Blank.ico written (1150 bytes)", &blank_ico_len.to_string());
+        rep.check(blank_ico_len == 1350, "Windows\\Blank.ico written (1350 bytes)", &blank_ico_len.to_string());
         apply_offline_registry_tweaks_with_log(
             &mount_dir,
             &ltsc,

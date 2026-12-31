@@ -3,27 +3,42 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-/// Generates a valid 1,150-byte 16x16 32bpp RGBA fully transparent Windows ICO file.
-/// Used for `removeShortcutArrow` (`%SystemRoot%\Blank.ico`) without relying on AutoIt3 hex blobs.
+/// Generates a valid 1,350-byte multi-size (16x16, 32x32, 48x48) 1bpp indexed transparent Windows ICO.
+/// Avoids the Win11 26H2 opaque-black-square bug triggered by 32bpp all-zero-alpha ICOs in `Shell Icons\29`.
 pub fn build_transparent_ico_16x16() -> Vec<u8> {
-    let mut ico = Vec::with_capacity(1150);
-    // ICONDIR (6 bytes): reserved=0, type=1 (icon), count=1
-    ico.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]);
-    // ICONDIRENTRY (16 bytes): 16x16, 0 colors, reserved=0, planes=1, bpp=32, bytesInRes=1128, offset=22
-    ico.extend_from_slice(&[16, 16, 0, 0, 0x01, 0x00, 32, 0x00]);
-    ico.extend_from_slice(&(1128u32).to_le_bytes());
-    ico.extend_from_slice(&(22u32).to_le_bytes());
-    // BITMAPINFOHEADER (40 bytes): size=40, width=16, height=32 (XOR+AND), planes=1, bpp=32, rest=0
-    ico.extend_from_slice(&(40u32).to_le_bytes());
-    ico.extend_from_slice(&(16i32).to_le_bytes());
-    ico.extend_from_slice(&(32i32).to_le_bytes());
-    ico.extend_from_slice(&(1u16).to_le_bytes());
-    ico.extend_from_slice(&(32u16).to_le_bytes());
-    ico.extend_from_slice(&[0u8; 24]);
-    // XOR pixel mask: 16x16x4 = 1024 zeroed RGBA bytes (alpha=0 => fully transparent)
-    ico.resize(ico.len() + 1024, 0x00);
-    // AND mask: 16 rows x 4-byte padded row = 64 bytes of 0xFF (fully transparent)
-    ico.resize(ico.len() + 64, 0xFF);
+    let specs: &[(u8, u32, usize, u32)] = &[
+        // (size, bytes_in_res, row_bytes_per_mask, data_offset)
+        // Each image: 40B BITMAPINFOHEADER + 8B 2-color BGRA palette + XOR (all 0x00) + AND (all 0xFF)
+        (16, 176, 4, 54),
+        (32, 304, 4, 230),
+        (48, 816, 8, 534),
+    ];
+    let mut ico = Vec::with_capacity(1350);
+    // ICONDIR (6 bytes): reserved=0, type=1 (icon), count=3
+    ico.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x03, 0x00]);
+    for &(sz, bytes_in_res, _stride, offset) in specs {
+        // ICONDIRENTRY (16 bytes): width, height, 2 colors, reserved=0, planes=1, bpp=1, bytesInRes, offset
+        ico.extend_from_slice(&[sz, sz, 0x02, 0x00, 0x01, 0x00, 0x01, 0x00]);
+        ico.extend_from_slice(&bytes_in_res.to_le_bytes());
+        ico.extend_from_slice(&offset.to_le_bytes());
+    }
+    for &(sz, _bytes_in_res, stride, _offset) in specs {
+        let mask_len = stride * (sz as usize);
+        // BITMAPINFOHEADER (40 bytes): biSize=40, width=sz, height=2*sz (XOR+AND), planes=1, bpp=1
+        ico.extend_from_slice(&(40u32).to_le_bytes());
+        ico.extend_from_slice(&(sz as i32).to_le_bytes());
+        ico.extend_from_slice(&((sz as i32) * 2).to_le_bytes());
+        ico.extend_from_slice(&(1u16).to_le_bytes());
+        ico.extend_from_slice(&(1u16).to_le_bytes());
+        ico.extend_from_slice(&[0u8; 16]); // compression=0, sizeImage=0, pelsPerMeter=0
+        ico.extend_from_slice(&(2u32).to_le_bytes()); // biClrUsed=2
+        ico.extend_from_slice(&[0u8; 4]); // biClrImportant=0
+        // 2-color BGRA palette: index 0 = black (0,0,0,0), index 1 = white (255,255,255,0)
+        ico.extend_from_slice(&[0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x00]);
+        // XOR mask: all 0x00; AND mask: all 0xFF (fully transparent)
+        ico.resize(ico.len() + mask_len, 0x00);
+        ico.resize(ico.len() + mask_len, 0xFF);
+    }
     ico
 }
 
@@ -478,23 +493,57 @@ mod tests {
     #[test]
     fn builds_valid_transparent_16x16_ico() {
         let ico = build_transparent_ico_16x16();
-        assert_eq!(ico.len(), 1150);
-        // ICONDIR header: reserved=0, type=1, count=1
-        assert_eq!(&ico[0..6], &[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]);
-        // ICONDIRENTRY: 16x16, 32bpp, bytesInRes=1128, offset=22
-        assert_eq!(ico[6], 16);
-        assert_eq!(ico[7], 16);
-        assert_eq!(u16::from_le_bytes([ico[12], ico[13]]), 32);
-        assert_eq!(u32::from_le_bytes([ico[14], ico[15], ico[16], ico[17]]), 1128);
-        assert_eq!(u32::from_le_bytes([ico[18], ico[19], ico[20], ico[21]]), 22);
-        // BITMAPINFOHEADER: biSize=40, width=16, height=32, planes=1, bpp=32
-        assert_eq!(u32::from_le_bytes([ico[22], ico[23], ico[24], ico[25]]), 40);
-        assert_eq!(i32::from_le_bytes([ico[26], ico[27], ico[28], ico[29]]), 16);
-        assert_eq!(i32::from_le_bytes([ico[30], ico[31], ico[32], ico[33]]), 32);
-        assert_eq!(u16::from_le_bytes([ico[34], ico[35]]), 1);
-        assert_eq!(u16::from_le_bytes([ico[36], ico[37]]), 32);
-        // XOR mask: 1024 zeroed RGBA bytes; AND mask: 64 0xFF bytes
-        assert!(ico[62..1086].iter().all(|&b| b == 0x00));
-        assert!(ico[1086..1150].iter().all(|&b| b == 0xFF));
+        assert_eq!(ico.len(), 1350);
+        // ICONDIR header: reserved=0, type=1, count=3
+        assert_eq!(&ico[0..6], &[0x00, 0x00, 0x01, 0x00, 0x03, 0x00]);
+        let expected: &[(usize, u8, u32, u32, usize)] = &[
+            (6, 16, 176, 54, 64),
+            (22, 32, 304, 230, 128),
+            (38, 48, 816, 534, 384),
+        ];
+        for &(entry_off, sz, bytes_in_res, data_off, mask_len) in expected {
+            assert_eq!(ico[entry_off], sz);
+            assert_eq!(ico[entry_off + 1], sz);
+            assert_eq!(ico[entry_off + 2], 2);
+            assert_eq!(u16::from_le_bytes([ico[entry_off + 6], ico[entry_off + 7]]), 1);
+            assert_eq!(
+                u32::from_le_bytes([
+                    ico[entry_off + 8],
+                    ico[entry_off + 9],
+                    ico[entry_off + 10],
+                    ico[entry_off + 11]
+                ]),
+                bytes_in_res
+            );
+            assert_eq!(
+                u32::from_le_bytes([
+                    ico[entry_off + 12],
+                    ico[entry_off + 13],
+                    ico[entry_off + 14],
+                    ico[entry_off + 15]
+                ]),
+                data_off
+            );
+            let o = data_off as usize;
+            assert_eq!(u32::from_le_bytes([ico[o], ico[o + 1], ico[o + 2], ico[o + 3]]), 40);
+            assert_eq!(
+                i32::from_le_bytes([ico[o + 4], ico[o + 5], ico[o + 6], ico[o + 7]]),
+                sz as i32
+            );
+            assert_eq!(
+                i32::from_le_bytes([ico[o + 8], ico[o + 9], ico[o + 10], ico[o + 11]]),
+                (sz as i32) * 2
+            );
+            assert_eq!(u16::from_le_bytes([ico[o + 12], ico[o + 13]]), 1);
+            assert_eq!(u16::from_le_bytes([ico[o + 14], ico[o + 15]]), 1);
+            assert_eq!(
+                &ico[o + 40..o + 48],
+                &[0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0x00]
+            );
+            assert!(ico[o + 48..o + 48 + mask_len].iter().all(|&b| b == 0x00));
+            assert!(ico[o + 48 + mask_len..o + 48 + mask_len * 2]
+                .iter()
+                .all(|&b| b == 0xFF));
+        }
     }
 }

@@ -60,30 +60,52 @@ function Ensure-BlankShortcutIcon {
         [string]$TargetPath = (Join-Path $env:SystemRoot 'Blank.ico'),
         [scriptblock]$LogWriter = $null
     )
-    if (Test-Path -LiteralPath $TargetPath) { return }
     try {
+        # Valid 1,350-byte multi-size (16x16, 32x32, 48x48) 1bpp indexed transparent Windows ICO
+        # Avoids the Win11 26H2 opaque-black-square bug triggered by 32bpp all-zero-alpha ICOs.
+        $bytes = New-Object byte[] 1350
+        # ICONDIR (6 bytes): reserved=0, type=1, count=3
+        $bytes[2] = 1; $bytes[4] = 3
+        $specs = @(
+            @{ E = 6;  Sz = 16; Bytes = 176; Off = 54;  Mask = 64  },
+            @{ E = 22; Sz = 32; Bytes = 304; Off = 230; Mask = 128 },
+            @{ E = 38; Sz = 48; Bytes = 816; Off = 534; Mask = 384 }
+        )
+        foreach ($sp in $specs) {
+            $e = $sp.E
+            $bytes[$e] = [byte]$sp.Sz; $bytes[$e + 1] = [byte]$sp.Sz; $bytes[$e + 2] = 2
+            $bytes[$e + 4] = 1; $bytes[$e + 6] = 1
+            [Array]::Copy([BitConverter]::GetBytes([uint32]$sp.Bytes), 0, $bytes, $e + 8, 4)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]$sp.Off), 0, $bytes, $e + 12, 4)
+            $o = $sp.Off
+            [Array]::Copy([BitConverter]::GetBytes([uint32]40), 0, $bytes, $o, 4)
+            [Array]::Copy([BitConverter]::GetBytes([int32]$sp.Sz), 0, $bytes, $o + 4, 4)
+            [Array]::Copy([BitConverter]::GetBytes([int32]($sp.Sz * 2)), 0, $bytes, $o + 8, 4)
+            [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $bytes, $o + 12, 2)
+            [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $bytes, $o + 14, 2)
+            [Array]::Copy([BitConverter]::GetBytes([uint32]2), 0, $bytes, $o + 32, 4)
+            # 2-color BGRA palette: 0=black, 1=white
+            $bytes[$o + 44] = 0xFF; $bytes[$o + 45] = 0xFF; $bytes[$o + 46] = 0xFF; $bytes[$o + 47] = 0x00
+            # XOR mask stays 0x00; AND mask = 0xFF (fully transparent)
+            $andStart = $o + 48 + $sp.Mask
+            for ($i = $andStart; $i -lt ($andStart + $sp.Mask); $i++) { $bytes[$i] = 0xFF }
+        }
+        if (Test-Path -LiteralPath $TargetPath) {
+            $existing = [System.IO.File]::ReadAllBytes($TargetPath)
+            if ($existing.Length -eq $bytes.Length) {
+                $same = $true
+                for ($i = 0; $i -lt $bytes.Length; $i++) {
+                    if ($existing[$i] -ne $bytes[$i]) { $same = $false; break }
+                }
+                if ($same) { return }
+            }
+        }
         $parent = Split-Path -Parent $TargetPath
         if ($parent -and -not (Test-Path -LiteralPath $parent)) {
             New-Item -ItemType Directory -Path $parent -Force | Out-Null
         }
-        # Valid 1,150-byte 16x16 32bpp RGBA fully transparent Windows ICO
-        $bytes = New-Object byte[] 1150
-        # ICONDIR (6 bytes): reserved=0, type=1, count=1
-        $bytes[2] = 1; $bytes[4] = 1
-        # ICONDIRENTRY (16 bytes): 16x16, 0 colors, reserved=0, planes=1, bpp=32, bytesInRes=1128, offset=22
-        $bytes[6] = 16; $bytes[7] = 16; $bytes[10] = 1; $bytes[12] = 32
-        [Array]::Copy([BitConverter]::GetBytes([uint32]1128), 0, $bytes, 14, 4)
-        [Array]::Copy([BitConverter]::GetBytes([uint32]22), 0, $bytes, 18, 4)
-        # BITMAPINFOHEADER (40 bytes): biSize=40, width=16, height=32 (XOR+AND), planes=1, bpp=32
-        [Array]::Copy([BitConverter]::GetBytes([uint32]40), 0, $bytes, 22, 4)
-        [Array]::Copy([BitConverter]::GetBytes([int32]16), 0, $bytes, 26, 4)
-        [Array]::Copy([BitConverter]::GetBytes([int32]32), 0, $bytes, 30, 4)
-        [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $bytes, 34, 2)
-        [Array]::Copy([BitConverter]::GetBytes([uint16]32), 0, $bytes, 36, 2)
-        # XOR mask [62..1085] stays 0x00 (alpha=0); AND mask [1086..1149] = 0xFF (transparent)
-        for ($i = 1086; $i -lt 1150; $i++) { $bytes[$i] = 0xFF }
         [System.IO.File]::WriteAllBytes($TargetPath, $bytes)
-        Write-CommonOptLog -Message "Wrote transparent shortcut mask icon -> $TargetPath" -LogWriter $LogWriter
+        Write-CommonOptLog -Message "Wrote multi-size 1bpp transparent shortcut mask icon -> $TargetPath" -LogWriter $LogWriter
     } catch {
         Write-CommonOptLog -Message "WARN: Failed writing $TargetPath -> $($_.Exception.Message)" -LogWriter $LogWriter
     }
