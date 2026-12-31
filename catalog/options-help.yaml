@@ -26,7 +26,7 @@ items:
 
   - id: osUpdateHook
     title: 接管大版本覆盖升级 (OSUpdate)
-    what: 当未来通过 ISO 进行跨版本就地升级（如 24H2 升 25H2）时，自动重新应用 TIS 与 ModernOpt 优化策略及标记了 OSUpdate=1 的软件包。
+    what: 当未来通过 ISO 进行跨版本就地升级（如 24H2 升 25H2）时，自动重新应用 ModernOpt 原生优化策略及标记了 OSUpdate=1 的软件包。
     recommended: 建议开启。
     notes: 不会干扰正常的每月累计安全补丁。
 
