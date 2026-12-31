@@ -91,7 +91,7 @@ tweaks:
   - id: disableRemoteRegistry
     group: security
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Security/DisableRemoteRegistry
     tisKey: Security/DisableRemoteRegistry
     name: 禁用远程修改注册表服务
@@ -112,7 +112,7 @@ tweaks:
   - id: filterAdminToken
     group: security
     target: tis
-    layers: [offline_reg, tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Security/EnableFilterAdministratorToken
     tisKey: Security/EnableFilterAdministratorToken
     name: 为内置 Administrator 启用管理员批准模式
@@ -176,7 +176,7 @@ tweaks:
   - id: disableOneDriveAutoInstall
     group: win11_modern
     target: tis
-    layers: [offline_reg, desktop_ps1, tis]
+    layers: [offline_reg, deploy_ps1, desktop_ps1, tis]
     legacyTisKey: OOBE/DisableFristLoginInstallOD
     tisKey: OOBE/DisableFristLoginInstallOD
     name: 禁止首次登录自动安装 OneDrive
@@ -342,7 +342,7 @@ tweaks:
   - id: disableBandwidthLimit
     group: performance
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Optimize/DisbaleNonBestEffortLimit
     tisKey: Optimize/DisbaleNonBestEffortLimit
     name: 禁用 QoS 带宽保留限制
@@ -416,7 +416,7 @@ tweaks:
   - id: disableTelemetry
     group: privacy
     target: deploy_ps1
-    layers: [deploy_ps1, tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Service/DisableDiagTrackService
     name: 禁用遥测服务与计划任务
     description: 替代旧版 WPD 2021，禁用 DiagTrack、CEIP 与遥测计划任务（绝不触碰 SSD TRIM 与磁盘检查）。
@@ -473,7 +473,7 @@ tweaks:
   - id: showFileExt
     group: explorer
     target: tis
-    layers: [offline_reg, tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: Shell/Explorer/DismPP_ShowFileExtName
     tisKey: Shell/Explorer/DismPP_ShowFileExtName
     name: 显示所有文件扩展名
@@ -484,7 +484,7 @@ tweaks:
   - id: openExplorerThisPC
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: Shell/Explorer/DismPP_OpenExplorerShowThisPC
     tisKey: Shell/Explorer/DismPP_OpenExplorerShowThisPC
     name: 打开资源管理器时默认显示“此电脑”
@@ -495,7 +495,7 @@ tweaks:
   - id: showThisPCIcon
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, desktop_ps1, tis]
     legacyTisKey: Shell/Explorer/ThisPCLnk
     tisKey: Shell/Explorer/ThisPCLnk
     name: 桌面显示“此电脑”图标
@@ -506,7 +506,7 @@ tweaks:
   - id: showUserFolderIcon
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, desktop_ps1, tis]
     legacyTisKey: Shell/Explorer/UserLnk
     tisKey: Shell/Explorer/UserLnk
     name: 桌面显示“用户文件夹”图标
@@ -517,7 +517,7 @@ tweaks:
   - id: removeShortcutArrow
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Shell/Explorer/DismPP_RemoveShotcutArrowIcon
     tisKey: Shell/Explorer/DismPP_RemoveShotcutArrowIcon
     name: 隐藏快捷方式图标小箭头
@@ -549,7 +549,7 @@ tweaks:
   - id: hideQuickAccessFrequent
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: Shell/Explorer/DismPP_ShowFrequent_0
     tisKey: Shell/Explorer/DismPP_ShowFrequent_0
     name: 快速访问不显示常用文件夹
@@ -570,7 +570,7 @@ tweaks:
   - id: disableStartMenuNewAppHighlight
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, desktop_ps1, tis]
     legacyTisKey: Shell/DismPP_DisableStartMenuNotifyNewApps
     tisKey: Shell/DismPP_DisableStartMenuNotifyNewApps
     name: 关闭突出显示新安装的程序
@@ -600,7 +600,7 @@ tweaks:
   - id: enablePhotoViewer
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Settings/DismPP_EnableWindowsPhotoViewer
     tisKey: Settings/DismPP_EnableWindowsPhotoViewer
     name: 启用经典 Windows 照片查看器关联
@@ -621,7 +621,7 @@ tweaks:
   - id: enableDeveloperMode
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Settings/EnableDeveloperMode
     tisKey: Settings/EnableDeveloperMode
     name: 开启开发人员模式
@@ -632,7 +632,7 @@ tweaks:
   - id: disableOfflineFilesMenu
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_OfflineFiles
     tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_OfflineFiles
     name: 移除右键“始终脱机可用”菜单项
@@ -643,7 +643,7 @@ tweaks:
   - id: disableSharingMenu
     group: explorer
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_Sharing
     tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_Sharing
     name: 移除右键“授予访问权限”菜单项
@@ -761,7 +761,7 @@ tweaks:
   - id: msPinyinDefaultEng
     group: ime
     target: tis
-    layers: [tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: IME/DismPP_MSPinyin_DefaultEng
     tisKey: IME/DismPP_MSPinyin_DefaultEng
     name: 微软拼音默认英文输入状态
@@ -772,7 +772,7 @@ tweaks:
   - id: msPinyinAutoCorrection
     group: ime
     target: tis
-    layers: [tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: IME/MSPinyin_EnableAutoCorrection
     tisKey: IME/MSPinyin_EnableAutoCorrection
     name: 微软拼音开启自动纠错
@@ -783,7 +783,7 @@ tweaks:
   - id: msPinyinFuzzyInput
     group: ime
     target: tis
-    layers: [tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
     tisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
     name: 微软拼音开启模糊音
@@ -794,7 +794,7 @@ tweaks:
   - id: hideLangBarHelp
     group: ime
     target: tis
-    layers: [tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: IME/DismPP_HideHelpBtnOnLangBar
     tisKey: IME/DismPP_HideHelpBtnOnLangBar
     name: 隐藏语言栏帮助按钮
@@ -805,7 +805,7 @@ tweaks:
   - id: hideLangBarToTaskbar
     group: ime
     target: tis
-    layers: [tis]
+    layers: [offline_reg, desktop_ps1, tis]
     legacyTisKey: IME/DismPP_HideLangBarToTaskbar
     tisKey: IME/DismPP_HideLangBarToTaskbar
     name: 将语言栏停靠/隐藏到任务栏
@@ -818,7 +818,7 @@ tweaks:
   - id: wuAutoInstallMinor
     group: updates
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: WU/DismPP_AutoInstallMinorUpdates
     tisKey: WU/DismPP_AutoInstallMinorUpdates
     name: 自动安装无需重启的轻量更新
@@ -829,7 +829,7 @@ tweaks:
   - id: wuNoAutoRebootLoggedOn
     group: updates
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: WU/DismPP_NoAutoRebootWithLoggedOnUsers
     tisKey: WU/DismPP_NoAutoRebootWithLoggedOnUsers
     name: 有用户登录时更新挂起不自动强制重启
@@ -840,7 +840,7 @@ tweaks:
   - id: wuSkipMsrt
     group: updates
     target: tis
-    layers: [tis]
+    layers: [offline_reg, deploy_ps1, tis]
     legacyTisKey: WU/DontOfferThroughWUAU
     tisKey: WU/DontOfferThroughWUAU
     name: Windows Update 不推送恶意软件删除工具 (MSRT)

@@ -25,7 +25,7 @@ function Set-RegValue {
         [Parameter(Mandatory)][string]$Path,
         [Parameter(Mandatory)][string]$Name,
         [Parameter(Mandatory)][ValidateSet('DWord', 'String', 'ExpandString', 'MultiString', 'Binary')][string]$Type,
-        [Parameter(Mandatory)]$Value,
+        [Parameter(Mandatory)][AllowEmptyString()]$Value,
         [scriptblock]$LogWriter = $null
     )
     try {
@@ -52,6 +52,40 @@ function Set-RegValue {
         Write-CommonOptLog -Message "INFO: $Path\$Name protected online by Windows UCPD (already pre-applied offline)." -LogWriter $LogWriter
     } catch {
         Write-CommonOptLog -Message "WARN: Failed to set $Path\$Name -> $($_.Exception.Message)" -LogWriter $LogWriter
+    }
+}
+
+function Ensure-BlankShortcutIcon {
+    param(
+        [string]$TargetPath = (Join-Path $env:SystemRoot 'Blank.ico'),
+        [scriptblock]$LogWriter = $null
+    )
+    if (Test-Path -LiteralPath $TargetPath) { return }
+    try {
+        $parent = Split-Path -Parent $TargetPath
+        if ($parent -and -not (Test-Path -LiteralPath $parent)) {
+            New-Item -ItemType Directory -Path $parent -Force | Out-Null
+        }
+        # Valid 1,150-byte 16x16 32bpp RGBA fully transparent Windows ICO
+        $bytes = New-Object byte[] 1150
+        # ICONDIR (6 bytes): reserved=0, type=1, count=1
+        $bytes[2] = 1; $bytes[4] = 1
+        # ICONDIRENTRY (16 bytes): 16x16, 0 colors, reserved=0, planes=1, bpp=32, bytesInRes=1128, offset=22
+        $bytes[6] = 16; $bytes[7] = 16; $bytes[10] = 1; $bytes[12] = 32
+        [Array]::Copy([BitConverter]::GetBytes([uint32]1128), 0, $bytes, 14, 4)
+        [Array]::Copy([BitConverter]::GetBytes([uint32]22), 0, $bytes, 18, 4)
+        # BITMAPINFOHEADER (40 bytes): biSize=40, width=16, height=32 (XOR+AND), planes=1, bpp=32
+        [Array]::Copy([BitConverter]::GetBytes([uint32]40), 0, $bytes, 22, 4)
+        [Array]::Copy([BitConverter]::GetBytes([int32]16), 0, $bytes, 26, 4)
+        [Array]::Copy([BitConverter]::GetBytes([int32]32), 0, $bytes, 30, 4)
+        [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $bytes, 34, 2)
+        [Array]::Copy([BitConverter]::GetBytes([uint16]32), 0, $bytes, 36, 2)
+        # XOR mask [62..1085] stays 0x00 (alpha=0); AND mask [1086..1149] = 0xFF (transparent)
+        for ($i = 1086; $i -lt 1150; $i++) { $bytes[$i] = 0xFF }
+        [System.IO.File]::WriteAllBytes($TargetPath, $bytes)
+        Write-CommonOptLog -Message "Wrote transparent shortcut mask icon -> $TargetPath" -LogWriter $LogWriter
+    } catch {
+        Write-CommonOptLog -Message "WARN: Failed writing $TargetPath -> $($_.Exception.Message)" -LogWriter $LogWriter
     }
 }
 
