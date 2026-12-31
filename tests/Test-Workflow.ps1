@@ -144,9 +144,10 @@ Assert-True ($codenameHits.Count -eq 0) 'Zero Owari/Oat legacy codenames across 
 
 # 4. Runtime directory, WSHub, built-in profiles & original ESD integrity
 Write-Host "`n[4] Runtime Directory, WSHub, Profiles & Source ESD Audit" -ForegroundColor Yellow
-foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\WindsysTakeover.exe', 'wtdr\Wallpaper.jpg', 'tis\tis.exe', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
+foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\WindsysTakeover.exe', 'wtdr\Wallpaper.jpg', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
     Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot "runtime\$req")) "runtime\$req exists"
 }
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'runtime\tis\tis.exe'))) 'Legacy runtime\tis\tis.exe retired cleanly (Phase 3 M3)'
 $takeoverExe = Join-Path $RepoRoot 'runtime\wtdr\WindsysTakeover.exe'
 if (Test-Path -LiteralPath $takeoverExe) {
     $tkLen = (Get-Item -LiteralPath $takeoverExe).Length
@@ -508,17 +509,33 @@ foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disab
 Assert-True $eeaLinkedOk 'All 6 EEA-related tweaks belong to group eea_benefits in catalog'
 Assert-True ($eeaRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
 
-# Phase 3 M2 native primary path cutover regression checks
+# Phase 3 M2/M3 native primary path & TIS retirement regression checks
 $m1CommonTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Common-OptLib.ps1') -Raw -Encoding UTF8
 $m1DeployTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1') -Raw -Encoding UTF8
 $m1DeskTxt   = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1') -Raw -Encoding UTF8
 $m1CatTxt    = Get-Content -LiteralPath (Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml') -Raw -Encoding UTF8
 $pipelineTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\src\wim_engine\pipeline.rs') -Raw -Encoding UTF8
+$depPolTxt   = Get-Content -LiteralPath (Join-Path $RepoRoot 'crates\windsys-deploy\src\policy.rs') -Raw -Encoding UTF8
+$depMainTxt  = Get-Content -LiteralPath (Join-Path $RepoRoot 'crates\windsys-deploy\src\main.rs') -Raw -Encoding UTF8
 Assert-True ($m1CommonTxt -match '\[AllowEmptyString\(\)\]' -and $m1CommonTxt -match 'function Ensure-BlankShortcutIcon') 'Common-OptLib.ps1 supports empty REG_SZ and Ensure-BlankShortcutIcon'
 Assert-True ($m1DeployTxt -match 'Shell Extensions\\Blocked' -and $m1DeployTxt -match 'HideRecentlyAddedApps' -and $m1DeployTxt -match 'AllowDevelopmentWithoutDevLicense' -and $m1DeployTxt -match 'DontOfferThroughWUAU' -and $m1DeployTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)') 'Apply-DeployOpt.ps1 covers native TIS rules and OOSU10 restore branches'
 Assert-True ($m1DeskTxt -match 'ShowRecent' -and $m1DeskTxt -match 'ShowFrequent' -and $m1DeskTxt -match 'LaunchTo' -and $m1DeskTxt -match 'Default Mode' -and $m1DeskTxt -match 'ShowStatus' -and $m1DeskTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)' -and $m1DeskTxt -match 'function Invoke-DesktopOOSU10') 'Apply-DesktopOpt.ps1 covers native TIS rules, OOSU10 restore branches, and Invoke-DesktopOOSU10'
-Assert-True ($m1CatTxt -notmatch '(?m)^\s*target:\s*tis\s*$' -and $m1CatTxt -notmatch '(?m)^\s*layers:\s*\[[^\]]*\btis\b[^\]]*\]') 'tweaks-catalog.yaml has zero tis targets or tis layers (M2 native primary)'
+Assert-True ($m1CatTxt -notmatch '(?m)^\s*target:\s*tis\s*$' -and $m1CatTxt -notmatch '(?m)^\s*layers:\s*\[[^\]]*\btis\b[^\]]*\]' -and $m1CatTxt -notmatch '(?m)^\s*tisKey:\s*' -and $m1CatTxt -match '(?m)^\s*legacyTisKey:\s*') 'tweaks-catalog.yaml retired target/layers/tisKey while keeping legacyTisKey (M3)'
 Assert-True ($pipelineTxt -notmatch 'Windsys_Setup\\tis') 'wim_engine pipeline does not inject Windsys_Setup\tis'
+Assert-True ($depPolTxt -notmatch 'tis\.exe' -and $depMainTxt -notmatch 'tis\.exe') 'windsys-deploy removed legacy tis.exe process guard (M3)'
+if ($cliExe) {
+    $tmpTisIni = Join-Path $env:TEMP "ws_tis_smoke_$PID.ini"
+    try {
+        [System.IO.File]::WriteAllText($tmpTisIni, "[Optimize/DeleteScheduledDefrag]`r`napply=1`r`n[IE/SetStartPageBlank]`r`napply=1`r`n[Shell/Explorer/DismPP_OpenExplorerShowThisPC]`r`napply=1`r`n", [System.Text.Encoding]::UTF8)
+        $tisRepRaw = & $cliExe --repo-root $RepoRoot import tis-ini --source $tmpTisIni --json
+        $tisRep = ($tisRepRaw | Select-Object -Last 1) | ConvertFrom-Json
+        $blkDefrag = @($tisRep.blocked | Where-Object { $_.tisKey -eq 'Optimize/DeleteScheduledDefrag' -and $_.category -eq 'unsafe' })
+        $blkIe = @($tisRep.blocked | Where-Object { $_.tisKey -eq 'IE/SetStartPageBlank' -and $_.category -eq 'obsolete' })
+        Assert-True ($blkDefrag.Count -eq 1 -and $blkIe.Count -eq 1 -and $tisRep.profilePatch.securityAndTweaks.openExplorerThisPC -eq $true) 'windsys-cli import tis-ini blocks unsafe/obsolete rules and maps safe keys'
+    } finally {
+        Remove-Item -LiteralPath $tmpTisIni -Force -ErrorAction SilentlyContinue
+    }
+}
 
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow

@@ -59,7 +59,7 @@
 | **核心引擎** | `WorkFlow` + `WimFlow`（未完整开源） | 原生 **Rust** 核心库、CLI 与无黑框接管守护（`crates/windsys-core` + `windsys-cli.exe` + `WindsysTakeover.exe`） |
 | **可视化配置** | 手改配置文件与 `WTDR.Pack` | **Windsys Studio**（Tauri v2 + React 19，6 步流水线 + 实时检查器） |
 | **UWP 策略** | 静态移除低使用率 UWP 列表 | **反向差集（勾选 = 保留）** + 免管理员零挂载扫描，未知新系统应用默认保留 |
-| **优化透明化** | `TIS` 开源规则 + 部分旧批处理/工具 | `TIS` 黑名单强制守卫 + 全透明 PowerShell `deploy/*.ps1`（零 `.vbs`） |
+| **优化透明化** | `TIS` 开源规则 + 部分旧批处理/工具 | 100% 原生 Rust 离线注册表 + 全透明 PowerShell `deploy/*.ps1`（`tis.exe` 已退役，提供只读 `import tis-ini` 迁移分析，零 `.vbs`） |
 | **运行库与软件** | VC++ 全家桶、DirectX 9、Honeyview、Firefox、VLC 等 | 默认仅装现代 VC++ v14（`/ai9 /gm2`）、7-Zip、OpenHashTab、ImageGlass；Chrome / PotPlayer / DirectX 9 按需勾选 |
 | **过时提示与助手** | 闭源 `OutDate.exe` + 140 MB Electron `WSHub.exe` | 零依赖开源 `Show-OutDateWarning.ps1` + **4.00 MB Tauri v2 `WSHub.exe`** |
 | **系统安全底线** | Defender 默认临时禁用；保留 UAC 与 WU | Defender **默认开启**、防火墙仅关配置档（保留 `mpssvc`）、保留 SSD TRIM、禁 BitLocker 自动加密、纯注册表欧盟/EEA 区域可选 |
@@ -215,7 +215,7 @@ sudo .\windsys-cli.exe test-elevated
 
 - **核心引擎**：Rust（`tokio`、`reqwest` + Windows SChannel、`quick-xml`、`serde_yaml_ng`、`windows-sys`、`windows` COM）
 - **桌面端**：Tauri v2 · React 19 · TypeScript · Tailwind CSS v4 · Radix UI · Lucide（无外链 CDN，严格离线 CSP）
-- **目标系统层**：透明可读的 PowerShell 脚本（`deploy/*.ps1`）+ `WTDR` + `TIS`
+- **目标系统层**：100% 原生 Rust 离线注册表 + 透明可读 PowerShell 脚本（`deploy/*.ps1`）+ `WTDR`（`tis.exe` 已退役）
 
 | 模块路径 | 职责说明 | 文档 |
 | :--- | :--- | :--- |

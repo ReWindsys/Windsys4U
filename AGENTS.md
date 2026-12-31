@@ -6,12 +6,12 @@
 - `Build.ps1`：主构建入口（委托 `windsys-cli.exe build` 的薄 PowerShell 包装器，支持 `-IsoPath` / `-MountedDrive` / `-WimPath` / `-DryRun` / `-AutoElevate`）。
 - `Update-Packs.ps1`：下载/打包入口（委托 `windsys-cli.exe update` 的薄 PowerShell 包装器，支持 `-SkipDownload` 离线重打包）。
 - `crates/windsys-core/`：核心原生 Rust 引擎（包含 `schema.rs` 公共契约模块、编码/模板、工具探测、配置分支、Appx 反向差集、WIM XML 解析、零挂载扫描器、离线注册表、WTDR.Pack/工具箱构建与 `WindsysTools+` 状态探测、三合一与 `WTDR.Pack`/脚本导入、自动代理探测与解析、`pack_manager/` 子模块化的并发更新与替换引擎、`wim_engine/` 子模块化的 DISM `0xC1420117` 自动恢复校验 + 6 阶段构建管道 + 提权自检，以及双单向命名管道 IPC）。
-- `crates/windsys-cli/`：原生命令行入口 `windsys-cli.exe`（`build` / `scan` / `check-updates` / `update` / `replace-pack` / `replace-toolbox` / `import` / `tools` / `tools-plus-manifest` / `test-elevated`）。
+- `crates/windsys-cli/`：原生命令行入口 `windsys-cli.exe`（`build` / `scan` / `check-updates` / `update` / `replace-pack` / `replace-toolbox` / `import` [含只读旧版 `tis-ini` 迁移分析] / `tools` / `tools-plus-manifest` / `test-elevated`）。
 - `crates/windsys-deploy/`：原生 Win32 GUI 接管守护 `windsys-takeover`（输出同步至 `runtime/wtdr/WindsysTakeover.exe`，不参与 `Set-AppVersion.ps1` 同步版本号滚动，也不对外输出版本号）。
 - `deploy/`：永久保留并注入目标系统的 PowerShell 部署与桌面优化脚本（含共享辅助库 `Common-OptLib.ps1`、`Apply-DeployOpt.ps1`、`Apply-DesktopOpt.ps1`、`Show-OutDateWarning.ps1`，由 `MODERNOPT_DEPLOY_SCRIPTS` 白名单控制注入）。
 - `catalog/`：单一数据源 YAML 目录（`appx` / `options-help` / `tweaks` / `packs` / `toolbox`）。
 - `profiles/`：声明式构建预设 YAML（`pro-standard.yaml`、`pro-ltsc-like.yaml`）。
-- `runtime/`：Git 跟踪的核心运行二进制（单文件 < 5 MB，总计约 12.18 MB，含 `runtime/wshub/` 与 `runtime/wtdr/WindsysTakeover.exe`）。
+- `runtime/`：Git 跟踪的核心运行二进制（单文件 < 5 MB，总计约 11.6 MB，含 `runtime/wshub/` 与 `runtime/wtdr/WindsysTakeover.exe`；`runtime/tis/tis.exe` 已于 Phase 3 M3 彻底退役）。
 - Release 开箱即用分发布局：根目录放置 `Windsys Studio.exe` 与 `windsys-cli.exe`（MSVC 静态 Release 无需 `WebView2Loader.dll`，本地 MinGW GNU 产物随附该 DLL；均本地忽略不入 Git 源码树），`WSHub.exe` 位于 `runtime/wshub/`（MSVC 静态构建无需 `WebView2Loader.dll`，本地 MinGW GNU 产物附带）；`assets/` 仅跟踪约 5.84 MB 必需 ESD 提取基础资产（已移除 `Win32Calc_X64_Pack.7z` 跟踪）。
 - `scripts/`：启动、工具链安装、同步版本号（仅 Studio / CLI / Core）、自包含资产迁移与提权管道验证脚本。
 - `tests/`：非管理员双引擎（PS 5.1 / PS 7）回归测试 + Rust 工作区与 Studio 单测调用。
@@ -21,7 +21,7 @@
 
 ## 强制编码规范（字节级）
 - 所有 `.ps1` 文件：**必须 UTF-8 with BOM**（Windows PowerShell 5.1 中文解析硬要求）。
-- 生成的 `WTDR_Config.ini`、`WTDR_SysOpt.ini`、`tis\config.ini`、`Windsys.ini`、`unattend.xml`、`.yaml`、`.json`、`.md`：**UTF-8 without BOM**。
+- 生成的 `WTDR_Config.ini`、`WTDR_SysOpt.ini`、`Windsys.ini`、`unattend.xml`、`.yaml`、`.json`、`.md`：**UTF-8 without BOM**。
 - `Pack_Config.ini`、`@@Pack@@\Config.ini` 与包内 `install*.cmd`：**GBK（CP936）+ CRLF**。
 
 ## 不可破坏的安全与质量不变量
@@ -44,3 +44,4 @@
 - 修改 `crates/windsys-core/src/offline_reg.rs`、`wim_engine/`、`ipc.rs` 或提权相关逻辑后，可通过 Windows 11 原生 `sudo` 运行真实提权管道测试（会触发桌面 UAC 确认）：
   - `sudo .\target\release\windsys-cli.exe test-elevated`（或 `sudo powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test-ElevatedPipeline.ps1`）
 - 修改 `apps/windsys-studio/` 或 `apps/wshub/` 前端时，必须先查阅并使用 **Modern Web Guidance** 规范，再执行 `npm run build`、`npx tauri build --no-bundle` 并对实机窗口截图进行视觉检查。
+- 涉及目标系统部署链、离线注册表策略或 Win11 新版本发布前验收时，按 [`docs/VM_E2E_VERIFICATION_GUIDE.md`](docs/VM_E2E_VERIFICATION_GUIDE.md) 执行 VirtualBox 5 阶段全自动端到端实测验收（`Admin`、`NewAccount`、`OSUpdate` 与只读 Hive 审计）。

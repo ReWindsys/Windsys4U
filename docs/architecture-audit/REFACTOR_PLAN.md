@@ -1,6 +1,6 @@
 # REFACTOR_PLAN — 建议的重构路线与实施门禁
 
-> **当前阶段状态**：Phase 1 架构基线已落盘于 `dev` 分支。**在项目负责人明确下达 Phase 2A 执行指令前，不进行任何代码修改。**
+> **当前阶段状态**：**Phase 2A–2C 与 Phase 3 M1–M3 均已在 `dev` 分支完成并通过验证（含 Win11 26H2 `26300.10253` 全自动 VM 端到端验收，`runtime/tis/tis.exe` 已正式退役）。** 实测验收复用方案见 `docs/VM_E2E_VERIFICATION_GUIDE.md`。
 
 ---
 

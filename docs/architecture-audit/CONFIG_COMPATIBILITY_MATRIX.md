@@ -1,6 +1,6 @@
 # CONFIG_COMPATIBILITY_MATRIX — Windsys4U 配置兼容性矩阵
 
-> **基线状态**：Phase 2A 专项基线文档（`dev` 分支）。
+> **基线状态**：Phase 2A 专项基线文档（`dev` 分支；Phase 2B–2C 与 Phase 3 M1–M3 已完成，`catalog/tweaks-catalog.yaml` 保留 `legacyTisKey` 与 `forcedDisabledTisKeys` 专供只读 `import_legacy_tis_ini` 使用，`tisKey`/`target: tis` 已退役）。
 > **编码规范**：UTF-8 without BOM。
 > **原则**：**Behavior Preservation First（行为保留优先）** —— 任何重构、强类型化或前端组件重组，都不得静默丢弃未知字段、UI 未展示字段或历史合法值。
 
