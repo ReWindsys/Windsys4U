@@ -14,7 +14,7 @@ Thank you for helping keep this Windows 11 offline image customization workflow 
 - `apps/wshub/` — Independent nested open-source Tauri v2 faithful WSHub replacement (~4 MB, zero VBS; static MSVC Release needs no `WebView2Loader.dll`, local MinGW GNU builds ship it).
 
 ## Git Workflow & Optional Hooks
-See [docs/GIT_WORKFLOW_AND_RELEASE_GUIDE.md](docs/GIT_WORKFLOW_AND_RELEASE_GUIDE.md) for branch strategy, Conventional Commits, immutable CalVer tag releases, and GitHub Ruleset guidance.
+See [docs/guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md](docs/guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md) for branch strategy, Conventional Commits, immutable CalVer tag releases, and GitHub Ruleset guidance.
 
 Enable optional local hooks (`.githooks/pre-commit` and `.githooks/commit-msg`):
 ```powershell

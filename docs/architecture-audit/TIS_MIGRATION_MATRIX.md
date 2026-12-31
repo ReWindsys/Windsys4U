@@ -1,6 +1,6 @@
 # TIS_MIGRATION_MATRIX — TIS 专项审计与全量 94 条规则迁移矩阵
 
-> **最新执行状态**：**已完成（Phase 3 M1–M3，含 Win11 26H2 `26300.10253` 全自动 VM 验收）** — `runtime/tis/tis.exe` 已正式退役，`windsys-deploy` 进程守卫与 `render_tis_config` 已清理，只读旧版导入器 `importer::import_legacy_tis_ini`（`windsys-cli import tis-ini`）已上线。详见 `docs/VM_E2E_VERIFICATION_GUIDE.md`。
+> **最新执行状态**：**已完成（Phase 3 M1–M3，含 Win11 26H2 `26300.10253` 全自动 VM 验收）** — `runtime/tis/tis.exe` 已正式退役，`windsys-deploy` 进程守卫与 `render_tis_config` 已清理，只读旧版导入器 `importer::import_legacy_tis_ini`（`windsys-cli import tis-ini`）已上线。详见 `docs/guides/VM_E2E_VERIFICATION_GUIDE.md`。
 > **历史基线**：Phase 1 只读审计基线（`dev` 分支，源提交 `8db23ad`）。
 > **取证方式**：严格只读检查工作区源码、PE 静态元数据/节区/Authenticode/Manifest/SHA-256、Git 历史（`2f15e38`、`e220c3b`）以及 `runtime/tis/tis.exe` 精确对应的 GPLv3 上游源码（`whatk233/tis` commit `9eb3072913a22d9f2a493896f9213ddb11c4f408`，内置 **94** 条规则）。**全程未执行 `tis.exe` 或任何修改宿主机的二进制。**
 > **安全原则**：任何 TIS 规则不得未经审查覆盖现有安全守卫（SSD TRIM、`BootExecute`、`mpssvc`、Defender 基线、纯注册表欧盟 DMA、无 `/aiR`、零 `.vbs`）。

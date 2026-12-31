@@ -219,16 +219,17 @@ sudo .\windsys-cli.exe test-elevated
 
 | 模块路径 | 职责说明 | 文档 |
 | :--- | :--- | :--- |
-| `crates/` | 原生 Rust 核心库 `windsys-core`（16 模块）、命令行入口 `windsys-cli` 与接管守护 `windsys-deploy` | [README](crates/README.md) · [AGENTS](crates/AGENTS.md) |
+| `crates/` | 原生 Rust 核心库 `windsys-core`（17 模块）、命令行入口 `windsys-cli` 与接管守护 `windsys-deploy` | [README](crates/README.md) · [AGENTS](crates/AGENTS.md) |
 | `apps/windsys-studio/` | **子项目 #1**：Tauri v2 桌面配置器（6 步流水线 + 更新中心 + 自动代理 + 缺失补充包检测） | [README](apps/windsys-studio/README.md) · [AGENTS](apps/windsys-studio/AGENTS.md) |
 | `apps/wshub/` | **子项目 #2**：Tauri v2 忠实复刻版 `WSHub.exe`（约 4.04 MB，零 VBS，部署期原生 Win32 + GDI+） | [README](apps/wshub/README.md) · [AGENTS](apps/wshub/AGENTS.md) |
 | `deploy/` | 永久注入目标系统的部署/桌面优化脚本与开源 `Show-OutDateWarning.ps1` | [README](deploy/README.md) · [AGENTS](deploy/AGENTS.md) |
 | `catalog/` | 单一数据源元数据目录（5 份 YAML：`appx` / `options-help` / `tweaks` / `packs` / `toolbox`） | [README](catalog/README.md) · [AGENTS](catalog/AGENTS.md) |
 | `profiles/` | 只读内置预设（`pro-standard`、`pro-ltsc-like`）与本地分支说明 | [README](profiles/README.md) · [AGENTS](profiles/AGENTS.md) |
-| `runtime/` | Git 跟踪的轻量核心运行组件（共约 `12.18 MB`，最大单文件 `4.04 MB`，含 `WindsysTakeover.exe`） | [README](runtime/README.md) · [AGENTS](runtime/AGENTS.md) |
+| `runtime/` | Git 跟踪的轻量第三方运行组件（共约 `7.19 MB`，最大单文件 `1.86 MB`；自研 `WSHub.exe` 与 `WindsysTakeover.exe` 由源码构建不入 Git） | [README](runtime/README.md) · [AGENTS](runtime/AGENTS.md) |
+| `assets/` | 基础驱动/软件包/Legacy 资产（Git 跟踪约 `5.84 MB`）与本地下载缓存/自定义导入目录 | [README](assets/README.md) · [AGENTS](assets/AGENTS.md) |
 | `scripts/` | 启动、工具链安装、自包含 ESD 迁移、同步版本号、Release 附件打包与提权自测脚本 | [README](scripts/README.md) · [AGENTS](scripts/AGENTS.md) |
 | `tests/` | 非管理员双引擎（PS 5.1 / PS 7）回归测试套件 | [README](tests/README.md) · [AGENTS](tests/AGENTS.md) |
-| `docs/design/` | Windsys Studio UI/UX 设计归档与设计系统规范 | [README](docs/design/README.md) |
+| `docs/` | 项目文档总导航（操作指南、UI/UX 设计规范、架构审计基线与预览图） | [README](docs/README.md) · [设计归档](docs/design/README.md) |
 | `.github/` | GitHub Actions CI/CD（[ci.yml](.github/workflows/ci.yml) / [release.yml](.github/workflows/release.yml)）与 Issue/PR 模板 | [WORKFLOWS](.github/WORKFLOWS.md) · [AGENTS](.github/AGENTS.md) |
 
 ---
@@ -253,7 +254,7 @@ sudo .\windsys-cli.exe test-elevated
 <summary><strong>Q3：为什么仓库里没有直接提交 `WindsysTool` 整包、Chrome 或旧版便携工具箱？</strong></summary>
 
 GitHub 对单文件设有 `100 MB` 硬上限（`WindsysTool_Custom_X64_Pack.7z` 约 `237 MB`、`Chrome_Standalone_X64_Pack.7z` 约 `159 MB`）。因此：
-- Git 源码树仅跟踪体积小且必需的基础资产（`runtime/` 约 `12.18 MB` + `assets/` 下约 `5.84 MB` 的 `Notepad_Open`、`UserDirChanger`、`Intel_RST_VMD_Legacy`、`DriveLetterNote.exe`、`DnsClear.bat`）；含微软版权文件的 `Win32Calc_X64_Pack.7z` 不入 Git 源码树；
+- Git 源码树仅跟踪体积小且必需的基础资产（`runtime/` 第三方轻量组件约 `7.19 MB` + `assets/` 下约 `5.84 MB` 的 `Notepad_Open`、`UserDirChanger`、`Intel_RST_VMD_Legacy`、`DriveLetterNote.exe`、`DnsClear.bat`）；本仓自研 `WSHub.exe` / `WindsysTakeover.exe` 由源码构建，含微软版权文件的 `Win32Calc_X64_Pack.7z` 不入 Git 源码树；
 - [`scripts/Pack-WindsysToolsPlus.ps1`](scripts/Pack-WindsysToolsPlus.ps1) 会将无法自动在线获取的离线工具、防抓取组件、Legacy 工具包以及 `DirectX 9` / `Win32Calc` 统一打包为 **`WindsysTools+`** `.zip` 补充包（默认包含全部 24 项本地离线工具，也可加 `-OfflineOnly` 仅打包 `esd_legacy` / `scrapeOnly: true` 条目）；解压到核心包根目录即可直接补全。
 
 </details>

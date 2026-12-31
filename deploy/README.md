@@ -6,6 +6,7 @@
 
 | 文件 | 执行时机 / 权限 | 职责 |
 | :--- | :--- | :--- |
+| `Common-OptLib.ps1` | 被 `Apply-DeployOpt.ps1` 与 `Apply-DesktopOpt.ps1` 点源引入 | 跨部署/桌面期复用的共享辅助库（注册表读写与空 `REG_SZ` 支持、30 国欧盟 DMA `GeoID` 映射、智能电源计划、`EdgeWebView2` 完好性校验与空白快捷方式图标生成） |
 | `Apply-DeployOpt.ps1` | `[DeployOK]` / `[OSUpdate]`（`SYSTEM`，单次执行） | 读取 `config.json`，应用 `BypassNRO`、BitLocker 自动加密禁用、不支持硬件水印（`.DEFAULT` `SV2=0`）、原生 `sudo`、欧盟 `DeviceRegion`、防火墙配置档（保 `mpssvc`）、SmartScreen、Defender、遥测与安全计划任务、Copilot/Recall/Widgets 策略、KB5028723 弹窗抑制、类 LTSC `TargetReleaseVersion`、可选 `OOSU10++` |
 | `Apply-DesktopOpt.ps1` | `[FirstDesktop]` / `[OSUpdate]`（当前登录用户） | 智能电源计划（S3 台式机启卓越性能，S0ix/电池/AMD 双 CCD X3D 保持平衡）、当前用户硬件水印 `SV2=0`、禁用开机延迟、关闭广告与反馈弹窗、资源管理器/任务栏/经典右键菜单、欧盟区域复写与可选安全卸载 Edge（严格保留 `EdgeWebView2`） |
 | `Show-OutDateWarning.ps1` | `[ReadyDeploy]` / Studio 实时预览 | 零依赖开源 `System.Windows.Forms` 镜像时效提醒窗（替代旧闭源 `OutDate.exe`），支持按构建后天数或指定日期触发及自定义标题/正文/链接/倒计时 |
