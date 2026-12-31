@@ -2,6 +2,8 @@ import { useStudio } from '../../store/studioStore';
 import { validateTargetReleaseVersion } from '../../lib/validation';
 import type { ProfileData } from '../../types';
 import {
+  AlertBanner,
+  Button,
   FormField,
   HelpTip,
   Input,
@@ -25,9 +27,37 @@ export function ModernOptionsTabPanel({ profileData: p }: ModernOptionsTabPanelP
     p.likeLtsc.pauseFeatureUpdates,
     p.likeLtsc.targetReleaseVersion || ''
   );
+  const disableRecallPolicy =
+    p.securityAndTweaks.disableRecall !== undefined
+      ? Boolean(p.securityAndTweaks.disableRecall)
+      : true;
+  const recallMismatch = Boolean(p.features.removeRecall) !== disableRecallPolicy;
 
   return (
     <TabsContent value="modern" className="animate-view-enter mx-auto flex max-w-[920px] flex-col gap-4 focus:outline-none">
+      {recallMismatch && (
+        <AlertBanner
+          tone="info"
+          title="Recall 两处设置不一致："
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                const target = Boolean(p.features.removeRecall);
+                s.mutateProfile((d) => {
+                  d.securityAndTweaks.disableRecall = target;
+                });
+                s.notify(`已同步策略项 disableRecall 为${target ? '开启' : '关闭'}`, 'success');
+              }}
+            >
+              一键同步策略项
+            </Button>
+          }
+        >
+          当前「离线禁用 Recall 可选特性」为{p.features.removeRecall ? '开启' : '关闭'}，而「安全、隐私与调优」中的 WindowsAI 策略 <code>disableRecall</code> 为{disableRecallPolicy ? '开启' : '关闭'}。
+        </AlertBanner>
+      )}
       <section className="rounded-[8px] border border-border bg-surface p-4">
         <h2 className="mb-3 text-[13.5px] font-semibold text-fg">现代特性与版本策略</h2>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

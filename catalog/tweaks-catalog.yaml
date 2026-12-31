@@ -138,7 +138,7 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     name: 禁用 Windows Recall (回顾)
-    description: 离线禁用 Recall 可选功能并通过策略禁止 AI 屏幕数据分析。
+    description: 通过 WindowsAI 组策略禁止 AI 屏幕数据分析与 Recall 启用（DISM 可选特性需在「现代特性与硬件绕过」中单独禁用）。
     detail:
       what: 同时写入 WindowsAI 组策略 DisableAIDataAnalysis=1 与 AllowRecallEnablement=0，阻止 Recall 对屏幕内容做 AI 快照索引。
       recommended: 强烈建议开启。
@@ -166,7 +166,7 @@ tweaks:
     detail:
       what: 预先写入 PDEShown=2（CloudExperienceHost\Intent\PersonalDataExport）与 PersonalDataExportedNoticeShown=1，抑制 KB5028723 补丁引入的数据跨境合规弹窗。
       recommended: 中国大陆用户建议开启。
-      notes: 仅屏蔽一次性提示，不改变任何账号同步或隐私设置。
+      notes: 仅屏蔽一次性提示，并同时写入 HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE\DisableVoice=1（禁用 OOBE 语音引导），不改变任何账号同步或隐私设置。
     risk: safe
     type: bool
     defaultValue: true

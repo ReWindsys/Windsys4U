@@ -5,6 +5,7 @@ import { useStudio } from '../../store/studioStore';
 import { expandDateTemplate, normalizeOutDateConfig, validateHostname } from '../../lib/validation';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import {
+  AlertBanner,
   Badge,
   Button,
   Checkbox,
@@ -596,6 +597,11 @@ export function DeployStep() {
                     onBrowse={pickWallpaper}
                   />
                 </FormField>
+                {p.deployUi.uacLevel === 1 && Boolean(p.securityAndTweaks.filterAdminToken ?? true) && (
+                  <AlertBanner tone="info" title="跨页关联提示：" className="sm:col-span-2">
+                    当前 UAC 等级设为 <code>1（关闭 / EnableLUA=0）</code>，这会使第 3 步中「为内置 Administrator 启用管理员批准模式 (<code>filterAdminToken=1</code>)」失效，部分现代应用与商店可能无法在内置 Administrator 下启动。
+                  </AlertBanner>
+                )}
               </div>
             </section>
           </TabsContent>

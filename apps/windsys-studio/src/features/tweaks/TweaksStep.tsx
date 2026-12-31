@@ -17,6 +17,7 @@ import type { TweakItem } from '../../types';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import { InspectorPanel } from '../../components/shell/InspectorPanel';
 import {
+  AlertBanner,
   Badge,
   Button,
   CollapsibleGroup,
@@ -205,9 +206,7 @@ export function TweaksStep() {
 
           <EeaRegionTabPanel
             profileData={p}
-            tweaks={tweaks}
             activeEeaCountries={activeEeaCountries}
-            activeEeaLinkedIds={activeEeaLinkedIds}
             onJumpToEeaBenefits={() => {
               setSearch('');
               setOpenGroups((prev) => ({ ...prev, eea_benefits: true }));
@@ -237,6 +236,58 @@ export function TweaksStep() {
                 className="w-[220px] shrink-0"
               />
             </div>
+
+            {(() => {
+              const recallPolicy =
+                st.disableRecall !== undefined ? Boolean(st.disableRecall) : true;
+              const recallMismatch = Boolean(p.features.removeRecall) !== recallPolicy;
+              const keepList = p.appx.keepList || [];
+              const widgetsUnblockedButRemoved =
+                p.appx.mode === 'keep_selected' &&
+                st.disableWidgetsPolicy === false &&
+                !keepList.includes('MicrosoftWindows.Client.WebExperience');
+              const copilotUnblockedButRemoved =
+                p.appx.mode === 'keep_selected' &&
+                st.disableCopilot === false &&
+                !keepList.includes('Microsoft.Copilot');
+              if (!recallMismatch && !widgetsUnblockedButRemoved && !copilotUnblockedButRemoved) {
+                return null;
+              }
+              return (
+                <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-subtle/50 px-3.5 py-2">
+                  {recallMismatch && (
+                    <AlertBanner
+                      tone="info"
+                      title="Recall 设置不一致："
+                      action={
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => {
+                            const target = recallPolicy;
+                            s.mutateProfile((d) => {
+                              d.features.removeRecall = target;
+                            });
+                            s.notify(`已同步 DISM 可选特性 removeRecall 为${target ? '开启' : '关闭'}`, 'success');
+                          }}
+                        >
+                          同步可选特性
+                        </Button>
+                      }
+                    >
+                      策略项 <code>disableRecall</code> 为{recallPolicy ? '开启' : '关闭'}，而「现代特性与硬件绕过」中的 DISM 可选特性为{p.features.removeRecall ? '开启' : '关闭'}。
+                    </AlertBanner>
+                  )}
+                  {(widgetsUnblockedButRemoved || copilotUnblockedButRemoved) && (
+                    <AlertBanner tone="info" title="跨步骤提示：">
+                      {widgetsUnblockedButRemoved && '已关闭「禁用小组件策略」，但第 4 步保留列表未包含 WebExperience（小组件包）。'}
+                      {widgetsUnblockedButRemoved && copilotUnblockedButRemoved && ' '}
+                      {copilotUnblockedButRemoved && '已关闭「禁用 Copilot 策略」，但第 4 步保留列表未包含 Copilot 应用包。'}
+                    </AlertBanner>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
               {flatFiltered.length === 0 ? (
