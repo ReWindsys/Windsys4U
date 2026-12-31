@@ -101,8 +101,6 @@ export const EEA_AUTO_BENEFITS: readonly EeaBenefitItem[] = [
   },
 ];
 
-export const preEeaTweaksCache = new Map<string, Record<string, boolean>>();
-
 export function formatEnumOption(tweakId: string, opt: string): string {
   return ENUM_OPTION_LABELS[tweakId]?.[opt] || opt;
 }

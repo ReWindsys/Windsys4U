@@ -490,10 +490,6 @@ export function mergeProfileWithDefaults(
     opts?.eeaCountries && opts.eeaCountries.length > 0
       ? new Set(opts.eeaCountries.map((c) => c.code.toUpperCase()))
       : EEA_COUNTRY_CODES;
-  const activeEeaLinkedIds =
-    opts?.eeaLinkedTweakIds && opts.eeaLinkedTweakIds.length > 0
-      ? opts.eeaLinkedTweakIds
-      : EEA_LINKED_TWEAK_IDS;
   const rawEea = pickObj(base.eeaRegion, raw.eeaRegion);
   const countryUpper = String(rawEea.country || 'IE').trim().toUpperCase();
   const normalizedCountry = activeEeaCodes.has(countryUpper) ? countryUpper : 'IE';
@@ -501,11 +497,6 @@ export function mergeProfileWithDefaults(
     base.securityAndTweaks as Record<string, boolean | string>,
     raw.securityAndTweaks
   );
-  if (rawEea.enabled) {
-    for (const id of activeEeaLinkedIds) {
-      mergedTweaks[id] = true;
-    }
-  }
 
   return {
     ...(raw as Record<string, unknown>),

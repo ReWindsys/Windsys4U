@@ -89,6 +89,31 @@ test('isSafeProfileName rejects traversal and Windows reserved names', () => {
   }
 });
 
+test('non-destructive EEA locking preserves underlying tweak values across reload and disable', () => {
+  const initial = mergeProfileWithDefaults({
+    eeaRegion: { enabled: true, country: 'DE', syncUserGeo: true, uninstallEdge: false },
+    securityAndTweaks: {
+      disableWindowsBackup: false,
+      disableScoobe: false,
+      disableLockScreenWidgets: true,
+    },
+  } as Partial<ProfileData>);
+  // Simulate restart/reload while EEA is enabled
+  const reloaded = mergeProfileWithDefaults(initial);
+  assert.equal(reloaded.eeaRegion.enabled, true);
+  assert.equal(reloaded.securityAndTweaks.disableWindowsBackup, false);
+  assert.equal(reloaded.securityAndTweaks.disableScoobe, false);
+  assert.equal(reloaded.securityAndTweaks.disableLockScreenWidgets, true);
+  // Disable EEA: original underlying values remain intact
+  const disabled = mergeProfileWithDefaults({
+    ...reloaded,
+    eeaRegion: { ...reloaded.eeaRegion, enabled: false },
+  });
+  assert.equal(disabled.securityAndTweaks.disableWindowsBackup, false);
+  assert.equal(disabled.securityAndTweaks.disableScoobe, false);
+  assert.equal(disabled.securityAndTweaks.disableLockScreenWidgets, true);
+});
+
 test('normalizeOutDateConfig supplies defaults and preserves unknown keys', () => {
   const raw = {
     mode: 'fixed_date' as const,
@@ -120,7 +145,8 @@ test('mergeProfileWithDefaults respects backend defaultProfile and EEA SSOT over
   ) as ProfileData & { futureFlag?: string };
   assert.equal(merged.meta.registeredOrganization, 'OrgFromRust');
   assert.equal(merged.eeaRegion.country, 'IE');
-  assert.equal(merged.securityAndTweaks.customLinked, true);
+  // Non-destructive EEA locking: underlying user tweak value is preserved when EEA is enabled
+  assert.equal(merged.securityAndTweaks.customLinked, false);
   assert.equal(merged.futureFlag, 'stay');
 });
 
@@ -195,8 +221,9 @@ test('mergeProfileWithDefaults aligns with pro-standard.yaml and preserves unkno
   assert.equal(m.meta.futureMeta, 'yes');
   assert.equal(m.appx.strict, true);
   assert.equal(m.eeaRegion.country, 'SE');
+  // Non-destructive EEA locking: mergeProfileWithDefaults does NOT overwrite underlying tweak values
   for (const id of EEA_LINKED_TWEAK_IDS) {
-    assert.equal(m.securityAndTweaks[id], true);
+    assert.equal(m.securityAndTweaks[id], undefined);
   }
   assert.equal(m.deployUi.wtdrTakeover, false);
   assert.equal(m.deployUi.hostname.futureHostKey, true);

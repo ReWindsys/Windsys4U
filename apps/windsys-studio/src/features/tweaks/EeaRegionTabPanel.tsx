@@ -2,7 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { cn } from '../../lib/utils';
 import { formatEeaCountryLabel, type EeaCountryMeta } from '../../lib/validation';
-import type { ProfileData, TweakItem } from '../../types';
+import type { ProfileData } from '../../types';
 import {
   AlertBanner,
   Badge,
@@ -20,21 +20,17 @@ import {
   Switch,
   TabsContent,
 } from '../../components/ui';
-import { EEA_AUTO_BENEFITS, preEeaTweaksCache } from './tweaksConstants';
+import { EEA_AUTO_BENEFITS } from './tweaksConstants';
 
 interface EeaRegionTabPanelProps {
   profileData: ProfileData;
-  tweaks: TweakItem[];
   activeEeaCountries: readonly EeaCountryMeta[];
-  activeEeaLinkedIds: readonly string[];
   onJumpToEeaBenefits: () => void;
 }
 
 export function EeaRegionTabPanel({
   profileData: p,
-  tweaks,
   activeEeaCountries,
-  activeEeaLinkedIds,
   onJumpToEeaBenefits,
 }: EeaRegionTabPanelProps) {
   const s = useStudio();
@@ -83,35 +79,9 @@ export function EeaRegionTabPanel({
           <Switch
             checked={p.eeaRegion.enabled}
             onCheckedChange={(v) => {
-              const cacheKey = s.profileName;
-              if (v) {
-                const snap: Record<string, boolean> = {};
-                for (const id of activeEeaLinkedIds) {
-                  const meta = tweaks.find((item) => item.id === id);
-                  snap[id] =
-                    p.securityAndTweaks[id] !== undefined
-                      ? Boolean(p.securityAndTweaks[id])
-                      : Boolean(meta?.defaultValue);
-                }
-                preEeaTweaksCache.set(cacheKey, snap);
-                s.mutateProfile((d) => {
-                  d.eeaRegion.enabled = true;
-                  for (const id of activeEeaLinkedIds) {
-                    d.securityAndTweaks[id] = true;
-                  }
-                });
-              } else {
-                const snap = preEeaTweaksCache.get(cacheKey);
-                preEeaTweaksCache.delete(cacheKey);
-                s.mutateProfile((d) => {
-                  d.eeaRegion.enabled = false;
-                  if (snap) {
-                    for (const id of activeEeaLinkedIds) {
-                      d.securityAndTweaks[id] = snap[id];
-                    }
-                  }
-                });
-              }
+              s.mutateProfile((d) => {
+                d.eeaRegion.enabled = v;
+              });
             }}
           />
         </div>
