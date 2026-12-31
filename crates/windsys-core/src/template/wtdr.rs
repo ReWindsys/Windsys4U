@@ -62,6 +62,39 @@ fn normalize_pack_order_customize(raw: &str, field: &str) -> Result<&'static str
     }
 }
 
+fn has_any_enabled_pack(profile: &Value) -> bool {
+    let Some(packs_obj) = profile.get("packs").and_then(Value::as_object) else {
+        return true;
+    };
+    if let Some(custom) = packs_obj.get("customPacks").and_then(Value::as_array) {
+        for item in custom {
+            if let Some(s) = item.as_str() {
+                if !s.trim().is_empty() {
+                    return true;
+                }
+            } else if let Some(obj) = item.as_object() {
+                if obj
+                    .get("file")
+                    .and_then(Value::as_str)
+                    .map(|s| !s.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    return true;
+                }
+            }
+        }
+    }
+    for (k, v) in packs_obj {
+        if k == "customPacks" {
+            continue;
+        }
+        if v.get("enabled").and_then(Value::as_bool) == Some(true) {
+            return true;
+        }
+    }
+    false
+}
+
 pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, String> {
     let mut ready_tasks: Vec<&str> = Vec::new();
     if get_bool(profile, &["deployUi", "outDateWarning"], false) {
@@ -113,6 +146,7 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
         "0"
     };
     let cleanup = get_bool(profile, &["deployUi", "cleanupSetupDir"], true);
+    let pack_use = if has_any_enabled_pack(profile) { "1" } else { "0" };
     let bye_del = if cleanup {
         r"%SystemDrive%\Windsys_Setup\"
     } else {
@@ -152,7 +186,7 @@ Task2={desktop_ps}\r\n\
 OOBE_BG=1\r\n\
 BlackTheme={oobe_bg_black}\r\n\
 [Pack]\r\n\
-Pack=1\r\n\
+Pack={pack_use}\r\n\
 Deploy_OrderCustomize={deploy_order}\r\n\
 Desktop_OrderCustomize={desktop_order}\r\n\
 [HostName]\r\n\
@@ -175,7 +209,7 @@ UpdateRun=1\r\n\
 U_Task1={deploy_ps}\r\n\
 UpdateDeskRun=1\r\n\
 D_Task1={desktop_ps}\r\n\
-Pack=1\r\n\
+Pack={pack_use}\r\n\
 ByeDel=1\r\n\
 [DriveLetter]\r\n\
 Use={drive_letter_use}\r\n\
@@ -343,5 +377,32 @@ mod tests {
         let sysopt_dis = render_wtdr_sysopt_with_catalog(&sysopt_prof, &json!({}), None);
         assert!(sysopt_dis.contains("OffHiber=\r\n"));
         assert!(sysopt_dis.contains("DisableWD=1\r\n"));
+    }
+
+    #[test]
+    fn skips_pack_runner_when_no_packs_enabled() {
+        let mut prof = json!({
+            "deployUi": { "hostname": { "enabled": false, "mode": 3, "name": "W11" } },
+            "packs": {
+                "vcredist": { "enabled": false },
+                "7zip": { "enabled": false },
+                "customPacks": []
+            },
+            "volumes": [{ "key": "Admin", "enableAdminUser": true }]
+        });
+        let w_none = render_wtdr_config(&prof, &prof["volumes"][0]).unwrap();
+        assert!(w_none.contains("[Pack]\r\nPack=0\r\n"));
+        assert!(w_none.contains("Apply-DesktopOpt.ps1\"|1\r\nPack=0\r\nByeDel=1\r\n"));
+
+        prof["packs"]["7zip"] = json!({ "enabled": true });
+        let w_core = render_wtdr_config(&prof, &prof["volumes"][0]).unwrap();
+        assert!(w_core.contains("[Pack]\r\nPack=1\r\n"));
+        assert!(w_core.contains("Apply-DesktopOpt.ps1\"|1\r\nPack=1\r\nByeDel=1\r\n"));
+
+        prof["packs"]["7zip"] = json!({ "enabled": false });
+        prof["packs"]["customPacks"] = json!([{ "file": "Extra_Pack.7z", "title": "Extra" }]);
+        let w_custom = render_wtdr_config(&prof, &prof["volumes"][0]).unwrap();
+        assert!(w_custom.contains("[Pack]\r\nPack=1\r\n"));
+        assert!(w_custom.contains("Apply-DesktopOpt.ps1\"|1\r\nPack=1\r\nByeDel=1\r\n"));
     }
 }

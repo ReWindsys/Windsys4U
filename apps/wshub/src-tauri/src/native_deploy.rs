@@ -16,6 +16,9 @@ use windows_sys::Win32::Graphics::Gdi::{
     TRANSPARENT,
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW};
+use windows_sys::Win32::System::Power::{
+    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
     GetSystemMetrics, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, SetTimer,
@@ -1253,6 +1256,7 @@ pub fn run_native_deploy_ui() {
         deploy_log(&format!(
             "Created deploy window mode={mode_label} dpi={dpi} size={win_w}x{win_h} hwnd={hwnd:?}"
         ));
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -1260,6 +1264,7 @@ pub fn run_native_deploy_ui() {
             DispatchMessageW(&msg);
         }
 
+        SetThreadExecutionState(ES_CONTINUOUS);
         // Release GDI+ resources before returning from main
         STATE.with(|cell| {
             *cell.borrow_mut() = None;
