@@ -1,0 +1,72 @@
+#!/usr/bin/env sh
+# Pre-commit hygiene guard (opt-in via: .\scripts\Install-GitHooks.ps1)
+
+set -eu
+
+branch="$(git symbolic-ref --short -q HEAD || true)"
+if [ "$branch" = "main" ] && [ "${ALLOW_MAIN_COMMIT:-0}" != "1" ]; then
+  printf '\n[pre-commit] Direct commits to "main" are blocked.\n' >&2
+  printf 'Create a topic branch (or work on "dev") and open a Pull Request.\n' >&2
+  printf 'To bypass once in an emergency, set ALLOW_MAIN_COMMIT=1.\n\n' >&2
+  exit 1
+fi
+
+max_bytes=5242880
+errors=0
+
+staged_files="$(git diff --cached --name-only --diff-filter=ACMR)"
+if [ -z "$staged_files" ]; then
+  exit 0
+fi
+
+OLD_IFS="$IFS"
+IFS='
+'
+for file in $staged_files; do
+  if [ -z "$file" ]; then
+    continue
+  fi
+  lower="$(printf '%s' "$file" | tr '[:upper:]' '[:lower:]')"
+
+  # Block dangerous or bulky Windows image / virtual disk / VBScript files
+  case "$lower" in
+    *.iso|*.esd|*.wim|*.swm|*.vhd|*.vhdx|*.vmdk|*.vdi|*.vbs)
+      printf '[pre-commit] Blocked forbidden file type staged: %s\n' "$file" >&2
+      errors=1
+      continue
+      ;;
+  esac
+
+  # Check staged blob size (5 MB ceiling) unless explicitly allowed
+  if [ "${ALLOW_LARGE_FILES:-0}" != "1" ]; then
+    size="$(git cat-file -s ":$file" 2>/dev/null || echo 0)"
+    if [ "$size" -gt "$max_bytes" ]; then
+      printf '[pre-commit] Blocked oversized staged file (%s bytes > 5 MB): %s\n' "$size" "$file" >&2
+      printf '  Set ALLOW_LARGE_FILES=1 only if intentionally approved.\n' >&2
+      errors=1
+    fi
+  fi
+
+  # Enforce byte-level UTF-8 BOM contract on staged index blobs
+  bom_hex="$(git show ":$file" 2>/dev/null | od -An -tx1 -N3 2>/dev/null | tr -d ' \n' || true)"
+  case "$lower" in
+    *.ps1)
+      if [ "$bom_hex" != "efbbbf" ]; then
+        printf '[pre-commit] Missing required UTF-8 BOM on PowerShell script: %s\n' "$file" >&2
+        errors=1
+      fi
+      ;;
+    *.rs|*.ts|*.tsx|*.yaml|*.yml|*.json|*.toml|*.md|*.css|*.html)
+      if [ "$bom_hex" = "efbbbf" ]; then
+        printf '[pre-commit] Unexpected UTF-8 BOM on non-.ps1 file: %s\n' "$file" >&2
+        errors=1
+      fi
+      ;;
+  esac
+done
+IFS="$OLD_IFS"
+
+if [ "$errors" -ne 0 ]; then
+  printf '\n[pre-commit] Commit aborted due to hygiene violations above.\n\n' >&2
+  exit 1
+fi

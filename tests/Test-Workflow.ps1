@@ -6,6 +6,10 @@
     Rust unit tests (windsys-core & windsys-studio), windsys-cli scan/import/dry-run integration,
     and local pack/shortcut audits.
 #>
+param(
+    [switch]$SkipCargoTests,
+    [switch]$SkipNodeTests
+)
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Path $PSScriptRoot -Parent
@@ -95,6 +99,26 @@ foreach ($f in $psFiles) {
 }
 Assert-True ($parseErrors -eq 0) "All $($psFiles.Count) .ps1 files parse cleanly" "errors=$parseErrors"
 Assert-True ($missingBom -eq 0) "All $($psFiles.Count) .ps1 files have UTF-8 BOM" "missing=$missingBom"
+$noBomExts = @('.rs', '.ts', '.tsx', '.yaml', '.yml', '.json', '.toml', '.md', '.css', '.html')
+$textAuditFiles = Get-ChildItem -LiteralPath $RepoRoot -Recurse -File | Where-Object {
+    $_.FullName -notmatch '\\(work|downloads|assets|tools|node_modules|target|dist|\.git|runtime|release_stage)\\' -and
+    $noBomExts -contains $_.Extension.ToLowerInvariant()
+}
+$strayBomFiles = @()
+$mixedEolFiles = @()
+foreach ($tf in $textAuditFiles) {
+    if (Test-HasUtf8Bom -Path $tf.FullName) {
+        $strayBomFiles += $tf.FullName.Substring($RepoRoot.Length + 1)
+    }
+    $rawText = [System.IO.File]::ReadAllText($tf.FullName, [System.Text.Encoding]::UTF8)
+    $hasCrLf = $rawText.Contains("`r`n")
+    $hasBareLf = ($rawText -replace "`r`n", '').Contains("`n")
+    if ($hasCrLf -and $hasBareLf) {
+        $mixedEolFiles += $tf.FullName.Substring($RepoRoot.Length + 1)
+    }
+}
+Assert-True ($strayBomFiles.Count -eq 0) "All $($textAuditFiles.Count) non-.ps1 text files have no UTF-8 BOM" ($strayBomFiles -join ', ')
+Assert-True ($mixedEolFiles.Count -eq 0) "All $($textAuditFiles.Count) non-.ps1 text files have consistent EOL (zero mixed CRLF/LF)" ($mixedEolFiles -join ', ')
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'engine'))) 'Legacy engine/ directory retired cleanly'
 
 # 2. Locate windsys-cli.exe (prefer newer target\release build in dev workspaces)
@@ -145,7 +169,8 @@ Assert-True ($codenameHits.Count -eq 0) 'Zero Owari/Oat legacy codenames across 
 # 4. Runtime directory, WSHub, built-in profiles & original ESD integrity
 Write-Host "`n[4] Runtime Directory, WSHub, Profiles & Source ESD Audit" -ForegroundColor Yellow
 foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\WindsysTakeover.exe', 'wtdr\Wallpaper.jpg', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
-    Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot "runtime\$req")) "runtime\$req exists"
+    $reqHint = if ($req -eq 'wtdr\WindsysTakeover.exe') { 'Run .\scripts\Build-RuntimeBinaries.ps1' } else { '' }
+    Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot "runtime\$req")) "runtime\$req exists" $reqHint
 }
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'runtime\tis\tis.exe'))) 'Legacy runtime\tis\tis.exe retired cleanly (Phase 3 M3)'
 $takeoverExe = Join-Path $RepoRoot 'runtime\wtdr\WindsysTakeover.exe'
@@ -168,7 +193,9 @@ $oversized = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'runtime') -Recur
 Assert-True ($oversized.Count -eq 0) 'All runtime/ files < 10 MB (GitHub safe)' ($oversized.Name -join ', ')
 
 $wshubExe = Join-Path $RepoRoot 'runtime\wshub\WSHub.exe'
-if (Test-Path -LiteralPath $wshubExe) {
+$wshubExists = Test-Path -LiteralPath $wshubExe -PathType Leaf
+Assert-True $wshubExists 'runtime\wshub\WSHub.exe built & present' 'Run .\scripts\Build-RuntimeBinaries.ps1'
+if ($wshubExists) {
     $wshubLen = (Get-Item -LiteralPath $wshubExe).Length
     Assert-True ($wshubLen -lt 10MB) "Tauri v2 WSHub.exe is compact ($([math]::Round($wshubLen/1MB,2)) MB)"
     if ($toolsObj) {
@@ -201,8 +228,11 @@ Assert-True (
 ) '.gitignore ignores custom profile branches while tracking built-in presets'
 Assert-True (
     $gitignoreText -notmatch '(?m)^!assets/packs/Win32Calc_X64_Pack\.7z$' -and
-    $gitignoreText -match '(?m)^apps/\*/src-tauri/gen/schemas/$'
-) '.gitignore excludes Win32Calc_X64_Pack.7z and Tauri generated schemas from Git'
+    $gitignoreText -match '(?m)^apps/\*/src-tauri/gen/schemas/$' -and
+    $gitignoreText -match '(?m)^runtime/wshub/WSHub\.exe$' -and
+    $gitignoreText -match '(?m)^runtime/wshub/WebView2Loader\.dll$' -and
+    $gitignoreText -match '(?m)^runtime/wtdr/WindsysTakeover\.exe$'
+) '.gitignore excludes Win32Calc_X64_Pack.7z, Tauri schemas, and first-party runtime binaries from Git'
 
 function Get-YamlSectionText {
     param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$Section)
@@ -619,53 +649,61 @@ if ($cliExe -and $7z) {
 
 # 9. Rust unit test suites
 Write-Host "`n[9] Rust Workspace & Studio Unit Tests" -ForegroundColor Yellow
-$cargoCmd = Get-Command 'cargo.exe' -ErrorAction SilentlyContinue
-$cargoExe = if ($cargoCmd) { $cargoCmd.Source } else { '' }
-if ([string]::IsNullOrWhiteSpace($cargoExe)) {
-    $candCargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
-    if (Test-Path -LiteralPath $candCargo -PathType Leaf) { $cargoExe = $candCargo }
-}
-if (-not [string]::IsNullOrWhiteSpace($cargoExe)) {
-    $prevPath = $env:PATH
-    $prevEap = $ErrorActionPreference
-    $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\mingw64\bin;$env:LOCALAPPDATA\mingw64\bin;$env:PATH"
-    $ErrorActionPreference = 'Continue'
-    try {
-        Push-Location -LiteralPath $RepoRoot
-        & $cargoExe test --workspace --quiet 2>&1 | Out-Null
-        $wsOk = ($LASTEXITCODE -eq 0)
-        Pop-Location
-        Assert-True $wsOk 'cargo test --workspace passes'
-
-        Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\src-tauri')
-        & $cargoExe test --lib --no-default-features --quiet 2>&1 | Out-Null
-        $stOk = ($LASTEXITCODE -eq 0)
-        Pop-Location
-        Assert-True $stOk 'Studio cargo test --lib --no-default-features passes'
-    } finally {
-        $ErrorActionPreference = $prevEap
-        $env:PATH = $prevPath
+if ($SkipCargoTests) {
+    Write-Host '  [SKIP] Rust cargo unit tests skipped via -SkipCargoTests (verified in dedicated CI job)' -ForegroundColor DarkGray
+} else {
+    $cargoCmd = Get-Command 'cargo.exe' -ErrorAction SilentlyContinue
+    $cargoExe = if ($cargoCmd) { $cargoCmd.Source } else { '' }
+    if ([string]::IsNullOrWhiteSpace($cargoExe)) {
+        $candCargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+        if (Test-Path -LiteralPath $candCargo -PathType Leaf) { $cargoExe = $candCargo }
     }
-}
-$nodeCmd = Get-Command 'node.exe' -ErrorAction SilentlyContinue
-$npmCmd = Get-Command 'npm.cmd' -ErrorAction SilentlyContinue
-if ($nodeCmd -and $npmCmd) {
-    $nodeMajor = 0
-    try {
-        $nv = (& $nodeCmd.Source -v).Trim().TrimStart('v')
-        $nodeMajor = [int](($nv -split '\.')[0])
-    } catch { }
-    if ($nodeMajor -ge 22) {
-        $prevEapNode = $ErrorActionPreference
+    if (-not [string]::IsNullOrWhiteSpace($cargoExe)) {
+        $prevPath = $env:PATH
+        $prevEap = $ErrorActionPreference
+        $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\mingw64\bin;$env:LOCALAPPDATA\mingw64\bin;$env:PATH"
         $ErrorActionPreference = 'Continue'
         try {
-            Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio')
-            & $npmCmd.Source test 2>&1 | Out-Null
-            $tsOk = ($LASTEXITCODE -eq 0)
+            Push-Location -LiteralPath $RepoRoot
+            & $cargoExe test --workspace --quiet 2>&1 | Out-Null
+            $wsOk = ($LASTEXITCODE -eq 0)
             Pop-Location
-            Assert-True $tsOk 'Studio npm test (Node 22 TypeScript unit tests) passes'
+            Assert-True $wsOk 'cargo test --workspace passes'
+
+            Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\src-tauri')
+            & $cargoExe test --lib --no-default-features --quiet 2>&1 | Out-Null
+            $stOk = ($LASTEXITCODE -eq 0)
+            Pop-Location
+            Assert-True $stOk 'Studio cargo test --lib --no-default-features passes'
         } finally {
-            $ErrorActionPreference = $prevEapNode
+            $ErrorActionPreference = $prevEap
+            $env:PATH = $prevPath
+        }
+    }
+}
+if ($SkipNodeTests) {
+    Write-Host '  [SKIP] Node TypeScript unit tests skipped via -SkipNodeTests (verified in dedicated CI job)' -ForegroundColor DarkGray
+} else {
+    $nodeCmd = Get-Command 'node.exe' -ErrorAction SilentlyContinue
+    $npmCmd = Get-Command 'npm.cmd' -ErrorAction SilentlyContinue
+    if ($nodeCmd -and $npmCmd) {
+        $nodeMajor = 0
+        try {
+            $nv = (& $nodeCmd.Source -v).Trim().TrimStart('v')
+            $nodeMajor = [int](($nv -split '\.')[0])
+        } catch { }
+        if ($nodeMajor -ge 22) {
+            $prevEapNode = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio')
+                & $npmCmd.Source test 2>&1 | Out-Null
+                $tsOk = ($LASTEXITCODE -eq 0)
+                Pop-Location
+                Assert-True $tsOk 'Studio npm test (Node 22 TypeScript unit tests) passes'
+            } finally {
+                $ErrorActionPreference = $prevEapNode
+            }
         }
     }
 }
