@@ -129,17 +129,6 @@ impl WatcherState {
             return WatcherAction::Wait(msg);
         }
 
-        if snap.has_process("tis.exe") {
-            self.idle_since = None;
-            let msg = if self.last_wait_kind != Some("tis") {
-                self.last_wait_kind = Some("tis");
-                Some("windeploy.exe seen in CmdLine; waiting for tis.exe...".into())
-            } else {
-                None
-            };
-            return WatcherAction::Wait(msg);
-        }
-
         let mut ps_cap_msg: Option<String> = None;
         if snap.has_process("powershell.exe") || snap.has_process("pwsh.exe") {
             let start = *self.ps_wait_since.get_or_insert(now_ms);
@@ -318,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn waits_and_resets_idle_timer_for_pack_and_tis() {
+    fn waits_and_resets_idle_timer_for_pack() {
         let cfg = WatcherConfig::default();
         let mut st = WatcherState::default();
 
@@ -347,13 +336,6 @@ mod tests {
         assert!(matches!(
             st.evaluate_tick(&idle_snap, 34_999, &cfg),
             WatcherAction::Wait(None)
-        ));
-
-        let mut tis_snap = base_deploy_snap();
-        tis_snap.running_processes.push("TIS.EXE".into());
-        assert!(matches!(
-            st.evaluate_tick(&tis_snap, 35_000, &cfg),
-            WatcherAction::Wait(Some(_))
         ));
     }
 

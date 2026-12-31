@@ -1,4 +1,4 @@
-# 强制禁止启用的危险/过时/冲突 TIS 规则（模板渲染器会强制将其 apply 置为 0）
+# 强制禁止启用的危险/过时/冲突旧版 TIS 规则（供 import_legacy_tis_ini 导入迁移时拦截并报告原因）
 forcedDisabledTisKeys:
   - Optimize/DeleteScheduledDefrag
   - Optimize/EnableUltimatePerformancePowerPlan
@@ -93,7 +93,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Security/DisableRemoteRegistry
-    tisKey: Security/DisableRemoteRegistry
     name: 禁用远程修改注册表服务
     description: 增强局域网安全。
     risk: safe
@@ -114,7 +113,6 @@ tweaks:
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Security/EnableFilterAdministratorToken
-    tisKey: Security/EnableFilterAdministratorToken
     name: 为内置 Administrator 启用管理员批准模式
     description: 必须开启，否则内置 Administrator 账户下无法正常打开商店/现代应用。
     detail:
@@ -163,7 +161,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: OOBE/SetPersonalDataExportIsShow_230627
-    tisKey: OOBE/SetPersonalDataExportIsShow_230627
     name: 屏蔽“你的数据将在所在国家/地区之外处理”提示
     description: 解决微软 KB5028723 更新后首次登录弹出的跨境数据提示窗。
     detail:
@@ -178,7 +175,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: OOBE/DisableFristLoginInstallOD
-    tisKey: OOBE/DisableFristLoginInstallOD
     name: 禁止首次登录自动安装 OneDrive
     description: 清除默认用户 Run 中的 OneDriveSetup，阻止自动静默安装。
     risk: safe
@@ -189,7 +185,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Settings/DisableSearchBoxSuggestions
-    tisKey: Settings/DisableSearchBoxSuggestions
     name: 关闭搜索框网页与 Bing 推荐
     description: 加快开始菜单本地搜索响应并消除网络推广结果。
     risk: safe
@@ -344,7 +339,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Optimize/DisbaleNonBestEffortLimit
-    tisKey: Optimize/DisbaleNonBestEffortLimit
     name: 禁用 QoS 带宽保留限制
     description: 将 QoS 可保留带宽百分比设为 0%。
     risk: safe
@@ -355,7 +349,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Optimize/DisbaleWindowsErrorReporting
-    tisKey: Optimize/DisbaleWindowsErrorReporting
     name: 禁用 Windows 错误报告
     description: 减少崩溃后向微软上传报告的卡顿等待。
     risk: safe
@@ -475,7 +468,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: Shell/Explorer/DismPP_ShowFileExtName
-    tisKey: Shell/Explorer/DismPP_ShowFileExtName
     name: 显示所有文件扩展名
     description: 方便识别真实文件类型，提升安全性与效率。
     risk: safe
@@ -486,7 +478,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: Shell/Explorer/DismPP_OpenExplorerShowThisPC
-    tisKey: Shell/Explorer/DismPP_OpenExplorerShowThisPC
     name: 打开资源管理器时默认显示“此电脑”
     description: 不再默认停留在“主页/快速访问”。
     risk: safe
@@ -497,7 +488,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Shell/Explorer/ThisPCLnk
-    tisKey: Shell/Explorer/ThisPCLnk
     name: 桌面显示“此电脑”图标
     description: 经典装机习惯。
     risk: safe
@@ -508,7 +498,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Shell/Explorer/UserLnk
-    tisKey: Shell/Explorer/UserLnk
     name: 桌面显示“用户文件夹”图标
     description: 方便访问文档/下载/桌面目录。
     risk: safe
@@ -519,7 +508,6 @@ tweaks:
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Shell/Explorer/DismPP_RemoveShotcutArrowIcon
-    tisKey: Shell/Explorer/DismPP_RemoveShotcutArrowIcon
     name: 隐藏快捷方式图标小箭头
     description: 如遇白块图标可关闭该项并重建图标缓存。
     risk: caution
@@ -540,7 +528,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: Shell/Explorer/DismPP_ShowRecent_0
-    tisKey: Shell/Explorer/DismPP_ShowRecent_0
     name: 快速访问不显示最近使用的文件
     description: 保护本地隐私。
     risk: safe
@@ -551,7 +538,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: Shell/Explorer/DismPP_ShowFrequent_0
-    tisKey: Shell/Explorer/DismPP_ShowFrequent_0
     name: 快速访问不显示常用文件夹
     description: 减少侧边/主页视觉干扰。
     risk: safe
@@ -572,7 +558,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Shell/DismPP_DisableStartMenuNotifyNewApps
-    tisKey: Shell/DismPP_DisableStartMenuNotifyNewApps
     name: 关闭突出显示新安装的程序
     description: 保持开始菜单简洁。
     risk: safe
@@ -602,7 +587,6 @@ tweaks:
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Settings/DismPP_EnableWindowsPhotoViewer
-    tisKey: Settings/DismPP_EnableWindowsPhotoViewer
     name: 启用经典 Windows 照片查看器关联
     description: 保留作为备选图片查看器。
     risk: safe
@@ -623,7 +607,6 @@ tweaks:
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Settings/EnableDeveloperMode
-    tisKey: Settings/EnableDeveloperMode
     name: 开启开发人员模式
     description: 方便侧载应用及开发调试（使用符号链接无需管理员）。
     risk: caution
@@ -634,7 +617,6 @@ tweaks:
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_OfflineFiles
-    tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_OfflineFiles
     name: 移除右键“始终脱机可用”菜单项
     description: 精简多余右键项。
     risk: safe
@@ -645,7 +627,6 @@ tweaks:
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_Sharing
-    tisKey: Shell/Explorer/DismPP_Delete_ContextMenuHandlers_Sharing
     name: 移除右键“授予访问权限”菜单项
     description: 精简多余右键项。
     risk: safe
@@ -763,7 +744,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_MSPinyin_DefaultEng
-    tisKey: IME/DismPP_MSPinyin_DefaultEng
     name: 微软拼音默认英文输入状态
     description: 避免切窗口或打命令时误触中文。
     risk: safe
@@ -774,7 +754,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/MSPinyin_EnableAutoCorrection
-    tisKey: IME/MSPinyin_EnableAutoCorrection
     name: 微软拼音开启自动纠错
     description: 改善拼写容错。
     risk: safe
@@ -785,7 +764,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
-    tisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
     name: 微软拼音开启模糊音
     description: 按个人习惯决定是否启用。
     risk: safe
@@ -796,7 +774,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_HideHelpBtnOnLangBar
-    tisKey: IME/DismPP_HideHelpBtnOnLangBar
     name: 隐藏语言栏帮助按钮
     description: 精简输入法浮条。
     risk: safe
@@ -807,7 +784,6 @@ tweaks:
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_HideLangBarToTaskbar
-    tisKey: IME/DismPP_HideLangBarToTaskbar
     name: 将语言栏停靠/隐藏到任务栏
     description: 避免桌面浮动语言栏遮挡窗口。
     risk: safe
@@ -820,7 +796,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: WU/DismPP_AutoInstallMinorUpdates
-    tisKey: WU/DismPP_AutoInstallMinorUpdates
     name: 自动安装无需重启的轻量更新
     description: 保持定义与小补丁自动更新。
     risk: safe
@@ -831,7 +806,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: WU/DismPP_NoAutoRebootWithLoggedOnUsers
-    tisKey: WU/DismPP_NoAutoRebootWithLoggedOnUsers
     name: 有用户登录时更新挂起不自动强制重启
     description: 防止挂机/工作时被系统自动重启丢失进度。
     risk: safe
@@ -842,7 +816,6 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: WU/DontOfferThroughWUAU
-    tisKey: WU/DontOfferThroughWUAU
     name: Windows Update 不推送恶意软件删除工具 (MSRT)
     description: 减少每月重复扫描耗时。
     risk: safe

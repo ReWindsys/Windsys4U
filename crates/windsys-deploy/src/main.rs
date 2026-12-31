@@ -532,7 +532,6 @@ mod win {
                     }
                     if !recheck.cmdline_targets_windeploy()
                         || recheck.has_process("wtdr.pack.exe")
-                        || recheck.has_process("tis.exe")
                     {
                         log_line("Aborting fallback reboot: state changed back to active.");
                         if wait_event_or_sleep(hevent, POLL_WAIT_MS) {

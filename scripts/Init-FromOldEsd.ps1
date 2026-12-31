@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     One-time read-only asset migration from a legacy Windsys ESD image for Windsys For You (self-contained, no engine/ dependency).
-    Extracts WTDR, WSHub, TIS, Deploying_Helper, kept legacy packs, modernized Win32Calc (zero VBS),
+    Extracts WTDR, WSHub, Deploying_Helper, kept legacy packs, modernized Win32Calc (zero VBS),
     preserved toolbox items (strictly filtering out all banned/obsolete/BSOD-risk tools),
     and fallback Intel RST-VMD driver.
 #>
@@ -140,7 +140,6 @@ try {
         '1\Windsys_Setup\WTDR\WTDR.exe',
         '1\Windsys_Setup\WTDR\Wallpaper.jpg',
         '1\Windsys_Setup\WTDR\WTDR.Pack\WTDR.Pack.exe',
-        '1\Windsys_Setup\tis\tis.exe',
         '1\Windsys_Setup\Other\Deploying_Helper.exe',
         '1\Windsys_Setup\Privacy\OOSU10.exe',
         '1\Windsys_Setup\Privacy\ooshutup10.cfg',
@@ -160,13 +159,12 @@ try {
 
     Write-Host '[2/4] Populating runtime/ ...' -ForegroundColor Yellow
     $rtDir = Join-Path $RepoRoot 'runtime'
-    foreach ($sub in @('wtdr', 'tis', 'other', 'privacy', 'reg', 'wshub')) {
+    foreach ($sub in @('wtdr', 'other', 'privacy', 'reg', 'wshub')) {
         New-Item -ItemType Directory -Path (Join-Path $rtDir $sub) -Force | Out-Null
     }
     Copy-Item -LiteralPath (Join-Path $tempDir '1\Windsys_Setup\WTDR\WTDR.exe') -Destination (Join-Path $rtDir 'wtdr\WTDR.exe') -Force
     Copy-Item -LiteralPath (Join-Path $tempDir '1\Windsys_Setup\WTDR\Wallpaper.jpg') -Destination (Join-Path $rtDir 'wtdr\Wallpaper.jpg') -Force
     Copy-Item -LiteralPath (Join-Path $tempDir '1\Windsys_Setup\WTDR\WTDR.Pack\WTDR.Pack.exe') -Destination (Join-Path $rtDir 'wtdr\WTDR.Pack.exe') -Force
-    Copy-Item -LiteralPath (Join-Path $tempDir '1\Windsys_Setup\tis\tis.exe') -Destination (Join-Path $rtDir 'tis\tis.exe') -Force
     Copy-Item -LiteralPath (Join-Path $tempDir '1\Windsys_Setup\Other\Deploying_Helper.exe') -Destination (Join-Path $rtDir 'other\Deploying_Helper.exe') -Force
     Copy-Item -LiteralPath (Join-Path $tempDir '1\Windsys_Setup\Privacy\OOSU10.exe') -Destination (Join-Path $rtDir 'privacy\OOSU10.exe') -Force
     Copy-Item -LiteralPath (Join-Path $tempDir '1\Windsys_Setup\Privacy\ooshutup10.cfg') -Destination (Join-Path $rtDir 'privacy\ooshutup10.cfg') -Force
