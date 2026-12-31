@@ -345,12 +345,41 @@ function Apply-MachinePolicies {
         }
         Write-OptLog 'Applied modern telemetry & privacy settings (SSD TRIM & BootExecute preserved)'
     } elseif ($cfg.tweaks.runOOSU10) {
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' -Name 'AllowTelemetry' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' -Name 'AllowTelemetry' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection' -Name 'DoNotShowFeedbackNotifications' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows' -Name 'CEIPEnable' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo' -Name 'DisabledByGroupPolicy' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' -Name 'DisableWindowsConsumerFeatures' -ErrorAction SilentlyContinue
+        $toRemove = @(
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'AllowTelemetry' },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection'; R = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection'; N = 'AllowTelemetry' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'DoNotShowFeedbackNotifications' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'DisableOneSettingsDownloads' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'LimitDiagnosticLogCollection' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; N = 'AITEnable' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; N = 'DisableInventory' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\TabletPC'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\TabletPC'; N = 'PreventHandwritingDataSharing' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\HandwritingErrorReports'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\HandwritingErrorReports'; N = 'PreventHandwritingErrorReports' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows'; R = 'HKLM\SOFTWARE\Policies\Microsoft\SQMClient\Windows'; N = 'CEIPEnable' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo'; N = 'DisabledByGroupPolicy' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'; N = 'DisableWindowsConsumerFeatures' }
+        )
+        foreach ($rm in $toRemove) {
+            Remove-ItemProperty -LiteralPath $rm.P -Name $rm.N -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $rm.P) {
+                $chk = Get-ItemProperty -LiteralPath $rm.P -Name $rm.N -ErrorAction SilentlyContinue
+                if ($null -ne $chk -and $null -ne $chk.PSObject.Properties[$rm.N]) {
+                    $prevEap = $ErrorActionPreference
+                    $ErrorActionPreference = 'Continue'
+                    & reg.exe delete $rm.R /v $rm.N /f 2>&1 | Out-Null
+                    $drc = $LASTEXITCODE
+                    $ErrorActionPreference = $prevEap
+                    $chk2 = Get-ItemProperty -LiteralPath $rm.P -Name $rm.N -ErrorAction SilentlyContinue
+                    if ($null -ne $chk2 -and $null -ne $chk2.PSObject.Properties[$rm.N]) {
+                        if ($rm.R -eq 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' -and $rm.N -eq 'AllowTelemetry') {
+                            Write-OptLog 'INFO: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection\AllowTelemetry retained online by active DiagTrack (authoritative Policies\...\DataCollection removed).'
+                        } else {
+                            Write-OptLog "WARN: Failed to remove $($rm.R)\$($rm.N) after OOSU10++ (reg exit=$drc)"
+                        }
+                    }
+                }
+            }
+        }
         try {
             Set-Service -Name 'DiagTrack' -StartupType Automatic -ErrorAction SilentlyContinue
         } catch { }

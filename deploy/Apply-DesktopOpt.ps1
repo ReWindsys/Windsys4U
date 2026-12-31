@@ -88,18 +88,24 @@ if ($cfg.tweaks.runOOSU10) {
     }
 }
 
+$appliedList = New-Object 'System.Collections.Generic.List[string]'
+$skippedList = New-Object 'System.Collections.Generic.List[string]'
+
 # 1. Smart Power Plan (auto | ultimate | balanced) - elevated only
 if ($isElevated) {
     $powerMode = [string]$cfg.tweaks.powerPlan
     Invoke-SmartPowerPlan -PowerMode $powerMode
+    $appliedList.Add("powerPlan=$powerMode")
 } else {
     Write-DeskLog 'INFO: Skipping powerPlan change (non-elevated token; handled during FirstLogon phase).'
+    $skippedList.Add('powerPlan(non-elev)')
 }
 
 # 1b. Per-user unsupported hardware watermark suppression
 if ($cfg.bypass -and $cfg.bypass.hideUnsupportedHardwareWatermark) {
     Set-RegValue -Path 'HKCU:\Control Panel\UnsupportedHardwareNotificationCache' -Name 'SV2' -Type DWord -Value 0
     Write-DeskLog 'Hidden unsupported hardware watermark for current user (SV2 = 0)'
+    $appliedList.Add('hideWatermark')
 }
 
 # 2. Security warnings, AutoPlay & SmartScreen per-user
@@ -110,18 +116,23 @@ if ($cfg.tweaks.disableExecuteRiskWarn) {
         Set-RegValue -Path $assocKey -Name 'LowRiskFileTypes' -Type String -Value '.exe;.msi;.bat;.cmd;.reg;.chm;.js;.7z;.zip'
         Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Policies\Attachments' -Name 'SaveZoneInformation' -Type DWord -Value 1
         Write-DeskLog 'Set LowRiskFileTypes & SaveZoneInformation=1'
+        $appliedList.Add('disableExecuteRiskWarn')
     } else {
         Write-DeskLog 'INFO: Skipping HKCU Policies\Associations & Attachments (non-elevated token; pre-seeded in Default NTUSER.DAT).'
+        $skippedList.Add('disableExecuteRiskWarn(non-elev)')
     }
 }
 if ($cfg.tweaks.disableAutoRun) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers' -Name 'DisableAutoplay' -Type DWord -Value 1
+    $appliedList.Add('disableAutoRun')
 }
 $ssMode = [string]$cfg.tweaks.smartScreen
 if ($ssMode -eq 'disabled') {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AppHost' -Name 'EnableWebContentEvaluation' -Type DWord -Value 0
+    $appliedList.Add('smartScreen=disabled')
 } elseif ($ssMode -eq 'enabled') {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\AppHost' -Name 'EnableWebContentEvaluation' -Type DWord -Value 1
+    $appliedList.Add('smartScreen=enabled')
 }
 
 # 3. Startup delay & Idle wait (Win11 Explorer reads HKCU\...\Serialize)
@@ -129,6 +140,7 @@ if ($cfg.tweaks.disableStartupDelay) {
     $ser = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
     Set-RegValue -Path $ser -Name 'StartupDelayInMSec' -Type DWord -Value 0
     Set-RegValue -Path $ser -Name 'WaitForIdleState' -Type DWord -Value 0
+    $appliedList.Add('disableStartupDelay')
 }
 
 # 4. Ads, Start Menu suggestions & SIUF Feedback suppression (all 12 CDM keys)
@@ -151,17 +163,23 @@ if ($cfg.tweaks.disableAdsAndTips) {
         Set-RegValue -Path $cdm -Name $valName -Type DWord -Value 0
     }
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'Start_IrisRecommendations' -Type DWord -Value 0
+    $appliedList.Add('disableAdsAndTips')
 } elseif ($cfg.tweaks.runOOSU10) {
     $cdm = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
-    foreach ($valName in @('SystemPaneSuggestionsEnabled', 'SubscribedContent-338388Enabled', 'SubscribedContent-338389Enabled', 'SubscribedContent-338393Enabled', 'SilentInstalledAppsEnabled', 'SoftLandingEnabled')) {
+    foreach ($valName in @('SystemPaneSuggestionsEnabled', 'SubscribedContent-338388Enabled', 'SubscribedContent-338389Enabled', 'SubscribedContent-338393Enabled', 'SilentInstalledAppsEnabled', 'SoftLandingEnabled', 'RotatingLockScreenOverlayEnabled')) {
         Set-RegValue -Path $cdm -Name $valName -Type DWord -Value 1
+    }
+    foreach ($valName in @('SubscribedContent-338387Enabled', 'SubscribedContent-353694Enabled', 'SubscribedContent-353696Enabled')) {
+        Remove-ItemProperty -LiteralPath $cdm -Name $valName -ErrorAction SilentlyContinue
     }
     Write-DeskLog 'Restored ContentDeliveryManager recommendations after OOSU10++ (disableAdsAndTips=false in profile)'
 }
 if ($cfg.tweaks.disableSiufFeedback) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Siuf\Rules' -Name 'NumberOfSIUFInPeriod' -Type DWord -Value 0
+    $appliedList.Add('disableSiufFeedback')
 } elseif ($cfg.tweaks.runOOSU10) {
-    Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Siuf\Rules' -Name 'NumberOfSIUFInPeriod' -ErrorAction SilentlyContinue
+    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Siuf\Rules' -Name 'NumberOfSIUFInPeriod' -ErrorAction SilentlyContinue
+    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Siuf\Rules' -Name 'PeriodInNanoSeconds' -ErrorAction SilentlyContinue
     Write-DeskLog 'Restored HKCU SIUF feedback setting after OOSU10++ (disableSiufFeedback=false in profile)'
 }
 
@@ -171,6 +189,11 @@ if ($cfg.tweaks.disablePersonalDataExportNotice) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy' -Name 'TailoredExperiencesWithDiagnosticDataEnabled' -Type DWord -Value 0
     Set-RegValue -Path 'HKCU:\Control Panel\International\User Profile' -Name 'HttpAcceptLanguageOptOut' -Type DWord -Value 1
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager' -Name 'SubscribedContent-310093Enabled' -Type DWord -Value 0
+    $appliedList.Add('disablePersonalDataExportNotice')
+} elseif ($cfg.tweaks.runOOSU10) {
+    # Win11 26H2 stock value verified empirically on AllOffStock VM is 2
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy' -Name 'TailoredExperiencesWithDiagnosticDataEnabled' -Type DWord -Value 2
+    Write-DeskLog 'Restored TailoredExperiencesWithDiagnosticDataEnabled=2 after OOSU10++ (disablePersonalDataExportNotice=false in profile)'
 }
 
 # 6. OneDrive auto-install Run entry & shortcut cleanup
@@ -184,14 +207,17 @@ if ($cfg.tweaks.disableOneDriveAutoInstall) {
             Remove-Item -LiteralPath $lnk -Force -ErrorAction SilentlyContinue
         }
     }
+    $appliedList.Add('disableOneDriveAutoInstall')
 }
 
 # 7. Search suggestions, Copilot & Widgets per-user keys
 if ($cfg.tweaks.disableSearchBoxSuggestions) {
     if ($isElevated) {
         Set-RegValue -Path 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' -Name 'DisableSearchBoxSuggestions' -Type DWord -Value 1
+        $appliedList.Add('disableSearchBoxSuggestions')
     } else {
         Write-DeskLog 'INFO: Skipping HKCU Policies\...\DisableSearchBoxSuggestions (non-elevated token).'
+        $skippedList.Add('disableSearchBoxSuggestions(non-elev)')
     }
 } elseif ($cfg.tweaks.runOOSU10 -and $isElevated) {
     Remove-ItemProperty -Path 'HKCU:\Software\Policies\Microsoft\Windows\Explorer' -Name 'DisableSearchBoxSuggestions' -ErrorAction SilentlyContinue
@@ -202,6 +228,7 @@ if ($cfg.tweaks.disableCopilot) {
     if ($isElevated) {
         Set-RegValue -Path 'HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot' -Name 'TurnOffWindowsCopilot' -Type DWord -Value 1
     }
+    $appliedList.Add('disableCopilot')
 } elseif ($cfg.tweaks.runOOSU10) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'ShowCopilotButton' -Type DWord -Value 1
     if ($isElevated) {
@@ -211,69 +238,88 @@ if ($cfg.tweaks.disableCopilot) {
 }
 if ($cfg.tweaks.disableWidgetsPolicy) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarDa' -Type DWord -Value 0
+    $appliedList.Add('disableWidgetsPolicy')
 }
 
 # 8. Explorer, Wallpaper, NumLock & Taskbar preferences
 Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
 if ($cfg.tweaks.showFileExt) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'HideFileExt' -Type DWord -Value 0
+    $appliedList.Add('showFileExt')
 }
 if ($cfg.tweaks.hideQuickAccessRecent) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name 'ShowRecent' -Type DWord -Value 0
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'Start_TrackDocs' -Type DWord -Value 0
+    $appliedList.Add('hideQuickAccessRecent')
 }
 if ($cfg.tweaks.hideQuickAccessFrequent) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name 'ShowFrequent' -Type DWord -Value 0
+    $appliedList.Add('hideQuickAccessFrequent')
 }
 if ($cfg.tweaks.openExplorerThisPC) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'LaunchTo' -Type DWord -Value 1
+    $appliedList.Add('openExplorerThisPC')
 }
 if ($cfg.tweaks.showThisPCIcon) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel' -Name '{20D04FE0-3AEA-1069-A2D8-08002B30309D}' -Type DWord -Value 0
+    $appliedList.Add('showThisPCIcon')
 }
 if ($cfg.tweaks.showUserFolderIcon) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel' -Name '{59031a47-3f72-44a7-89c5-5595fe6b30ee}' -Type DWord -Value 0
+    $appliedList.Add('showUserFolderIcon')
 }
 if ($cfg.tweaks.disableStartMenuNewAppHighlight) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'Start_NotifyNewApps' -Type DWord -Value 0
+    $appliedList.Add('disableStartMenuNewAppHighlight')
 }
 if ($cfg.tweaks.msPinyinDefaultEng) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\InputMethod\Settings\CHS' -Name 'Default Mode' -Type DWord -Value 1
+    $appliedList.Add('msPinyinDefaultEng')
 }
 if ($cfg.tweaks.msPinyinAutoCorrection) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\InputMethod\Settings\CHS' -Name 'Enable Auto Correction' -Type DWord -Value 1
+    $appliedList.Add('msPinyinAutoCorrection')
 }
 if ($cfg.tweaks.msPinyinFuzzyInput) {
     $chsKey = 'HKCU:\Software\Microsoft\InputMethod\Settings\CHS'
     Set-RegValue -Path $chsKey -Name 'Enable Fuzzy Input' -Type DWord -Value 1
     Set-RegValue -Path $chsKey -Name 'EnableSmartFuzzyPinyin' -Type DWord -Value 1
+    $appliedList.Add('msPinyinFuzzyInput')
 }
 if ($cfg.tweaks.hideLangBarHelp) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\CTF\LangBar\ItemState\{ED9D5450-EBE6-4255-8289-F8A31E687228}' -Name 'DemoteLevel' -Type DWord -Value 3
+    $appliedList.Add('hideLangBarHelp')
 }
 if ($cfg.tweaks.hideLangBarToTaskbar) {
     $lbKey = 'HKCU:\Software\Microsoft\CTF\LangBar'
     Set-RegValue -Path $lbKey -Name 'ShowStatus' -Type DWord -Value 4
     Set-RegValue -Path $lbKey -Name 'ExtraIconsOnMinimized' -Type DWord -Value 0
+    $appliedList.Add('hideLangBarToTaskbar')
 }
 if ($cfg.tweaks.newShortcutNoSuffix) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name 'Link' -Type Binary -Value ([byte[]]@(0, 0, 0, 0))
+    $appliedList.Add('newShortcutNoSuffix')
 }
 if ($cfg.tweaks.highQualityWallpaper) {
     Set-RegValue -Path 'HKCU:\Control Panel\Desktop' -Name 'JPEGImportQuality' -Type DWord -Value 100
+    $appliedList.Add('highQualityWallpaper')
 }
 if ($cfg.tweaks.numLockOnLogin) {
     Set-RegValue -Path 'HKCU:\Control Panel\Keyboard' -Name 'InitialKeyboardIndicators' -Type String -Value '2'
+    $appliedList.Add('numLockOnLogin')
 }
 if ($cfg.tweaks.disableCommDucking) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Multimedia\Audio' -Name 'UserDuckingPreference' -Type DWord -Value 3
+    $appliedList.Add('disableCommDucking')
 }
 
 $taskbarAlign = [string]$cfg.tweaks.taskbarAlign
 if ($taskbarAlign -eq 'left') {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarAl' -Type DWord -Value 0
+    $appliedList.Add('taskbarAlign=left')
 } elseif ($taskbarAlign -eq 'center') {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarAl' -Type DWord -Value 1
+    $appliedList.Add('taskbarAlign=center')
 }
 
 $searchModeMap = @{
@@ -285,10 +331,13 @@ $searchModeMap = @{
 $smKey = [string]$cfg.tweaks.taskbarSearchMode
 if ($searchModeMap.ContainsKey($smKey)) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' -Name 'SearchboxTaskbarMode' -Type DWord -Value $searchModeMap[$smKey]
+    Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Search' -Name 'SearchboxTaskbarModeCache' -Type DWord -Value 1
+    $appliedList.Add("taskbarSearchMode=$smKey")
 }
 
 if ($cfg.tweaks.hideTaskView) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'ShowTaskViewButton' -Type DWord -Value 0
+    $appliedList.Add('hideTaskView')
 }
 
 $combineMap = @{
@@ -302,16 +351,20 @@ if ($combineMap.ContainsKey($cbKey)) {
     $advPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced'
     Set-RegValue -Path $advPath -Name 'TaskbarGlomLevel' -Type DWord -Value $cv
     Set-RegValue -Path $advPath -Name 'MMTaskbarGlomLevel' -Type DWord -Value $cv
+    $appliedList.Add("taskbarCombine=$cbKey")
 }
 if ($cfg.tweaks.enableTaskbarEndTask) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings' -Name 'TaskbarEndTask' -Type DWord -Value 1
+    $appliedList.Add('enableTaskbarEndTask')
 }
 if ($cfg.tweaks.disablePhoneLinkInStart) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe' -Name 'IsEnabled' -Type DWord -Value 0
+    $appliedList.Add('disablePhoneLinkInStart')
 }
 if ($cfg.tweaks.disableGameDvr) {
     Set-RegValue -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -Type DWord -Value 0
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -Type DWord -Value 0
+    $appliedList.Add('disableGameDvr')
 } elseif ($cfg.tweaks.runOOSU10) {
     Set-RegValue -Path 'HKCU:\System\GameConfigStore' -Name 'GameDVR_Enabled' -Type DWord -Value 1
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR' -Name 'AppCaptureEnabled' -Type DWord -Value 1
@@ -319,35 +372,46 @@ if ($cfg.tweaks.disableGameDvr) {
 }
 if ($cfg.tweaks.disableStickyKeys) {
     Set-RegValue -Path 'HKCU:\Control Panel\Accessibility\StickyKeys' -Name 'Flags' -Type String -Value '506'
+    $appliedList.Add('disableStickyKeys')
 }
 if ($cfg.tweaks.disableMouseAcceleration) {
     $mouseKey = 'HKCU:\Control Panel\Mouse'
     Set-RegValue -Path $mouseKey -Name 'MouseSpeed' -Type String -Value '0'
     Set-RegValue -Path $mouseKey -Name 'MouseThreshold1' -Type String -Value '0'
     Set-RegValue -Path $mouseKey -Name 'MouseThreshold2' -Type String -Value '0'
+    $appliedList.Add('disableMouseAcceleration')
 }
 if ($cfg.tweaks.hideExplorerGallery) {
     Set-RegValue -Path 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}' -Name 'System.IsPinnedToNameSpaceTree' -Type DWord -Value 0
+    $appliedList.Add('hideExplorerGallery')
 }
 if ($cfg.tweaks.enableClipboardHistory) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Clipboard' -Name 'EnableClipboardHistory' -Type DWord -Value 1
+    $appliedList.Add('enableClipboardHistory')
 }
 if ($cfg.tweaks.disableSearchHighlights) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\SearchSettings' -Name 'IsDynamicSearchBoxEnabled' -Type DWord -Value 0
+    $appliedList.Add('disableSearchHighlights')
 } elseif ($cfg.tweaks.runOOSU10 -and -not ($cfg.eeaRegion -and $cfg.eeaRegion.enabled)) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\SearchSettings' -Name 'IsDynamicSearchBoxEnabled' -Type DWord -Value 1
     Write-DeskLog 'Restored HKCU Search Highlights after OOSU10++ (disableSearchHighlights=false in profile)'
 }
 if ($cfg.tweaks.disableScoobe) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement' -Name 'ScoobeSystemSettingEnabled' -Type DWord -Value 0
+    $appliedList.Add('disableScoobe')
+} elseif ($cfg.tweaks.runOOSU10 -and -not ($cfg.eeaRegion -and $cfg.eeaRegion.enabled)) {
+    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement' -Name 'ScoobeSystemSettingEnabled' -ErrorAction SilentlyContinue
+    Write-DeskLog 'Restored HKCU ScoobeSystemSettingEnabled after OOSU10++ (disableScoobe=false in profile)'
 }
 if ($cfg.tweaks.disableStartAccountNotifications) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'Start_AccountNotifications' -Type DWord -Value 0
+    $appliedList.Add('disableStartAccountNotifications')
 }
 if ($cfg.tweaks.hideExplorerCloudRecommendations) {
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name 'ShowCloudFilesInQuickAccess' -Type DWord -Value 0
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer' -Name 'ShowRecommendations' -Type DWord -Value 0
     Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'ShowSyncProviderNotifications' -Type DWord -Value 0
+    $appliedList.Add('hideExplorerCloudRecommendations')
 }
 
 # 9. Optional Win11 Classic Context Menu
@@ -358,6 +422,7 @@ if ($cfg.tweaks.enableClassicContextMenu) {
     }
     Set-ItemProperty -Path $clsidKey -Name '(Default)' -Value '' -Force
     Write-DeskLog 'Enabled Win11 Classic Context Menu'
+    $appliedList.Add('enableClassicContextMenu')
 }
 
 # 10. Post-OOBE EEA / EU DMA per-user Geo sync + elevated DeviceRegion re-assert & Edge fallback
@@ -408,5 +473,6 @@ if (-not $SkipExplorerRestart) {
     }
 }
 
+Write-DeskLog ("Summary: applied={0} [{1}] skipped={2} [{3}]" -f $appliedList.Count, ($appliedList -join ','), $skippedList.Count, ($skippedList -join ','))
 Write-DeskLog 'Apply-DesktopOpt.ps1 completed.'
 exit 0

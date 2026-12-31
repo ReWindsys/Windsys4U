@@ -1250,12 +1250,10 @@ fn apply_ntuser_hive_tweaks(
         _ => None,
     };
     if let Some(sv) = sm_val {
-        set_offline_reg_value(
-            &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Search"),
-            "SearchboxTaskbarMode",
-            "REG_DWORD",
-            sv,
-        )?;
+        let search_key = format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Search");
+        set_offline_reg_value(&search_key, "SearchboxTaskbarMode", "REG_DWORD", sv)?;
+        // Seed SearchboxTaskbarModeCache=1 so Win11 26H2 Explorer honors Default\NTUSER.DAT instead of resetting 0 -> 2 on first logon
+        set_offline_reg_value(&search_key, "SearchboxTaskbarModeCache", "REG_DWORD", "1")?;
     }
     if t.hide_task_view {
         set_offline_reg_value(

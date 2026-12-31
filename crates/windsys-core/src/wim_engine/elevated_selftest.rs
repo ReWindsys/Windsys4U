@@ -422,6 +422,7 @@ fn run_matrix_3pass_synthetic_hives(
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\AppHost"), "EnableWebContentEvaluation") == Some(0), "M2 NTUSER WebContentEval=0", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "TaskbarAl") == Some(1), "M2 NTUSER TaskbarAl=1 (center)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Search"), "SearchboxTaskbarMode") == Some(0), "M2 NTUSER SearchboxTaskbarMode=0 (hide)", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Search"), "SearchboxTaskbarModeCache") == Some(1), "M2 NTUSER SearchboxTaskbarModeCache=1", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "TaskbarGlomLevel") == Some(1), "M2 NTUSER TaskbarGlomLevel=1 (whenFull)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "MMTaskbarGlomLevel") == Some(1), "M2 NTUSER MMTaskbarGlomLevel=1 (whenFull)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "HideFileExt").is_none(), "M2 NTUSER HideFileExt absent", "");
