@@ -295,7 +295,6 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
 
     let deploy_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DeployOpt.ps1"|1"#;
     let deploy_firstlogon_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DeployOpt.ps1" -Phase FirstLogon|1"#;
-    let desktop_pretis_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DesktopOpt.ps1" -Phase PreTis|1"#;
     let desktop_ps = r#"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemDrive%\Windsys_Setup\ModernOpt\Apply-DesktopOpt.ps1"|1"#;
 
     Ok(format!(
@@ -306,7 +305,6 @@ ConfigVer=1.0\r\n\
 [ReadyDeploy]\r\n\
 {ready_block}\r\n\
 [Deploying]\r\n\
-Task1=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
 [DeployOK]\r\n\
 Task1={deploy_ps}\r\n\
 [FirstLogon]\r\n\
@@ -314,10 +312,7 @@ Task1=C|taskkill /f /im msedge.exe\r\n\
 Task2={deploy_firstlogon_ps}\r\n\
 [FirstDesktop]\r\n\
 Task1=C|taskkill /f /im msedge.exe\r\n\
-Task2={desktop_pretis_ps}\r\n\
-Task3=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
-Task4={desktop_ps}\r\n\
-Task5=C|RunDll32.exe USER32.DLL,UpdatePerUserSystemParameters\r\n\
+Task2={desktop_ps}\r\n\
 [OOBE_BG]\r\n\
 OOBE_BG=1\r\n\
 BlackTheme={oobe_bg_black}\r\n\
@@ -342,13 +337,9 @@ Level={uac_lvl}\r\n\
 [OSUpdate]\r\n\
 Use={os_upd_use}\r\n\
 UpdateRun=1\r\n\
-U_Task1=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
-U_Task2={deploy_ps}\r\n\
+U_Task1={deploy_ps}\r\n\
 UpdateDeskRun=1\r\n\
-D_Task1={desktop_pretis_ps}\r\n\
-D_Task2=R|%SystemDrive%\\Windsys_Setup\\tis\\tis.exe|/tweak|1\r\n\
-D_Task3={desktop_ps}\r\n\
-D_Task4=C|RunDll32.exe USER32.DLL,UpdatePerUserSystemParameters\r\n\
+D_Task1={desktop_ps}\r\n\
 Pack=1\r\n\
 ByeDel=1\r\n\
 [DriveLetter]\r\n\
@@ -380,11 +371,6 @@ pub fn render_wtdr_sysopt_with_catalog(
     } else {
         "0"
     };
-    let off_hiber = if resolve_tweak_bool(st, tweaks_catalog, "disableHibernate", false) {
-        "1"
-    } else {
-        "0"
-    };
     let wallpaper_file = match wallpaper_override {
         Some(ov) => ov,
         None => {
@@ -402,10 +388,10 @@ pub fn render_wtdr_sysopt_with_catalog(
 
     format!(
         "[SysOpt]\r\n\
-;Windsys For You - WTDR SysOpt (Defender/Firewall/SmartScreen/Power managed by ModernOpt)\r\n\
+;Windsys For You - WTDR SysOpt (Defender/Firewall/SmartScreen/Power/Hibernate managed by ModernOpt)\r\n\
 Wallpaper={wallpaper_file}\r\n\
 LockScreen=\r\n\
-OffHiber={off_hiber}\r\n\
+OffHiber=\r\n\
 ExcellentPF=\r\n\
 WUControl=0\r\n\
 DisableWD={disable_wd}\r\n\
@@ -1004,13 +990,7 @@ pub fn render_workflow_artifacts(
         &pack_res.content,
     )?;
 
-    // 4. tis\config.ini (UTF-8 NoBOM)
-    write_text_utf8_nobom(
-        &common_dir.join(r"Windsys_Setup\tis\config.ini"),
-        &render_tis_config(profile, tweaks_catalog),
-    )?;
-
-    // 5. ModernOpt\config.json (UTF-8 NoBOM)
+    // 4. ModernOpt\config.json (UTF-8 NoBOM)
     let modern_json = render_modernopt_config_json(
         profile,
         tweaks_catalog,
@@ -1023,7 +1003,7 @@ pub fn render_workflow_artifacts(
         &modern_json,
     )?;
 
-    // 5b. Oobe.xml pre-selected location when EEA & syncUserGeo are enabled (UTF-8 NoBOM)
+    // 4b. Oobe.xml pre-selected location when EEA & syncUserGeo are enabled (UTF-8 NoBOM)
     if get_bool(profile, &["eeaRegion", "enabled"], false)
         && get_bool(profile, &["eeaRegion", "syncUserGeo"], false)
     {
@@ -1040,7 +1020,7 @@ pub fn render_workflow_artifacts(
         )?;
     }
 
-    // 6. Per-volume unattend.xml & WTDR_Config.ini (UTF-8 NoBOM)
+    // 5. Per-volume unattend.xml & WTDR_Config.ini (UTF-8 NoBOM)
     let mut vol_results = Vec::new();
     let mut seen_keys: HashSet<String> = HashSet::new();
     let vols = profile
@@ -1181,14 +1161,15 @@ mod tests {
         assert!(!wtdr.contains("OutDate.exe"));
         assert!(!wtdr.contains("R|powershell.exe|"));
         assert!(wtdr.contains(r"R|%SystemDrive%\Windows\System32\WindowsPowerShell\v1.0\powershell.exe|"));
-        assert!(wtdr.contains("D_Task4="));
+        assert!(!wtdr.contains("tis.exe"));
+        assert!(!wtdr.contains("RunDll32.exe"));
+        assert!(!wtdr.contains("-Phase PreTis"));
         let deploying_sec = wtdr
             .split("[Deploying]\r\n")
             .nth(1)
             .and_then(|s| s.split("[DeployOK]\r\n").next())
             .unwrap_or("");
-        assert!(deploying_sec.contains("tis.exe"));
-        assert!(!deploying_sec.contains("Apply-DeployOpt.ps1"));
+        assert!(deploying_sec.trim().is_empty());
         let deployok_sec = wtdr
             .split("[DeployOK]\r\n")
             .nth(1)
@@ -1207,25 +1188,30 @@ mod tests {
             .nth(1)
             .and_then(|s| s.split("[OOBE_BG]\r\n").next())
             .unwrap_or("");
-        let pos_pretis = firstdesk_sec.find("-Phase PreTis").unwrap();
-        let pos_tis = firstdesk_sec.find("tis.exe").unwrap();
-        let pos_main = firstdesk_sec.find("Task4=").unwrap();
-        let pos_rundll = firstdesk_sec.find("RunDll32.exe").unwrap();
-        assert!(pos_pretis < pos_tis && pos_tis < pos_main && pos_main < pos_rundll);
+        assert!(firstdesk_sec.contains("Task1=C|taskkill /f /im msedge.exe\r\nTask2="));
+        assert!(firstdesk_sec.contains("Apply-DesktopOpt.ps1\"|1\r\n"));
+        assert!(!firstdesk_sec.contains("Task3="));
         let osupd_sec = wtdr
             .split("[OSUpdate]\r\n")
             .nth(1)
             .and_then(|s| s.split("[DriveLetter]\r\n").next())
             .unwrap_or("");
-        let od1 = osupd_sec.find("D_Task1=").unwrap();
-        let od2 = osupd_sec.find("D_Task2=").unwrap();
-        let od3 = osupd_sec.find("D_Task3=").unwrap();
-        let od4 = osupd_sec.find("D_Task4=").unwrap();
-        assert!(od1 < od2 && od2 < od3 && od3 < od4);
-        assert!(osupd_sec[od1..od2].contains("-Phase PreTis"));
-        assert!(osupd_sec[od2..od3].contains("tis.exe"));
-        assert!(osupd_sec[od3..od4].contains("Apply-DesktopOpt.ps1"));
-        assert!(osupd_sec[od4..].contains("RunDll32.exe"));
+        assert!(osupd_sec.contains("U_Task1="));
+        assert!(osupd_sec.contains("Apply-DeployOpt.ps1"));
+        assert!(!osupd_sec.contains("U_Task2="));
+        assert!(osupd_sec.contains("D_Task1="));
+        assert!(osupd_sec.contains("Apply-DesktopOpt.ps1"));
+        assert!(!osupd_sec.contains("D_Task2="));
+
+        let mut sysopt_prof = prof.clone();
+        sysopt_prof["securityAndTweaks"]["disableHibernate"] = json!(true);
+        let sysopt_en = render_wtdr_sysopt_with_catalog(&sysopt_prof, &json!({}), None);
+        assert!(sysopt_en.contains("OffHiber=\r\n"));
+        assert!(sysopt_en.contains("DisableWD=0\r\n"));
+        sysopt_prof["securityAndTweaks"]["defender"] = json!("disabled");
+        let sysopt_dis = render_wtdr_sysopt_with_catalog(&sysopt_prof, &json!({}), None);
+        assert!(sysopt_dis.contains("OffHiber=\r\n"));
+        assert!(sysopt_dis.contains("DisableWD=1\r\n"));
 
         let tcat = json!({
             "forcedDisabledTisKeys": ["Optimize/DeleteScheduledDefrag", "Security/DisableSpectreMeltdownPatch"],
@@ -1546,11 +1532,11 @@ mod tests {
         let nobom_files = [
             r"common\Windows\Windsys.ini",
             r"common\Windsys_Setup\WTDR\WTDR_SysOpt.ini",
-            r"common\Windsys_Setup\tis\config.ini",
             r"common\Windsys_Setup\ModernOpt\config.json",
             r"volumes\Admin\Windows\Panther\unattend.xml",
             r"volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini",
         ];
+        assert!(!stage.join(r"common\Windsys_Setup\tis").exists());
         for rel in nobom_files {
             let bytes = fs::read(stage.join(rel)).unwrap();
             assert!(

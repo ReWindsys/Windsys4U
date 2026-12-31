@@ -393,27 +393,14 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
     $wtdrCfgText = [System.IO.File]::ReadAllText($wtdrCfgPath, [System.Text.Encoding]::UTF8)
     Assert-True ($wtdrCfgText -notmatch '(?i)R\|powershell\.exe\|' -and $wtdrCfgText -match '(?i)R\|%SystemDrive%\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe\|') "$prof WTDR_Config.ini uses full powershell.exe path"
     Assert-True ($wtdrCfgText -match '(?s)\[FirstLogon\].*?-Phase FirstLogon.*?\[FirstDesktop\]') "$prof WTDR_Config.ini [FirstLogon] runs -Phase FirstLogon"
-    Assert-True ($wtdrCfgText -match '(?s)\[FirstDesktop\].*?Task2=.*?-Phase PreTis.*?Task3=.*?tis\.exe.*?Task4=.*?Apply-DesktopOpt\.ps1.*?Task5=.*?RunDll32\.exe.*?\[OOBE_BG\]') "$prof WTDR_Config.ini [FirstDesktop] order is PreTis -> tis -> Main -> RunDll32"
-    Assert-True ($wtdrCfgText -match '(?s)\[OSUpdate\].*?D_Task1=.*?-Phase PreTis.*?D_Task2=.*?tis\.exe.*?D_Task3=.*?Apply-DesktopOpt\.ps1.*?D_Task4=.*?RunDll32\.exe') "$prof WTDR_Config.ini [OSUpdate] order is PreTis -> tis -> Main -> RunDll32"
+    Assert-True ($wtdrCfgText -notmatch '(?i)tis\.exe' -and $wtdrCfgText -notmatch '(?i)RunDll32\.exe' -and $wtdrCfgText -notmatch '(?i)-Phase\s+PreTis') "$prof WTDR_Config.ini removes tis.exe, RunDll32.exe, and PreTis"
+    Assert-True ($wtdrCfgText -match '(?s)\[Deploying\]\r?\n\[DeployOK\]\r?\nTask1=.*?Apply-DeployOpt\.ps1') "$prof WTDR_Config.ini [Deploying] is empty and [DeployOK] runs Apply-DeployOpt.ps1"
+    Assert-True ($wtdrCfgText -match '(?s)\[FirstDesktop\]\r?\nTask1=C\|taskkill /f /im msedge\.exe\r?\nTask2=.*?Apply-DesktopOpt\.ps1"\|\d\r?\n\[OOBE_BG\]') "$prof WTDR_Config.ini [FirstDesktop] runs taskkill -> Apply-DesktopOpt.ps1 only"
+    Assert-True ($wtdrCfgText -match '(?s)\[OSUpdate\].*?U_Task1=.*?Apply-DeployOpt\.ps1.*?UpdateDeskRun=1\r?\nD_Task1=.*?Apply-DesktopOpt\.ps1"\|\d\r?\nPack=1') "$prof WTDR_Config.ini [OSUpdate] runs native U_Task1 & D_Task1 only"
 
-    $tisText = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\tis\config.ini'), [System.Text.Encoding]::UTF8)
-    foreach ($bannedRule in @(
-        'Optimize/DeleteScheduledDefrag',
-        'Optimize/Less_AutoEndTasks_AppTimeout',
-        'Optimize/DisableHibernate',
-        'Security/DisableSpectreMeltdownPatch',
-        'Security/Network_EnableOldSecureProtocols',
-        'Security/Network_DisableFireWall',
-        'Security/DisableSmartScreen',
-        'Security/DisableExecuteRiskWarn',
-        'Security/DisbaleAutoRun',
-        'Shell/DismPP_DisableWinSomePromotionTips',
-        'Shell/Explorer/DismPP_NewShortcutNotAddNotes',
-        'Shell/DismPP_SetWallpaperHighQuality',
-        'Settings/DismPP_EnableKeypad'
-    )) {
-        Assert-True ($tisText -match "(?s)\[$([regex]::Escape($bannedRule))\].*?apply=0") "$prof TIS disables rule: $bannedRule"
-    }
+    $wtdrSysOptText = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\WTDR\WTDR_SysOpt.ini'), [System.Text.Encoding]::UTF8)
+    Assert-True ($wtdrSysOptText -match '(?m)^OffHiber=\r?$') "$prof WTDR_SysOpt.ini leaves OffHiber empty (owned by Apply-DeployOpt.ps1)"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage 'common\Windsys_Setup\tis'))) "$prof DryRun does not emit Windsys_Setup\tis"
 
     $moJson = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\ModernOpt\config.json'), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     Assert-True ($moJson.meta.version -notmatch '\$\{date\(') "$prof ModernOpt meta.version expanded"
@@ -521,15 +508,17 @@ foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disab
 Assert-True $eeaLinkedOk 'All 6 EEA-related tweaks belong to group eea_benefits in catalog'
 Assert-True ($eeaRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
 
-# Phase 3 M1 shadow-native TIS regression checks
+# Phase 3 M2 native primary path cutover regression checks
 $m1CommonTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Common-OptLib.ps1') -Raw -Encoding UTF8
 $m1DeployTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1') -Raw -Encoding UTF8
 $m1DeskTxt   = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1') -Raw -Encoding UTF8
 $m1CatTxt    = Get-Content -LiteralPath (Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml') -Raw -Encoding UTF8
+$pipelineTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\src\wim_engine\pipeline.rs') -Raw -Encoding UTF8
 Assert-True ($m1CommonTxt -match '\[AllowEmptyString\(\)\]' -and $m1CommonTxt -match 'function Ensure-BlankShortcutIcon') 'Common-OptLib.ps1 supports empty REG_SZ and Ensure-BlankShortcutIcon'
-Assert-True ($m1DeployTxt -match 'Shell Extensions\\Blocked' -and $m1DeployTxt -match 'HideRecentlyAddedApps' -and $m1DeployTxt -match 'AllowDevelopmentWithoutDevLicense' -and $m1DeployTxt -match 'DontOfferThroughWUAU' -and $m1DeployTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)') 'Apply-DeployOpt.ps1 covers shadow-native TIS rules and OOSU10 restore branches'
-Assert-True ($m1DeskTxt -match 'ShowRecent' -and $m1DeskTxt -match 'ShowFrequent' -and $m1DeskTxt -match 'LaunchTo' -and $m1DeskTxt -match 'Default Mode' -and $m1DeskTxt -match 'ShowStatus' -and $m1DeskTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)') 'Apply-DesktopOpt.ps1 covers shadow-native TIS rules and OOSU10 restore branches'
-Assert-True ($m1CatTxt -notmatch 'layers:\s*\[\s*tis\s*\]') 'tweaks-catalog.yaml has zero [tis]-only layers entries (M1 shadow parity)'
+Assert-True ($m1DeployTxt -match 'Shell Extensions\\Blocked' -and $m1DeployTxt -match 'HideRecentlyAddedApps' -and $m1DeployTxt -match 'AllowDevelopmentWithoutDevLicense' -and $m1DeployTxt -match 'DontOfferThroughWUAU' -and $m1DeployTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)') 'Apply-DeployOpt.ps1 covers native TIS rules and OOSU10 restore branches'
+Assert-True ($m1DeskTxt -match 'ShowRecent' -and $m1DeskTxt -match 'ShowFrequent' -and $m1DeskTxt -match 'LaunchTo' -and $m1DeskTxt -match 'Default Mode' -and $m1DeskTxt -match 'ShowStatus' -and $m1DeskTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)' -and $m1DeskTxt -match 'function Invoke-DesktopOOSU10') 'Apply-DesktopOpt.ps1 covers native TIS rules, OOSU10 restore branches, and Invoke-DesktopOOSU10'
+Assert-True ($m1CatTxt -notmatch '(?m)^\s*target:\s*tis\s*$' -and $m1CatTxt -notmatch '(?m)^\s*layers:\s*\[[^\]]*\btis\b[^\]]*\]') 'tweaks-catalog.yaml has zero tis targets or tis layers (M2 native primary)'
+Assert-True ($pipelineTxt -notmatch 'Windsys_Setup\\tis') 'wim_engine pipeline does not inject Windsys_Setup\tis'
 
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow

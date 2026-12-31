@@ -514,7 +514,7 @@ function Apply-MachinePolicies {
         Write-OptLog 'Disabled Windows Backup/Restore and OneDrive KFM opt-in'
     }
 
-    # 14. Shadow-native TIS machine-level rules (M1 parallel parity)
+    # 14. Native machine-level system, shell & Windows Update policies (migrated from TIS)
     if ($cfg.tweaks.disableBandwidthLimit) {
         Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched' -Name 'NonBestEffortLimit' -Type DWord -Value 0
         Write-OptLog 'Disabled QoS NonBestEffortLimit (0%)'
@@ -603,7 +603,7 @@ switch ($Phase) {
         Apply-EdgeUninstall
     }
     'ReassertPolicies' {
-        # Re-assert HKLM policies after elevated desktop PreTis OOSU10++ run
+        # Re-assert HKLM policies after elevated desktop OOSU10++ run
         Apply-MachinePolicies
     }
 }

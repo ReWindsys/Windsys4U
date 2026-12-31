@@ -289,6 +289,17 @@ pub fn run_elevated_self_test(
         vars.insert("arch".into(), "X64".into());
         let rendered = render_workflow_artifacts(&stage_dir, &ltsc, &tweaks_cat, &packs_cat, &repo_root.join(r"assets\packs"), &vars, "26H2", false)?;
         rep.check(
+            !rendered.common_dir.join(r"Windsys_Setup\tis\config.ini").exists(),
+            "M2 cutover: tis\\config.ini not emitted in stage",
+            "",
+        );
+        let sysopt_stage = fs::read_to_string(rendered.common_dir.join(r"Windsys_Setup\WTDR\WTDR_SysOpt.ini")).unwrap_or_default();
+        rep.check(
+            sysopt_stage.contains("OffHiber=\r\n"),
+            "M2 cutover: WTDR_SysOpt.ini leaves OffHiber empty",
+            "",
+        );
+        rep.check(
             repo_root.join(r"runtime\wtdr\WindsysTakeover.exe").is_file(),
             "runtime\\wtdr\\WindsysTakeover.exe present",
             "",
@@ -333,6 +344,12 @@ pub fn run_elevated_self_test(
         let re_adm0 = Regex::new(r"(?m)^AdminUser=\r?$").unwrap();
         rep.check(re_adm1.is_match(&String::from_utf8_lossy(&v1_cfg.stdout)), "ESD Vol 1 has AdminUser=1", "");
         rep.check(re_adm0.is_match(&String::from_utf8_lossy(&v2_cfg.stdout)), "ESD Vol 2 has AdminUser= (empty)", "");
+        let v1_cfg_str = String::from_utf8_lossy(&v1_cfg.stdout);
+        rep.check(
+            !v1_cfg_str.contains("tis.exe") && !v1_cfg_str.contains("RunDll32.exe") && !v1_cfg_str.contains("-Phase PreTis"),
+            "ESD Vol 1 WTDR_Config.ini uses native path without tis.exe/PreTis/RunDll32",
+            "",
+        );
 
         rep.log(format!("ELEVATED RESULT: {} passed, {} failed", rep.passed, rep.failed));
         Ok(())

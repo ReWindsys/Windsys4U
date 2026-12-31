@@ -2,7 +2,7 @@
 <#
 .SYNOPSIS
     Windsys For You - First-Desktop per-user optimization script.
-    Handles optional Plan A OOSU10++ PreTis run, HKLM policy re-assertion, smart power plan,
+    Handles optional OOSU10++ pre-run, HKLM policy re-assertion, smart power plan,
     Win11 Explorer/Taskbar/Ad/Security tweaks, post-OOBE EEA sync, optional Edge uninstall fallback
     (strictly preserving WebView2), and single clean Explorer restart.
 #>
@@ -45,39 +45,45 @@ try {
     exit 0
 }
 
-# PreTis Phase (Plan A): run OOSU10++ in user context BEFORE tis.exe and ModernOpt Main
-if ($Phase -eq 'PreTis') {
-    if ($cfg.tweaks.runOOSU10) {
-        if (-not $isElevated) {
-            Write-DeskLog 'INFO: Skipping OOSU10++ in PreTis (non-elevated token).'
-        } else {
-            $ooExe = Join-Path $PrivacyDir 'OOSU10.exe'
-            $ooCfg = Join-Path $PrivacyDir 'ooshutup10.cfg'
-            if ((Test-Path -LiteralPath $ooExe) -and (Test-Path -LiteralPath $ooCfg)) {
-                try {
-                    $proc = Start-Process -FilePath $ooExe -ArgumentList "`"$ooCfg`" /quiet" -Wait -PassThru -WindowStyle Hidden
-                    Write-DeskLog "Executed PreTis OOSU10++ (exit=$($proc.ExitCode))"
-                } catch {
-                    Write-DeskLog "WARN: PreTis OOSU10++ failed: $($_.Exception.Message)"
-                }
-            } else {
-                Write-DeskLog "INFO: runOOSU10 requested but OOSU10.exe or cfg not found in $PrivacyDir, skipped."
-            }
-        }
+function Invoke-DesktopOOSU10 {
+    if (-not $cfg.tweaks.runOOSU10) { return }
+    if (-not $isElevated) {
+        Write-DeskLog 'INFO: Skipping OOSU10++ (non-elevated token).'
+        return
     }
+    $ooExe = Join-Path $PrivacyDir 'OOSU10.exe'
+    $ooCfg = Join-Path $PrivacyDir 'ooshutup10.cfg'
+    if ((Test-Path -LiteralPath $ooExe) -and (Test-Path -LiteralPath $ooCfg)) {
+        try {
+            $proc = Start-Process -FilePath $ooExe -ArgumentList "`"$ooCfg`" /quiet" -Wait -PassThru -WindowStyle Hidden
+            Write-DeskLog "Executed OOSU10++ before ModernOpt policies (exit=$($proc.ExitCode))"
+        } catch {
+            Write-DeskLog "WARN: OOSU10++ failed: $($_.Exception.Message)"
+        }
+    } else {
+        Write-DeskLog "INFO: runOOSU10 requested but OOSU10.exe or cfg not found in $PrivacyDir, skipped."
+    }
+}
+
+# PreTis Phase (kept for backward compatibility): run OOSU10++ only and exit
+if ($Phase -eq 'PreTis') {
+    Invoke-DesktopOOSU10
     Write-DeskLog 'Apply-DesktopOpt.ps1 (Phase=PreTis) completed.'
     exit 0
 }
 
-# Main Phase: if runOOSU10 ran in PreTis with elevation, re-assert HKLM policies so Studio choices always win
-if ($cfg.tweaks.runOOSU10 -and $isElevated) {
-    $deployOptScript = Join-Path $PSScriptRoot 'Apply-DeployOpt.ps1'
-    if (Test-Path -LiteralPath $deployOptScript) {
-        try {
-            & $deployOptScript -ConfigPath $ConfigPath -Phase ReassertPolicies -PrivacyDir $PrivacyDir
-            Write-DeskLog 'Re-asserted HKLM policies via Apply-DeployOpt.ps1 -Phase ReassertPolicies'
-        } catch {
-            Write-DeskLog "WARN: Failed to re-assert HKLM policies: $($_.Exception.Message)"
+# Main Phase: if runOOSU10 is enabled, run OOSU10++ first, then re-assert HKLM policies so Studio choices always win
+if ($cfg.tweaks.runOOSU10) {
+    Invoke-DesktopOOSU10
+    if ($isElevated) {
+        $deployOptScript = Join-Path $PSScriptRoot 'Apply-DeployOpt.ps1'
+        if (Test-Path -LiteralPath $deployOptScript) {
+            try {
+                & $deployOptScript -ConfigPath $ConfigPath -Phase ReassertPolicies -PrivacyDir $PrivacyDir
+                Write-DeskLog 'Re-asserted HKLM policies via Apply-DeployOpt.ps1 -Phase ReassertPolicies'
+            } catch {
+                Write-DeskLog "WARN: Failed to re-assert HKLM policies: $($_.Exception.Message)"
+            }
         }
     }
 }

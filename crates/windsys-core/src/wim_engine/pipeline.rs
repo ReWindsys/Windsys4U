@@ -1306,8 +1306,8 @@ where
     let custom_overlay = &ctx.custom_overlay;
     let snapshot_yaml = &ctx.snapshot_yaml;
     // Stage 4: Inject runtime components, packs, deploy scripts, overlay & offline registry
-    log_out(on_event, "\n[3/5] Injecting WTDR, WSHub, TIS, ModernOpt, packs & configs...");
-    tracker.update("inject", 10.0, "正在注入 WTDR / WSHub / TIS / ModernOpt 与软件包...", true, on_event);
+    log_out(on_event, "\n[3/5] Injecting WTDR, WSHub, ModernOpt, packs & configs...");
+    tracker.update("inject", 10.0, "正在注入 WTDR / WSHub / ModernOpt 与软件包...", true, on_event);
 
     let wtdr_dest = mount_dir.join(r"Windsys_Setup\WTDR");
     let wtdr_pack_dest = wtdr_dest.join("WTDR.Pack");
@@ -1341,15 +1341,6 @@ where
         wtdr_pack_dest.join("WTDR.Pack.exe"),
     )
     .map_err(|e| e.to_string())?;
-
-    let tis_src = runtime_dir.join("tis");
-    if !tis_src.join("tis.exe").is_file() {
-        return Err(format!(
-            "Required runtime binary missing: {}",
-            tis_src.join("tis.exe").display()
-        ));
-    }
-    copy_dir_recursive(&tis_src, &mount_dir.join(r"Windsys_Setup\tis"))?;
 
     let other_src = runtime_dir.join("other");
     if !other_src.join("Deploying_Helper.exe").is_file() {
