@@ -10,6 +10,36 @@ use std::time::Duration;
 
 pub const WTDR_TAKEOVER_CMDLINE: &str = r"..\..\Windsys_Setup\WTDR\WindsysTakeover.exe";
 
+pub const PHOTO_VIEWER_FILE_ASSOCS: &[&str] = &[
+    ".bmp", ".dib", ".gif", ".jfif", ".jpe", ".jpeg", ".jpg", ".jxr", ".png", ".tif",
+];
+
+/// Generates a valid 1,150-byte 16x16 32bpp RGBA fully transparent Windows ICO file.
+/// Used for `removeShortcutArrow` (`%SystemRoot%\Blank.ico`) without relying on AutoIt3 hex blobs.
+pub fn build_transparent_ico_16x16() -> Vec<u8> {
+    let mut ico = Vec::with_capacity(1150);
+    // ICONDIR (6 bytes): reserved=0, type=1 (icon), count=1
+    ico.extend_from_slice(&[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]);
+    // ICONDIRENTRY (16 bytes): 16x16, 0 colors, reserved=0, planes=1, bpp=32, bytesInRes=1128, offset=22
+    ico.extend_from_slice(&[
+        16, 16, 0, 0, 0x01, 0x00, 32, 0x00,
+    ]);
+    ico.extend_from_slice(&(1128u32).to_le_bytes());
+    ico.extend_from_slice(&(22u32).to_le_bytes());
+    // BITMAPINFOHEADER (40 bytes): size=40, width=16, height=32 (XOR+AND), planes=1, bpp=32, rest=0
+    ico.extend_from_slice(&(40u32).to_le_bytes());
+    ico.extend_from_slice(&(16i32).to_le_bytes());
+    ico.extend_from_slice(&(32i32).to_le_bytes());
+    ico.extend_from_slice(&(1u16).to_le_bytes());
+    ico.extend_from_slice(&(32u16).to_le_bytes());
+    ico.extend_from_slice(&[0u8; 24]);
+    // XOR pixel mask: 16x16x4 = 1024 zeroed RGBA bytes (alpha=0 => fully transparent)
+    ico.resize(ico.len() + 1024, 0x00);
+    // AND mask: 16 rows x 4-byte padded row = 64 bytes of 0xFF (fully transparent)
+    ico.resize(ico.len() + 64, 0xFF);
+    ico
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct OfflineWindowsVersion {
     pub display_version: String,
@@ -328,10 +358,13 @@ pub fn read_hklm_reg_sz(subkey: &str, value_name: &str) -> Option<String> {
             std::ptr::null_mut(),
             &mut buf_bytes,
         );
-        if rc != ERROR_SUCCESS || buf_bytes == 0 || (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ)
-        {
+        if rc != ERROR_SUCCESS || (reg_type != REG_SZ && reg_type != REG_EXPAND_SZ) {
             RegCloseKey(hkey);
             return None;
+        }
+        if buf_bytes == 0 {
+            RegCloseKey(hkey);
+            return Some(String::new());
         }
         let mut buf = vec![0u16; (buf_bytes as usize + 1) / 2];
         let rc2 = RegQueryValueExW(
@@ -537,6 +570,38 @@ pub fn apply_offline_registry_tweaks_with_log(
         resolve_tweak_bool(st, tweaks_catalog, "disableDeliveryOptimization", true);
     let exclude_driver_updates =
         resolve_tweak_bool(st, tweaks_catalog, "excludeDriverUpdates", false);
+    let disable_telemetry = resolve_tweak_bool(st, tweaks_catalog, "disableTelemetry", true);
+    let disable_remote_registry =
+        resolve_tweak_bool(st, tweaks_catalog, "disableRemoteRegistry", true);
+    let disable_bandwidth_limit =
+        resolve_tweak_bool(st, tweaks_catalog, "disableBandwidthLimit", true);
+    let open_explorer_this_pc =
+        resolve_tweak_bool(st, tweaks_catalog, "openExplorerThisPC", true);
+    let show_this_pc_icon = resolve_tweak_bool(st, tweaks_catalog, "showThisPCIcon", true);
+    let show_user_folder_icon =
+        resolve_tweak_bool(st, tweaks_catalog, "showUserFolderIcon", true);
+    let remove_shortcut_arrow =
+        resolve_tweak_bool(st, tweaks_catalog, "removeShortcutArrow", false);
+    let hide_frequent = resolve_tweak_bool(st, tweaks_catalog, "hideQuickAccessFrequent", true);
+    let disable_start_new_app_highlight =
+        resolve_tweak_bool(st, tweaks_catalog, "disableStartMenuNewAppHighlight", true);
+    let enable_photo_viewer = resolve_tweak_bool(st, tweaks_catalog, "enablePhotoViewer", false);
+    let enable_developer_mode =
+        resolve_tweak_bool(st, tweaks_catalog, "enableDeveloperMode", false);
+    let disable_offline_files_menu =
+        resolve_tweak_bool(st, tweaks_catalog, "disableOfflineFilesMenu", true);
+    let disable_sharing_menu = resolve_tweak_bool(st, tweaks_catalog, "disableSharingMenu", true);
+    let ms_pinyin_default_eng = resolve_tweak_bool(st, tweaks_catalog, "msPinyinDefaultEng", true);
+    let ms_pinyin_auto_correction =
+        resolve_tweak_bool(st, tweaks_catalog, "msPinyinAutoCorrection", true);
+    let ms_pinyin_fuzzy_input = resolve_tweak_bool(st, tweaks_catalog, "msPinyinFuzzyInput", false);
+    let hide_lang_bar_help = resolve_tweak_bool(st, tweaks_catalog, "hideLangBarHelp", true);
+    let hide_lang_bar_to_taskbar =
+        resolve_tweak_bool(st, tweaks_catalog, "hideLangBarToTaskbar", true);
+    let wu_auto_install_minor = resolve_tweak_bool(st, tweaks_catalog, "wuAutoInstallMinor", true);
+    let wu_no_auto_reboot_logged_on =
+        resolve_tweak_bool(st, tweaks_catalog, "wuNoAutoRebootLoggedOn", true);
+    let wu_skip_msrt = resolve_tweak_bool(st, tweaks_catalog, "wuSkipMsrt", true);
     let eea_sync_geo = get_bool(profile, &["eeaRegion", "syncUserGeo"], false);
     let (eea_nation, eea_name) = get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
 
@@ -614,6 +679,28 @@ pub fn apply_offline_registry_tweaks_with_log(
                 "1",
             )?;
         }
+        if disable_telemetry {
+            set_offline_reg_value(
+                &format!(r"{rk}\{cs}\Services\DiagTrack"),
+                "Start",
+                "REG_DWORD",
+                "4",
+            )?;
+        }
+        if disable_remote_registry {
+            set_offline_reg_value(
+                &format!(r"{rk}\{cs}\Control\SecurePipeServers\winreg"),
+                "RemoteRegAccess",
+                "REG_DWORD",
+                "1",
+            )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\{cs}\Services\RemoteRegistry"),
+                "Start",
+                "REG_DWORD",
+                "4",
+            )?;
+        }
         guard.unload()?;
     }
 
@@ -674,6 +761,12 @@ pub fn apply_offline_registry_tweaks_with_log(
                 "REG_DWORD",
                 "1",
             )?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows Defender Security Center\Notifications"),
+                "DisableNotifications",
+                "REG_DWORD",
+                "1",
+            )?;
         } else {
             remove_offline_reg_value(
                 &format!(r"{rk}\Policies\Microsoft\Windows Defender"),
@@ -682,6 +775,10 @@ pub fn apply_offline_registry_tweaks_with_log(
             remove_offline_reg_value(
                 &format!(r"{rk}\Policies\Microsoft\Windows Defender\Real-Time Protection"),
                 "DisableRealtimeMonitoring",
+            );
+            remove_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows Defender Security Center\Notifications"),
+                "DisableNotifications",
             );
         }
 
@@ -853,9 +950,118 @@ pub fn apply_offline_registry_tweaks_with_log(
             set_offline_reg_value(&ser, "WaitForIdleState", "REG_DWORD", "0")?;
         }
         if disable_wer {
+            let wer_key = format!(r"{rk}\Policies\Microsoft\Windows\Windows Error Reporting");
+            set_offline_reg_value(&wer_key, "Disabled", "REG_DWORD", "1")?;
+            set_offline_reg_value(&wer_key, "LoggingDisabled", "REG_DWORD", "1")?;
+        }
+        if disable_telemetry {
             set_offline_reg_value(
-                &format!(r"{rk}\Policies\Microsoft\Windows\Windows Error Reporting"),
-                "Disabled",
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Policies\DataCollection"),
+                "AllowTelemetry",
+                "REG_DWORD",
+                "0",
+            )?;
+            let dc_pol = format!(r"{rk}\Policies\Microsoft\Windows\DataCollection");
+            set_offline_reg_value(&dc_pol, "AllowTelemetry", "REG_DWORD", "0")?;
+            set_offline_reg_value(&dc_pol, "DoNotShowFeedbackNotifications", "REG_DWORD", "1")?;
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\CloudContent"),
+                "DisableWindowsConsumerFeatures",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_bandwidth_limit {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\Psched"),
+                "NonBestEffortLimit",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if show_this_pc_icon {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"),
+                "{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if show_user_folder_icon {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"),
+                "{59031a47-3f72-44a7-89c5-5595fe6b30ee}",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if remove_shortcut_arrow {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons"),
+                "29",
+                "REG_EXPAND_SZ",
+                r"%SystemRoot%\Blank.ico,0",
+            )?;
+        }
+        if disable_start_new_app_highlight {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\Explorer"),
+                "HideRecentlyAddedApps",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if enable_photo_viewer {
+            let assoc_key =
+                format!(r"{rk}\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations");
+            for ext in PHOTO_VIEWER_FILE_ASSOCS {
+                set_offline_reg_value(&assoc_key, ext, "REG_SZ", "PhotoViewer.FileAssoc.Tiff")?;
+            }
+        }
+        if enable_developer_mode {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\AppModelUnlock"),
+                "AllowDevelopmentWithoutDevLicense",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if disable_offline_files_menu {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked"),
+                "{474C98EE-CF3D-41f5-80E3-4AAB0AB04301}",
+                "REG_SZ",
+                "",
+            )?;
+        }
+        if disable_sharing_menu {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked"),
+                "{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}",
+                "REG_SZ",
+                "",
+            )?;
+        }
+        if wu_auto_install_minor {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\WindowsUpdate\AU"),
+                "AutoInstallMinorUpdates",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if wu_no_auto_reboot_logged_on {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\WindowsUpdate\AU"),
+                "NoAutoRebootWithLoggedOnUsers",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if wu_skip_msrt {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\MRT"),
+                "DontOfferThroughWUAU",
                 "REG_DWORD",
                 "1",
             )?;
@@ -998,6 +1204,14 @@ pub fn apply_offline_registry_tweaks_with_log(
                 "OneDriveSetup",
             );
         }
+        if get_bool(profile, &["bypass", "hideUnsupportedHardwareWatermark"], false) {
+            set_offline_reg_value(
+                &format!(r"{rk}\Control Panel\UnsupportedHardwareNotificationCache"),
+                "SV2",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
         if disable_exec_risk {
             let assoc_key =
                 format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Policies\Associations");
@@ -1124,11 +1338,91 @@ pub fn apply_offline_registry_tweaks_with_log(
         }
         if hide_recent {
             set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer"),
+                "ShowRecent",
+                "REG_DWORD",
+                "0",
+            )?;
+            set_offline_reg_value(
                 &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
                 "Start_TrackDocs",
                 "REG_DWORD",
                 "0",
             )?;
+        }
+        if hide_frequent {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer"),
+                "ShowFrequent",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if open_explorer_this_pc {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "LaunchTo",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if show_this_pc_icon {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"),
+                "{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if show_user_folder_icon {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"),
+                "{59031a47-3f72-44a7-89c5-5595fe6b30ee}",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if disable_start_new_app_highlight {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "Start_NotifyNewApps",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
+        if ms_pinyin_default_eng {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\InputMethod\Settings\CHS"),
+                "Default Mode",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if ms_pinyin_auto_correction {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\InputMethod\Settings\CHS"),
+                "Enable Auto Correction",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
+        if ms_pinyin_fuzzy_input {
+            let chs_key = format!(r"{rk}\Software\Microsoft\InputMethod\Settings\CHS");
+            set_offline_reg_value(&chs_key, "Enable Fuzzy Input", "REG_DWORD", "1")?;
+            set_offline_reg_value(&chs_key, "EnableSmartFuzzyPinyin", "REG_DWORD", "1")?;
+        }
+        if hide_lang_bar_help {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\CTF\LangBar\ItemState\{{ED9D5450-EBE6-4255-8289-F8A31E687228}}"),
+                "DemoteLevel",
+                "REG_DWORD",
+                "3",
+            )?;
+        }
+        if hide_lang_bar_to_taskbar {
+            let lb_key = format!(r"{rk}\Software\Microsoft\CTF\LangBar");
+            set_offline_reg_value(&lb_key, "ShowStatus", "REG_DWORD", "4")?;
+            set_offline_reg_value(&lb_key, "ExtraIconsOnMinimized", "REG_DWORD", "0")?;
         }
         if new_shortcut_no_suffix {
             set_offline_reg_value(
@@ -1384,5 +1678,36 @@ mod tests {
         assert!(!is_access_denied_reg_err("reg add failed (exit Some(1)): ERROR: The system was unable to find the specified registry key or value."));
         assert!(!is_access_denied_reg_err("ERROR: 0x57 invalid parameter"));
         assert!(!is_access_denied_reg_err("Win32 error 50"));
+    }
+
+    #[test]
+    fn builds_valid_transparent_16x16_ico() {
+        let ico = build_transparent_ico_16x16();
+        assert_eq!(ico.len(), 1150);
+        // ICONDIR header: reserved=0, type=1, count=1
+        assert_eq!(&ico[0..6], &[0x00, 0x00, 0x01, 0x00, 0x01, 0x00]);
+        // ICONDIRENTRY: 16x16, 32bpp, bytesInRes=1128, offset=22
+        assert_eq!(ico[6], 16);
+        assert_eq!(ico[7], 16);
+        assert_eq!(u16::from_le_bytes([ico[12], ico[13]]), 32);
+        assert_eq!(u32::from_le_bytes([ico[14], ico[15], ico[16], ico[17]]), 1128);
+        assert_eq!(u32::from_le_bytes([ico[18], ico[19], ico[20], ico[21]]), 22);
+        // BITMAPINFOHEADER: biSize=40, width=16, height=32, planes=1, bpp=32
+        assert_eq!(u32::from_le_bytes([ico[22], ico[23], ico[24], ico[25]]), 40);
+        assert_eq!(i32::from_le_bytes([ico[26], ico[27], ico[28], ico[29]]), 16);
+        assert_eq!(i32::from_le_bytes([ico[30], ico[31], ico[32], ico[33]]), 32);
+        assert_eq!(u16::from_le_bytes([ico[34], ico[35]]), 1);
+        assert_eq!(u16::from_le_bytes([ico[36], ico[37]]), 32);
+        // XOR mask: 1024 zeroed RGBA bytes; AND mask: 64 0xFF bytes
+        assert!(ico[62..1086].iter().all(|&b| b == 0x00));
+        assert!(ico[1086..1150].iter().all(|&b| b == 0xFF));
+    }
+
+    #[test]
+    fn photo_viewer_assoc_list_covers_standard_formats() {
+        assert_eq!(PHOTO_VIEWER_FILE_ASSOCS.len(), 10);
+        for ext in [".bmp", ".jpg", ".jpeg", ".png", ".gif", ".tif"] {
+            assert!(PHOTO_VIEWER_FILE_ASSOCS.contains(&ext), "missing {ext}");
+        }
     }
 }

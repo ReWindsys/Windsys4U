@@ -1443,6 +1443,20 @@ where
         log_out(on_event, "  >> Embedded profile snapshot: Windsys_Setup\\Windsys_Profile.yaml");
     }
 
+    if crate::schema::resolve_tweak_bool(
+        profile.get("securityAndTweaks").unwrap_or(&Value::Null),
+        tweaks_catalog,
+        "removeShortcutArrow",
+        false,
+    ) {
+        let win_dir = mount_dir.join("Windows");
+        fs::create_dir_all(&win_dir).map_err(|e| e.to_string())?;
+        let blank_ico = win_dir.join("Blank.ico");
+        fs::write(&blank_ico, crate::offline_reg::build_transparent_ico_16x16())
+            .map_err(|e| format!("Failed writing Blank.ico: {e}"))?;
+        log_out(on_event, "  >> Wrote transparent shortcut mask icon: Windows\\Blank.ico");
+    }
+
     tracker.update("inject", 60.0, "正在写入离线注册表策略...", true, on_event);
     apply_offline_registry_tweaks_with_log(
         &mount_dir,
