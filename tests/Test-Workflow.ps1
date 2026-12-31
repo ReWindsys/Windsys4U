@@ -521,6 +521,16 @@ foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disab
 Assert-True $eeaLinkedOk 'All 6 EEA-related tweaks belong to group eea_benefits in catalog'
 Assert-True ($eeaRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
 
+# Phase 3 M1 shadow-native TIS regression checks
+$m1CommonTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Common-OptLib.ps1') -Raw -Encoding UTF8
+$m1DeployTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1') -Raw -Encoding UTF8
+$m1DeskTxt   = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1') -Raw -Encoding UTF8
+$m1CatTxt    = Get-Content -LiteralPath (Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml') -Raw -Encoding UTF8
+Assert-True ($m1CommonTxt -match '\[AllowEmptyString\(\)\]' -and $m1CommonTxt -match 'function Ensure-BlankShortcutIcon') 'Common-OptLib.ps1 supports empty REG_SZ and Ensure-BlankShortcutIcon'
+Assert-True ($m1DeployTxt -match 'Shell Extensions\\Blocked' -and $m1DeployTxt -match 'HideRecentlyAddedApps' -and $m1DeployTxt -match 'AllowDevelopmentWithoutDevLicense' -and $m1DeployTxt -match 'DontOfferThroughWUAU' -and $m1DeployTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)') 'Apply-DeployOpt.ps1 covers shadow-native TIS rules and OOSU10 restore branches'
+Assert-True ($m1DeskTxt -match 'ShowRecent' -and $m1DeskTxt -match 'ShowFrequent' -and $m1DeskTxt -match 'LaunchTo' -and $m1DeskTxt -match 'Default Mode' -and $m1DeskTxt -match 'ShowStatus' -and $m1DeskTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)') 'Apply-DesktopOpt.ps1 covers shadow-native TIS rules and OOSU10 restore branches'
+Assert-True ($m1CatTxt -notmatch 'layers:\s*\[\s*tis\s*\]') 'tweaks-catalog.yaml has zero [tis]-only layers entries (M1 shadow parity)'
+
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow
 if ($cliExe -and $7z) {

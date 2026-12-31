@@ -161,6 +161,16 @@ pub fn run_elevated_self_test(
         let mut ltsc = read_yaml_as_json(&repo_root.join(r"profiles\pro-ltsc-like.yaml"))?;
         ltsc["securityAndTweaks"]["disableReservedStorage"] = serde_json::json!(true);
         ltsc["securityAndTweaks"]["enableClassicContextMenu"] = serde_json::json!(true);
+        ltsc["securityAndTweaks"]["removeShortcutArrow"] = serde_json::json!(true);
+        ltsc["securityAndTweaks"]["enablePhotoViewer"] = serde_json::json!(true);
+        ltsc["securityAndTweaks"]["enableDeveloperMode"] = serde_json::json!(true);
+        ltsc["securityAndTweaks"]["msPinyinFuzzyInput"] = serde_json::json!(true);
+        let blank_ico_dir = mount_dir.join("Windows");
+        fs::create_dir_all(&blank_ico_dir).map_err(|e| e.to_string())?;
+        let blank_ico_path = blank_ico_dir.join("Blank.ico");
+        fs::write(&blank_ico_path, crate::offline_reg::build_transparent_ico_16x16()).map_err(|e| e.to_string())?;
+        let blank_ico_len = fs::metadata(&blank_ico_path).map(|m| m.len()).unwrap_or(0);
+        rep.check(blank_ico_len == 1150, "Windows\\Blank.ico written (1150 bytes)", &blank_ico_len.to_string());
         apply_offline_registry_tweaks_with_log(
             &mount_dir,
             &ltsc,
@@ -184,6 +194,9 @@ pub fn run_elevated_self_test(
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Setup\LabConfig"), "BypassTPMCheck") == Some(1), "SYSTEM LabConfig BypassTPMCheck=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Services\SharedAccess\Parameters\FirewallPolicy\DomainProfile"), "EnableFirewall") == Some(0), "SYSTEM Firewall DomainProfile EnableFirewall=0", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Control\FileSystem"), "LongPathsEnabled") == Some(1), "SYSTEM FileSystem LongPathsEnabled=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Services\DiagTrack"), "Start") == Some(4), "SYSTEM Services\\DiagTrack Start=4", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Control\SecurePipeServers\winreg"), "RemoteRegAccess") == Some(1), "SYSTEM winreg RemoteRegAccess=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\ControlSet001\Services\RemoteRegistry"), "Start") == Some(4), "SYSTEM Services\\RemoteRegistry Start=4", "");
             g.unload()?;
         }
         {
@@ -201,6 +214,24 @@ pub fn run_elevated_self_test(
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\Explorer"), "DisableSearchBoxSuggestions") == Some(1), "SOFTWARE DisableSearchBoxSuggestions=1", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\DeliveryOptimization"), "DODownloadMode") == Some(0), "SOFTWARE DeliveryOptimization DODownloadMode=0", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender\Real-Time Protection"), "DisableRealtimeMonitoring").is_none(), "SOFTWARE Defender DisableRealtimeMonitoring absent", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender Security Center\Notifications"), "DisableNotifications").is_none(), "SOFTWARE Defender Security Center DisableNotifications absent", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\Windows Error Reporting"), "LoggingDisabled") == Some(1), "SOFTWARE WER LoggingDisabled=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\Psched"), "NonBestEffortLimit") == Some(0), "SOFTWARE Psched NonBestEffortLimit=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"), "{20D04FE0-3AEA-1069-A2D8-08002B30309D}") == Some(0), "SOFTWARE ThisPC desktop icon enabled", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"), "{59031a47-3f72-44a7-89c5-5595fe6b30ee}") == Some(0), "SOFTWARE UserFolder desktop icon enabled", "");
+            let shell_icon_29 = read_hklm_reg_sz(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons"), "29").unwrap_or_default();
+            rep.check(shell_icon_29 == r"%SystemRoot%\Blank.ico,0", "SOFTWARE Shell Icons\\29 = %SystemRoot%\\Blank.ico,0", &shell_icon_29);
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\Explorer"), "HideRecentlyAddedApps") == Some(1), "SOFTWARE HideRecentlyAddedApps=1", "");
+            let pv_png = read_hklm_reg_sz(&format!(r"{m}\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations"), ".png").unwrap_or_default();
+            rep.check(pv_png == "PhotoViewer.FileAssoc.Tiff", "SOFTWARE PhotoViewer .png assoc set", &pv_png);
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\AppModelUnlock"), "AllowDevelopmentWithoutDevLicense") == Some(1), "SOFTWARE DeveloperMode enabled", "");
+            let blk_off = read_hklm_reg_sz(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked"), "{474C98EE-CF3D-41f5-80E3-4AAB0AB04301}");
+            let blk_shr = read_hklm_reg_sz(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked"), "{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}");
+            rep.check(blk_off.as_deref() == Some(""), "SOFTWARE Shell Extensions\\Blocked OfflineFiles", &format!("{blk_off:?}"));
+            rep.check(blk_shr.as_deref() == Some(""), "SOFTWARE Shell Extensions\\Blocked Sharing", &format!("{blk_shr:?}"));
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\WindowsUpdate\AU"), "AutoInstallMinorUpdates") == Some(1), "SOFTWARE WU AutoInstallMinorUpdates=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\WindowsUpdate\AU"), "NoAutoRebootWithLoggedOnUsers") == Some(1), "SOFTWARE WU NoAutoRebootWithLoggedOnUsers=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\MRT"), "DontOfferThroughWUAU") == Some(1), "SOFTWARE MRT DontOfferThroughWUAU=1", "");
             let trv = read_hklm_reg_sz(&format!(r"{m}\Policies\Microsoft\Windows\WindowsUpdate"), "TargetReleaseVersionInfo").unwrap_or_default();
             rep.check(trv == "26H2", "SOFTWARE LikeLTSC TargetReleaseVersionInfo=26H2", &trv);
             g.unload()?;
@@ -216,6 +247,20 @@ pub fn run_elevated_self_test(
             let g = OfflineHiveGuard::load(&mount_dir.join(r"Users\Default\NTUSER.DAT"), &format!("WF_CHK_USR_{pid}"))?;
             let m = g.mount_name();
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "HideFileExt") == Some(0), "NTUSER.DAT HideFileExt=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Control Panel\UnsupportedHardwareNotificationCache"), "SV2") == Some(0), "NTUSER.DAT UnsupportedHardwareNotificationCache SV2=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer"), "ShowRecent") == Some(0), "NTUSER.DAT Explorer ShowRecent=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer"), "ShowFrequent") == Some(0), "NTUSER.DAT Explorer ShowFrequent=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "LaunchTo") == Some(1), "NTUSER.DAT Explorer LaunchTo=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "Start_NotifyNewApps") == Some(0), "NTUSER.DAT Explorer Start_NotifyNewApps=0", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"), "{20D04FE0-3AEA-1069-A2D8-08002B30309D}") == Some(0), "NTUSER.DAT ThisPC desktop icon enabled", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel"), "{59031a47-3f72-44a7-89c5-5595fe6b30ee}") == Some(0), "NTUSER.DAT UserFolder desktop icon enabled", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\InputMethod\Settings\CHS"), "Default Mode") == Some(1), "NTUSER.DAT MSPinyin Default Mode=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\InputMethod\Settings\CHS"), "Enable Auto Correction") == Some(1), "NTUSER.DAT MSPinyin Enable Auto Correction=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\InputMethod\Settings\CHS"), "Enable Fuzzy Input") == Some(1), "NTUSER.DAT MSPinyin Enable Fuzzy Input=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\InputMethod\Settings\CHS"), "EnableSmartFuzzyPinyin") == Some(1), "NTUSER.DAT MSPinyin EnableSmartFuzzyPinyin=1", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\CTF\LangBar\ItemState\{{ED9D5450-EBE6-4255-8289-F8A31E687228}}"), "DemoteLevel") == Some(3), "NTUSER.DAT LangBar Help DemoteLevel=3", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\CTF\LangBar"), "ShowStatus") == Some(4), "NTUSER.DAT LangBar ShowStatus=4", "");
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\CTF\LangBar"), "ExtraIconsOnMinimized") == Some(0), "NTUSER.DAT LangBar ExtraIconsOnMinimized=0", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\CloudExperienceHost\Intent\PersonalDataExport"), "PDEShown") == Some(2), "NTUSER.DAT PDEShown=2", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"), "RotatingLockScreenEnabled") == Some(0), "NTUSER.DAT RotatingLockScreenEnabled=0", "");
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Control Panel\Desktop"), "JPEGImportQuality") == Some(100), "NTUSER.DAT JPEGImportQuality=100", "");
