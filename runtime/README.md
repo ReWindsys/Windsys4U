@@ -13,7 +13,7 @@
 | `reg/` | `7zip_ext.reg` | 是 | 由 `Update-Packs.ps1` 打入 `7Zip-*_Pack.7z` | 7-Zip 右键与关联配置 |
 | `wshub/` | `WSHub.exe`（及本地 GNU 构建所需的 `WebView2Loader.dll`） | **否（源码构建）** | `C:\Program Files\WSHub\` | 由 `apps/wshub/` 编译的 Tauri v2 忠实复刻版（MSVC 静态 Release 无需 `WebView2Loader.dll`） |
 
-> 原 `runtime/tis/tis.exe` 已于 Phase 3 M3 彻底退役移除，所有优化规则均已原生迁入 `crates/windsys-core/src/offline_reg.rs` 与 `deploy/*.ps1`。
+> 原 `runtime/tis/tis.exe` 已于 Phase 3 M3 彻底退役移除，所有优化规则均已原生迁入 `crates/windsys-core/src/offline_reg/` 与 `deploy/*.ps1`。
 
 本地工作区可通过一键脚本编译并暂存所有自研运行时产物：
 

@@ -2,13 +2,13 @@
 
 **Windsys For You** contains MIT-licensed Rust core crates, workflow scripts, catalogs, `Windsys Studio`, and `WSHub`.
 
-## Tracked Third-Party Binaries in `runtime/` (~11.86 MB total, every file < 5 MB)
+## Tracked Third-Party Binaries in `runtime/` (~7.19 MB total, every file < 2 MB)
 
 | Component | Path | Upstream / License & Redistribution Note |
 | :--- | :--- | :--- |
 | **WTDR / WTDR.Pack** | `runtime/wtdr/` | Third-party deployment & package applier from the WTDR project ([`whatk233/WTDR-Docs`](https://github.com/whatk233/WTDR-Docs)). Distributed as-is solely for workflow compatibility; copyrights belong to its original author. |
 | **Deploying_Helper** | `runtime/other/` | Third-party legacy helper binary from the original Windsys project. Copyrights belong to its original author. (The legacy `OutDate.exe` has been removed and replaced by open-source `deploy/Show-OutDateWarning.ps1`.) |
-| **TIS (`tis.exe`)** | *(retired in Phase 3 M3)* | Previously bundled from [`https://github.com/whatk233/tis`](https://github.com/whatk233/tis) (GPLv3). Completely retired and no longer shipped in `runtime/`; all rules are now implemented natively in `crates/windsys-core/src/offline_reg.rs` and `deploy/*.ps1`, with read-only legacy INI import analysis provided by `windsys-cli import tis-ini`. |
+| **TIS (`tis.exe`)** | *(retired in Phase 3 M3)* | Previously bundled from [`https://github.com/whatk233/tis`](https://github.com/whatk233/tis) (GPLv3). Completely retired and no longer shipped in `runtime/`; all rules are now implemented natively in `crates/windsys-core/src/offline_reg/` and `deploy/*.ps1`, with read-only legacy INI import analysis provided by `windsys-cli import tis-ini`. |
 | **O&O ShutUp10++** | `runtime/privacy/` | Proprietary freeware privacy utility (`OOSU10.exe`, 1.82 MB signed edition) by O&O Software GmbH ([`https://www.oo-software.com/en/shutup10`](https://www.oo-software.com/en/shutup10)). Optional and disabled by default (`runOOSU10: false`). Copyrights and redistribution terms belong to O&O Software GmbH; users or redistributors who prefer not to bundle third-party freeware may remove `runtime/privacy/OOSU10.exe` and obtain it directly from the official site. |
 
 ## Tracked Essential Assets in `assets/` (~5.84 MB total)

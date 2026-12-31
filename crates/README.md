@@ -11,13 +11,13 @@
   - `appx.rs`：`keep_selected` 反向差集、`extraRemoveList` 与系统框架包过滤。
   - `wim_xml.rs`：`7z` / `wimlib` WIM XML 元数据解析（`quick-xml`）与卷选择。
   - `scanner.rs`：免管理员零挂载 UWP 预扫描（Win32 `OpenVirtualDisk` / `AttachVirtualDisk` 只读挂载 + 自动卸载，回退 `Mount-DiskImage`）与内嵌配置快照探测。
-  - `template.rs`：部署产物渲染（`unattend.xml`、`WTDR_Config.ini`、`WTDR_SysOpt.ini`、GBK `Pack_Config.ini`、`ModernOpt\config.json`、`Oobe.xml` 与双轨快照 YAML）。
+  - `template/`：部署产物渲染（`unattend.xml`、`WTDR_Config.ini`、`WTDR_SysOpt.ini`、GBK `Pack_Config.ini`、`ModernOpt\config.json`、`Oobe.xml` 与双轨快照 YAML）。
   - `pack_builder.rs`：HTTP/HTTPS（Windows SChannel）、GitHub Releases API + `expanded_assets` 回退、网页抓取、HTML 假下载拦截与 `WTDR.Pack` 打包。
-  - `toolbox_builder.rs`：工具箱动态打包、逐项本地可用性探测（空目录排除）、`WindsysTools+` 完整性状态检测、可执行文件架构排序与原生 COM `.lnk` 快捷方式生成。
-  - `importer.rs`：3 合 1 本地软件、`WTDR.Pack`/脚本导入器与只读旧版 `tis\config.ini` 迁移分析（Inno / NSIS / InstallShield / WiX Burn 签名探测、`.Pack` 元数据解析、静默包 / 便携工具 / 手动安装包，拒绝 `.vbs`）。
+  - `toolbox_builder/`：工具箱动态打包、逐项本地可用性探测（空目录排除）、`WindsysTools+` 完整性状态检测、可执行文件架构排序与原生 COM `.lnk` 快捷方式生成。
+  - `importer/`：3 合 1 本地软件、`WTDR.Pack`/脚本导入器与只读旧版 `tis\config.ini` 迁移分析（Inno / NSIS / InstallShield / WiX Burn 签名探测、`.Pack` 元数据解析、静默包 / 便携工具 / 手动安装包，拒绝 `.vbs`）。
   - `proxy.rs`：自动网络代理探测与规范化（手动代理 -> Windows 系统代理 -> WinHTTP PAC -> 环境变量 -> 直连），拒绝 `socks*://` 并探测本地常用代理端口候选。
   - `pack_manager/`：子模块化的高并发（`tokio` + `buffer_unordered(8)`）在线更新检测（识别缺失 `WindsysTools+` 离线项与即时取消）、工具/核心包/工具箱下载更新、Studio 自更新与本地手动替换。
-  - `offline_reg.rs`：RAII 离线注册表 hive 挂载（显式 `unload()` 12 次递增重试与键存在复核）及安全策略写入。
+  - `offline_reg/`：RAII 离线注册表 hive 挂载（显式 `unload()` 12 次递增重试与键存在复核）及安全策略写入。
   - `progress.rs`：实时进度/ETA 跟踪、原子写 `work\_build_progress.json`、外部命令进度解析与可取消执行器。
   - `wim_engine/`：子模块化的完整离线 WIM/ESD/ISO 构建引擎（自适应线程缩放、64M chunk LZMS 固实压缩、预置清理与空间预检、`FILE_ATTRIBUTE_NOT_CONTENT_INDEXED` 降噪、DISM `0xC1420117` 重试与 `/Cleanup-Wim` + WIM 完整性校验、多卷继承、`boot.wim` 修补、SHA256 摘要）与提权合成管线自检。
   - `ipc.rs`：Windows 双单向命名管道双向 NDJSON IPC（`ev` 事件上行 + `ctl` 取消下行）与 `ShellExecuteW("runas")` 无黑框提权启动。

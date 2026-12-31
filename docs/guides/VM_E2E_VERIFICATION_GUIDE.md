@@ -128,7 +128,7 @@
 1. **50 GB 磁盘会被 `setup.exe` 原地升级拦截**：Win11 26H2 `setup.exe` 会硬校验「系统磁盘需要为 64 GB 或更大」（即便 TPM/CPU/RAM/安全启动均已放行）。**解决**：Stage 1 一律直接创建 **70 GB 动态 VHD**（已创建的动态 VHD 可关机后用 `VBoxManage modifymedium disk <vhd> --resize 71680`，开机后执行 `Update-Disk -Number 0; Resize-Partition -DriveLetter C -Size (Get-PartitionSupportedSize -DriveLetter C).SizeMax` 无损扩容）。
 2. **`OSUpdate` 会将旧临时日志归档至 `Windows.old`**：升级后 `WindsysModernOpt_Desktop.log` 中的 `Restarted Explorer cleanly` 计数仍为 `1` 而非累计 `2`。**解决**：以**日志时间戳跳变**与**升级前篡改标记键复原**作为重申证据，切勿硬断言累计重启次数 ≥ 2。
 3. **`oobeSystem` `AsynchronousCommand` 的提权语义**：`NewAccount` 卷在 OOBE 建号后，初始账户（如 `TestUser`）属于 `Administrators` 组，`WTDR -FirstDesktop` 在 `oobeSystem` 下会以提权令牌无弹窗运行（日志 `Elevated=True`）。如需专门测试非提权分支（`if ($isElevated)` 跳过逻辑），需另建标准非管理员账户登录后手动执行脚本验证。
-4. **`UCPD.sys` 在线保护键**：Win11 24H2–26H2 会在线拦截 `TaskbarDa` 等注册表项写入。**解决**：受保护项以 `offline_reg.rs` 离线预置为主，在线脚本捕获访问拒绝后记录 `INFO` 优雅降级。
+4. **`UCPD.sys` 在线保护键**：Win11 24H2–26H2 会在线拦截 `TaskbarDa` 等注册表项写入。**解决**：受保护项以 `offline_reg/` 离线预置为主，在线脚本捕获访问拒绝后记录 `INFO` 优雅降级。
 5. **只读卷无法直接 `reg.exe load`**：Windows 内核加载 Hive 需要读写日志回放权限。**解决**：始终先将 Hive 本体及 `.LOG1`/`.LOG2` 拷贝至 `%TEMP%` 临时目录再挂载，兼顾 100% 镜像只读完整性与零锁冲突。
 6. **双卷 ISO 原地升级交互页**：不传 `/imageindex 1` 时 `setup.exe` 会停在「选择映像」页。**解决**：命令行显式携带 `/imageindex 1` 实现全自动无人值守升级。
 7. **切勿挂载外部 WinPE `autounattend.xml`**：外部应答文件会覆写镜像内 `Windows\Panther\unattend.xml`，导致 `WTDR` 生命周期失效。

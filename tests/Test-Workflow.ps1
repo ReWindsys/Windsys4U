@@ -485,7 +485,7 @@ $eeaCommonTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Commo
 $eeaDeployTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1'), [System.Text.Encoding]::UTF8)
 $eeaDeskTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1'), [System.Text.Encoding]::UTF8)
 $eeaRustTxt    = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\schema.rs'), [System.Text.Encoding]::UTF8)
-$offlineRegTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg.rs'), [System.Text.Encoding]::UTF8)
+$offlineRegTxt = (Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg') -Filter '*.rs' -File | Sort-Object Name | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n"
 $eeaTsTxt     = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\lib\validation.ts'), [System.Text.Encoding]::UTF8)
 foreach ($sample in @('AT', 'NL', 'SE', 'IS', 'LI', 'NO')) {
     Assert-True ($eeaCommonTxt -match "'$sample'\s*=" -and $eeaRustTxt -match """$sample""" -and $eeaTsTxt -match "code:\s*'$sample'") "EEA country $sample synced across Common-OptLib/schema/studio"
@@ -529,7 +529,7 @@ Assert-True (
 ) 'All 6 EEA-inspired global tweaks are wired across deploy/desktop/offline_reg'
 Assert-True ($tweaksStepTxt -match 'EEA_AUTO_BENEFITS') 'TweaksStep.tsx includes EEA_AUTO_BENEFITS checklist'
 $tweaksCatTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml'), [System.Text.Encoding]::UTF8)
-$tmplRustTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\template.rs'), [System.Text.Encoding]::UTF8)
+$tmplRustTxt = (Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\src\template') -Filter '*.rs' -File | Sort-Object Name | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n"
 $eeaLinkedOk = $true
 foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disableWindowsBackup', 'disableScoobe', 'disableStartAccountNotifications', 'hideExplorerCloudRecommendations')) {
     if ($tweaksCatTxt -notmatch "(?s)-\s+id:\s+$lid\r?\n\s+group:\s+eea_benefits\b") {

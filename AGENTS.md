@@ -41,7 +41,7 @@
   - `cargo test --workspace`
   - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1`
   - `pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1`
-- 修改 `crates/windsys-core/src/offline_reg.rs`、`wim_engine/`、`ipc.rs` 或提权相关逻辑后，可通过 Windows 11 原生 `sudo` 运行真实提权管道测试（会触发桌面 UAC 确认）：
+- 修改 `crates/windsys-core/src/offline_reg/`、`wim_engine/`、`ipc.rs` 或提权相关逻辑后，可通过 Windows 11 原生 `sudo` 运行真实提权管道测试（会触发桌面 UAC 确认）：
   - `sudo .\target\release\windsys-cli.exe test-elevated`（或 `sudo powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Test-ElevatedPipeline.ps1`）
 - 修改 `apps/windsys-studio/` 或 `apps/wshub/` 前端时，必须先查阅并使用 **Modern Web Guidance** 规范，再执行 `npm run build`、`npx tauri build --no-bundle` 并对实机窗口截图进行视觉检查。
 - 涉及目标系统部署链、离线注册表策略或 Win11 新版本发布前验收时，按 [`docs/guides/VM_E2E_VERIFICATION_GUIDE.md`](docs/guides/VM_E2E_VERIFICATION_GUIDE.md) 执行 VirtualBox 5 阶段全自动端到端实测验收（`Admin`、`NewAccount`、`OSUpdate` 与只读 Hive 审计）。
