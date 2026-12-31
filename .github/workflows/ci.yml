@@ -2,16 +2,29 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, dev]
   pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   rust-core-and-cli:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run windsys-core & windsys-cli unit tests
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Clippy across root workspace
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run windsys-core & windsys-deploy unit tests
         run: cargo test --workspace
       - name: Build windsys-cli release
         run: cargo build --release -p windsys-cli
@@ -20,6 +33,7 @@ jobs:
         run: |
           cargo build --release -p windsys-deploy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path runtime/wtdr -Force | Out-Null
           Copy-Item target/release/windsys-takeover.exe runtime/wtdr/WindsysTakeover.exe -Force
           $tmp = Join-Path $env:TEMP 'wtk_ci.json'
           $p = Start-Process -FilePath './runtime/wtdr/WindsysTakeover.exe' -ArgumentList '--check' -RedirectStandardOutput $tmp -Wait -NoNewWindow -PassThru
@@ -28,35 +42,40 @@ jobs:
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
           $obj = $out | ConvertFrom-Json
           if ($obj.shouldStop -ne $true) { throw "Expected shouldStop=true on CI host" }
-
-  powershell-tests:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Build windsys-cli for integration tests
-        run: cargo build --release -p windsys-cli
-      - name: Build WindsysTakeover for workflow tests
-        shell: pwsh
-        run: |
-          cargo build --release -p windsys-deploy
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Copy-Item target/release/windsys-takeover.exe runtime/wtdr/WindsysTakeover.exe -Force
-      - name: Run workflow tests (Windows PowerShell 5.1)
-        shell: powershell
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
-      - name: Run workflow tests (PowerShell 7)
-        shell: pwsh
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
+          if ($null -ne $obj.PSObject.Properties['version']) { throw "WindsysTakeover must not expose a version field" }
+      - name: Upload built CLI & WindsysTakeover artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rust-core-binaries
+          retention-days: 1
+          path: |
+            target/release/windsys-cli.exe
+            runtime/wtdr/WindsysTakeover.exe
 
   build-wshub:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/wshub/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/wshub/src-tauri -> target"
+      - name: Lint & test WSHub Rust backend
+        working-directory: apps/wshub/src-tauri
+        shell: pwsh
+        run: |
+          cargo clippy --lib --no-default-features -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --no-default-features
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Tauri v2 WSHub frontend
         working-directory: apps/wshub
         run: |
@@ -72,18 +91,37 @@ jobs:
           $p = Start-Process -FilePath './apps/wshub/src-tauri/target/release/wshub.exe' -ArgumentList '--info' -RedirectStandardOutput $tmp -Wait -NoNewWindow -PassThru
           Get-Content -LiteralPath $tmp -Raw
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - name: Upload built WSHub binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wshub-binary
+          retention-days: 1
+          path: apps/wshub/src-tauri/target/release/wshub.exe
 
   build-windsys-studio:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/windsys-studio/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
-      - name: Test Studio Rust backend (clean clone without dist/)
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/windsys-studio/src-tauri -> target"
+      - name: Lint & test Studio Rust backend (clean clone without dist/)
         working-directory: apps/windsys-studio/src-tauri
-        run: cargo test --lib --no-default-features
+        shell: pwsh
+        run: |
+          cargo clippy --lib --no-default-features -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib --no-default-features
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run frontend unit tests & build
         working-directory: apps/windsys-studio
         run: |
@@ -93,3 +131,40 @@ jobs:
       - name: Build Tauri v2 Windsys Studio release
         working-directory: apps/windsys-studio
         run: npx tauri build --no-bundle
+
+  powershell-tests:
+    needs: [rust-core-and-cli, build-wshub]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download built CLI & WindsysTakeover artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: rust-core-binaries
+          path: _ci_artifacts/rust-core
+      - name: Download built WSHub binary artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: wshub-binary
+          path: _ci_artifacts/wshub
+      - name: Stage freshly built binaries into expected workspace paths
+        shell: pwsh
+        run: |
+          $cli = Get-ChildItem -LiteralPath '_ci_artifacts/rust-core' -Recurse -Filter 'windsys-cli.exe' -File | Select-Object -First 1
+          $tk  = Get-ChildItem -LiteralPath '_ci_artifacts/rust-core' -Recurse -Filter 'WindsysTakeover.exe' -File | Select-Object -First 1
+          $wh  = Get-ChildItem -LiteralPath '_ci_artifacts/wshub' -Recurse -Filter 'wshub.exe' -File | Select-Object -First 1
+          if (-not $cli -or -not $tk -or -not $wh) {
+              throw "Missing downloaded CI binary artifact(s): cli=$($null -ne $cli), takeover=$($null -ne $tk), wshub=$($null -ne $wh)"
+          }
+          New-Item -ItemType Directory -Path 'target/release', 'runtime/wtdr', 'runtime/wshub' -Force | Out-Null
+          Copy-Item -LiteralPath $cli.FullName -Destination 'target/release/windsys-cli.exe' -Force
+          Copy-Item -LiteralPath $tk.FullName  -Destination 'runtime/wtdr/WindsysTakeover.exe' -Force
+          Copy-Item -LiteralPath $wh.FullName  -Destination 'runtime/wshub/WSHub.exe' -Force
+          Remove-Item -LiteralPath '_ci_artifacts' -Recurse -Force
+      - name: Run workflow tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1 -SkipCargoTests -SkipNodeTests
+      - name: Run workflow tests (PowerShell 7)
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1 -SkipCargoTests -SkipNodeTests
