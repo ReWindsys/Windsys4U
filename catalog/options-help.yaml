@@ -80,9 +80,9 @@ items:
 
   - id: eeaMode
     title: 欧盟 / EEA 区域与 Edge 卸载模式
-    what: 提供三态互斥选择：off=保持系统原生区域且不卸载 Edge；edge_only=仅在构建阶段临时写入爱尔兰 DeviceRegion=68 以便在 SYSTEM 部署期卸载 Edge 浏览器本体（严格保留 EdgeWebView2），卸载后尝试移除临时 DeviceRegion 属性，不写入 Oobe.xml、不同步用户 Geo、不锁定 6 项 EEA 关联调优；eea=完整欧盟 / EEA 数字市场法合规模式。
+    what: 提供三态互斥选择：off=保持系统原生区域且不卸载 Edge；edge_only=仅在构建阶段临时写入爱尔兰 DeviceRegion=68 以便在 Sysprep 部署期卸载 Edge 浏览器本体（严格保留 EdgeWebView2），卸载后自动移除临时属性恢复默认值，不写入 Oobe.xml、不同步用户 Geo、不锁定 6 项 EEA 关联调优；eea=完整欧盟 / EEA 数字市场法合规模式（强制同步 OOBE 预选与默认/当前用户区域为选定 EEA 国家）。
     recommended: 无欧盟权益需求且只想卸载 Edge 时选 edge_only；需要全部欧盟权益时选 eea；否则保持 off。
-    notes: 绝不修改受数字签名保护的系统文件 IntegratedServicesRegionPolicySet.json。edge_only 模式下部署期移除临时 DeviceRegion 的实际结果受目标系统 UCPD 驱动制约，日志会如实记录是否移除成功。
+    notes: 绝不修改受数字签名保护的系统文件 IntegratedServicesRegionPolicySet.json。完整 eea 模式下，在首次开机 OOBE 选择国家/地区时请务必保留预选的欧盟国家不变，切勿手动改回中国。
 
   - id: eeaEnabled
     title: 欧盟 / EEA 区域合规模式
@@ -92,15 +92,15 @@ items:
 
   - id: eeaCountry
     title: 目标 EEA 国家 / 地区 (GeoID)
-    what: 支持全部 30 个 EEA 成员国（欧盟 27 国 + 冰岛 IS、列支敦士登 LI、挪威 NO），使用 Windows 官方 GeoID 写入 DeviceRegion 与可选的 Oobe.xml / Geo。
+    what: 支持全部 30 个 EEA 成员国（欧盟 27 国 + 冰岛 IS、列支敦士登 LI、挪威 NO），使用 Windows 官方 GeoID 写入 DeviceRegion，并在完整 eea 模式下强制同步至 Oobe.xml 与默认/当前用户 Geo。
     recommended: 默认 IE（爱尔兰，英文友好且标准 EEA）。
-    notes: 仅在完整 eea 模式下生效，不影响界面语言；edge_only 模式固定临时使用 IE (GeoID 68)。
+    notes: 仅在完整 eea 模式下生效，不影响界面语言与时区；edge_only 模式固定临时使用 IE (GeoID 68)。
 
   - id: eeaSyncGeo
-    title: 同步默认/当前用户区域为欧盟（新建账户保留 EEA 权益必需）
-    what: 在镜像构建阶段离线预置 DEFAULT、默认用户 NTUSER.DAT 的 Control Panel\International\Geo 与 System32\Oobe\Info\Oobe.xml，并在部署期再次回写 NTUSER.DAT 与 Oobe.xml 以抵消中文 ISO 在 specialize 阶段按 zh-CN 覆写默认用户的行为。实测表明：在新建账户（NewAccount）卷上，若关闭此项且 OOBE 选择中国大陆，系统会在 OOBE 后将 DeviceRegion 重置为 45（中国），且在线脚本修改会被 Win11 UCPD.sys 拦截；Admin 卷因跳过 OOBE 通常不受影响。
-    recommended: 使用完整 eea 模式且涉及新建账户卷时强烈建议保持开启；系统显示语言仍为中文，时区仍保持东八区。
-    notes: 部分依赖区域判断的国内软件（如天气、视频地区版权）可能受影响。若仅想卸载 Edge 而保留常规中国区域，请改用 edge_only 模式。
+    title: 同步默认/当前用户区域为欧盟（完整 EEA 模式下强制开启）
+    what: 在完整 eea 模式下自动且强制生效（无需手动开关）：构建阶段离线预置 DEFAULT、默认用户 NTUSER.DAT 的 Control Panel\International\Geo 与 System32\Oobe\Info\Oobe.xml，并在部署期再次回写以抵消中文 ISO 在 specialize 阶段按 zh-CN 覆写默认用户的行为。
+    recommended: 完整 eea 模式下强制开启（显示语言仍为中文，时区仍保持东八区）；请在首次开机 OOBE 选择国家/地区时务必保留预选的欧盟国家不变，切勿改回中国。
+    notes: 该字段仅在旧版 YAML 兼容层保留；在 mode=eea 时构建引擎恒视为开启，在 mode=off / edge_only 时恒视为关闭。
 
   - id: eeaUninstallEdge
     title: 部署后自动卸载 Edge 本体

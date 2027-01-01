@@ -432,7 +432,7 @@ fn run_matrix_3pass_synthetic_hives(
         g.unload()?;
     }
 
-    // Pass 3: M-ENUM-ALT (SE without syncUserGeo, disableInput sudo, smartScreen enabled revert, default align, iconAndLabel, always combine)
+    // Pass 3: M-ENUM-ALT (SE full EEA forces syncUserGeo=true, disableInput sudo, smartScreen enabled revert, default align, iconAndLabel, always combine)
     let p3_dir = tmp_root.join("matrix_enum_alt");
     let hk3 = format!(r"HKCU\Software\_WindsysElevM3_{pid}");
     create_synthetic_hive_tree(&p3_dir, &hk3, false, true)?;
@@ -472,13 +472,13 @@ fn run_matrix_3pass_synthetic_hives(
     {
         let g = OfflineHiveGuard::load(&p3_dir.join(r"Windows\System32\config\DEFAULT"), &format!("WF_M3_DEF_{pid}"))?;
         let m = g.mount_name();
-        rep.check(read_hklm_reg_sz(&format!(r"{m}\Control Panel\International\Geo"), "Nation").is_none(), "M3 DEFAULT Geo absent when syncUserGeo=false", "");
+        rep.check(read_hklm_reg_sz(&format!(r"{m}\Control Panel\International\Geo"), "Nation").as_deref() == Some("221"), "M3 DEFAULT Geo=221 forced in full EEA", "");
         g.unload()?;
     }
     {
         let g = OfflineHiveGuard::load(&p3_dir.join(r"Users\Default\NTUSER.DAT"), &format!("WF_M3_USR_{pid}"))?;
         let m = g.mount_name();
-        rep.check(read_hklm_reg_sz(&format!(r"{m}\Control Panel\International\Geo"), "Nation").is_none(), "M3 NTUSER Geo absent when syncUserGeo=false", "");
+        rep.check(read_hklm_reg_sz(&format!(r"{m}\Control Panel\International\Geo"), "Nation").as_deref() == Some("221"), "M3 NTUSER Geo=221 forced in full EEA", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\AppHost"), "EnableWebContentEvaluation") == Some(1), "M3 NTUSER WebContentEval=1", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "TaskbarAl").is_none(), "M3 NTUSER TaskbarAl absent (default)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Search"), "SearchboxTaskbarMode") == Some(3), "M3 NTUSER SearchboxTaskbarMode=3 (iconAndLabel)", "");

@@ -43,7 +43,7 @@
 | `eeaRegion` | `eeaRegion.mode` | `"off"` | 否 | 是（缺失按旧 `enabled` 推算） | 三态枚举（`off` / `edge_only` / `eea`）；旧配置无 `mode` 时：`enabled=true`→`eea`，`enabled=false`（即使遗留 `uninstallEdge=true`）→`off` | 是 | 是 | 是 |
 | `eeaRegion` | `eeaRegion.enabled` | `false` | 否 | 否 | YAML 布尔（由 `mode === 'eea'` 镜像保持兼容；仅 `eea` 模式联动锁定 6 项 `eea_benefits` 调优） | 是 | 是 | 派生同步 |
 | `eeaRegion` | `eeaRegion.country` | `"IE"` | 否 | 否（无效回退 `IE`） | YAML ISO 2 位代码，支持 30 国 EEA，大小写归一化（`edge_only` 固定临时使用 `IE`/GeoID `68`） | 是 | 是 | 是 |
-| `eeaRegion` | `eeaRegion.syncUserGeo` | `false` | 否 | 否 | YAML 布尔；仅 `eea` 模式下控制 `Oobe.xml` 与 `NTUSER.DAT` Geo 同步（切换至 `eea` 默认开启以避免新建账户 OOBE 重置 `DeviceRegion`） | 是 | 是 | 是 |
+| `eeaRegion` | `eeaRegion.syncUserGeo` | `false` | 否 | 否 | YAML 布尔（兼容保留字段）；`mode === 'eea'` 时引擎强制视为 `true`（同步 `Oobe.xml` 与默认/当前用户 Geo），`off` / `edge_only` 时恒为 `false` | 是 | 是 | 否（完整 EEA 下强制锁定，UI 已移除冗余开关） |
 | `eeaRegion` | `eeaRegion.uninstallEdge` | `false` | 否 | 否 | YAML 布尔；`edge_only` 恒执行卸载，`eea` 模式下按此开关决定，均严格保留 `EdgeWebView2` | 是 | 是 | 是 |
 | `likeLtsc` | `likeLtsc.pauseFeatureUpdates` | `false` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `likeLtsc` | `likeLtsc.targetReleaseVersion` | `""` | 否 | 是（空则自动探测源镜像） | YAML 字符串（如 `24H2`/`25H2`/`26H2`，TS 校验 `/^\d{2}H[12]$/`，Phase 2B 补 Rust 校验） | 是 | 是 | 是 |

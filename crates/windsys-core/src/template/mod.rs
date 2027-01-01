@@ -120,7 +120,7 @@ pub fn render_workflow_artifacts(
         &modern_json,
     )?;
 
-    // 4b. Oobe.xml pre-selected location when full EEA mode & syncUserGeo are enabled (UTF-8 NoBOM)
+    // 4b. Oobe.xml pre-selected location whenever full EEA mode is enabled (UTF-8 NoBOM)
     if crate::schema::is_eea_sync_geo(profile) {
         let (geo_id, _) =
             crate::schema::get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
@@ -287,7 +287,8 @@ mod tests {
 
         let s_off_sync = base_dir.join("off_sync");
         render_workflow_artifacts(&s_off_sync, &make_prof(true, false, "se"), &tcat, &pcat, Path::new("nonexistent"), &vars, "26H2", false).unwrap();
-        assert!(!s_off_sync.join(r"common\Windows\System32\Oobe\Info\Oobe.xml").exists());
+        // Full EEA mode always enforces Oobe.xml Geo sync even if legacy syncUserGeo=false
+        assert!(s_off_sync.join(r"common\Windows\System32\Oobe\Info\Oobe.xml").is_file());
 
         let s_edge_only = base_dir.join("edge_only");
         let mut prof_edge_only = make_prof(false, true, "se");

@@ -369,6 +369,7 @@ fn matrix_all_off_and_enum_alt_and_eea_isolation() {
     assert_eq!(mo_alt["features"]["builtinSudoMode"], "disableInput");
     assert_eq!(mo_alt["eeaRegion"]["country"], "SE");
     assert_eq!(mo_alt["eeaRegion"]["geoId"], 221);
+    assert_eq!(mo_alt["eeaRegion"]["syncUserGeo"], true);
     assert!(mo_alt["tweaks"].get("defender").is_none());
     assert_eq!(mo_alt["tweaks"]["firewall"], "enabled");
     assert_eq!(mo_alt["tweaks"]["smartScreen"], "enabled");

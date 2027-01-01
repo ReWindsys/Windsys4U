@@ -45,14 +45,14 @@ const EEA_MODE_OPTIONS: ReadonlyArray<{
     title: '仅卸载 Edge 本体（不保留 EEA 权益）',
     badge: { label: '保留 WebView2', variant: 'warning' },
     description:
-      '构建期临时写入爱尔兰 DeviceRegion=68 以便 SYSTEM 部署期卸载 Edge，卸载后尝试移除临时值；不写入 Oobe.xml、不同步用户区域、不锁定 6 项 EEA 关联调优。',
+      '构建期临时写入欧盟地区码，以便部署期卸载 Edge，卸载后将自动恢复默认值。此模式下不锁定 EEA 关联调优，可按需自行开启。',
   },
   {
     value: 'eea',
     title: '完整欧盟 / EEA 区域合规模式',
     badge: { label: '欧盟权益', variant: 'info' },
     description:
-      '写入选定 EEA 国家 DeviceRegion 以启用 Windows 数字市场法权益，联动锁定 6 项 EEA 关联调优，并可按需同步用户区域与卸载 Edge。',
+      '写入选定 EEA 国家 DeviceRegion 以启用 Windows 数字市场法权益，强制同步用户区域与 OOBE 预选地区，联动锁定 6 项 EEA 关联调优，并可按需卸载 Edge。',
   },
 ];
 
@@ -69,17 +69,13 @@ export function EeaRegionTabPanel({
   const willUninstallEdge = isEdgeOnly || (isEeaFull && p.eeaRegion.uninstallEdge);
   const chromeEnabled = Boolean((p.packs['chrome'] as { enabled?: boolean } | undefined)?.enabled);
   const showEdgeWarn = willUninstallEdge && !chromeEnabled;
-  const showSyncGeoWarn = isEeaFull && !p.eeaRegion.syncUserGeo;
 
   const setEeaMode = (next: EeaRegionMode) => {
     s.mutateProfile((d) => {
-      const prev = resolveEeaMode(d.eeaRegion);
       d.eeaRegion.mode = next;
       d.eeaRegion.enabled = next === 'eea';
-      if (next === 'eea' && prev !== 'eea') {
-        // Default syncUserGeo=true when switching into full EEA so NewAccount OOBE keeps EEA rights
-        d.eeaRegion.syncUserGeo = true;
-      }
+      // Always lock user Geo sync to true in full EEA mode (and false otherwise)
+      d.eeaRegion.syncUserGeo = next === 'eea';
     });
   };
 
@@ -111,16 +107,20 @@ export function EeaRegionTabPanel({
 
       {isEdgeOnly && (
         <AlertBanner tone="info" title="仅卸载 Edge 模式：">
-          构建阶段会临时写入爱尔兰 <code>DeviceRegion=68</code>，在 SYSTEM 部署期调用官方卸载程序移除 Edge 本体（严格保留{' '}
-          <code>EdgeWebView2</code>），随后尝试删除该临时属性；实际是否被目标系统 <code>UCPD</code> 驱动拦截将在{' '}
-          <code>WindsysModernOpt.log</code> 如实记录。此模式不写入 <code>Oobe.xml</code>，也不锁定 6 项 EEA 关联调优。
+          仅在构建阶段会临时写入爱尔兰 <code>DeviceRegion=68</code>，在 Sysprep 部署期调用官方卸载程序移除 Edge 本体（严格保留{' '}
+          <code>EdgeWebView2</code>），卸载完成后自动移除该临时属性以恢复系统默认区域。此模式不写入 <code>Oobe.xml</code>，也不锁定 6 项 EEA 关联调优。
         </AlertBanner>
       )}
 
-      {showSyncGeoWarn && (
-        <AlertBanner tone="warning" title="新建账户卷风险提示：">
-          已关闭「同步默认 / 当前用户区域为欧盟」。实测在新建账户（NewAccount）卷的中文 OOBE 选择中国大陆后，系统会将{' '}
-          <code>DeviceRegion</code> 重置为 <code>45</code>（中国）且在线脚本修改会被 <code>UCPD</code> 拦截，导致 EEA 权益失效；建议重新开启同步用户区域。
+      {isEeaFull && (
+        <AlertBanner tone="info" title="完整欧盟 / EEA 模式：">
+          已强制同步 OOBE 预选与默认 / 当前用户区域为{' '}
+          <code>{formatEeaCountryLabel(p.eeaRegion.country, activeEeaCountries)}</code>（显示语言与时区保持不变）。
+          <strong>
+            在首次开机 OOBE「选择国家/地区」页面时，请务必保留预选的欧盟国家/地区不变（切勿手动改回中国）
+          </strong>
+          —— 这是保留欧盟 / EEA 权益生效的关键；若在 OOBE 中改回中国，系统会将 <code>DeviceRegion</code> 重置并被{' '}
+          <code>UCPD</code> 拦截，导致 EEA 权益失效。
         </AlertBanner>
       )}
 
@@ -172,28 +172,6 @@ export function EeaRegionTabPanel({
             })}
           </div>
         </fieldset>
-
-        <div
-          className={cn(
-            'flex items-center justify-between gap-4 px-4 py-3',
-            !isEeaFull && 'opacity-60'
-          )}
-        >
-          <div>
-            <div className="flex items-center gap-1.5 text-[13px] font-medium text-fg">
-              <span>同步默认 / 当前用户区域为欧盟</span>
-              <HelpTip help={h('eeaSyncGeo')} />
-            </div>
-            <div className="text-[11.5px] text-fg-secondary">
-              同步 OOBE 地区预选与用户区域，新建账户保留 EEA 权益建议开启（显示语言与时区不变）
-            </div>
-          </div>
-          <Switch
-            disabled={!isEeaFull}
-            checked={isEeaFull ? p.eeaRegion.syncUserGeo : false}
-            onCheckedChange={(v) => s.mutateProfile((d) => { d.eeaRegion.syncUserGeo = v; })}
-          />
-        </div>
 
         <div
           className={cn(

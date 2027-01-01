@@ -126,7 +126,7 @@ pub fn needs_offline_eea_device_region(profile: &Value) -> bool {
 }
 
 pub fn is_eea_sync_geo(profile: &Value) -> bool {
-    is_eea_full_enabled(profile) && get_bool(profile, &["eeaRegion", "syncUserGeo"], false)
+    is_eea_full_enabled(profile)
 }
 
 pub const EEA_LINKED_TWEAK_IDS: &[&str] = &[
@@ -371,13 +371,18 @@ mod tests {
         assert!(!needs_offline_eea_device_region(&leg_off));
         assert!(!is_eea_sync_geo(&leg_off));
 
-        // Legacy without mode: enabled=true -> eea
-        let leg_on = json!({ "eeaRegion": { "enabled": true, "uninstallEdge": true, "syncUserGeo": true } });
+        // Legacy without mode: enabled=true -> eea (always enforces user Geo sync even if syncUserGeo=false)
+        let leg_on = json!({ "eeaRegion": { "enabled": true, "uninstallEdge": true, "syncUserGeo": false } });
         assert_eq!(resolve_eea_mode(&leg_on), "eea");
         assert!(is_eea_full_enabled(&leg_on));
         assert!(is_eea_edge_uninstall(&leg_on));
         assert!(needs_offline_eea_device_region(&leg_on));
         assert!(is_eea_sync_geo(&leg_on));
+
+        // Explicit mode=eea with syncUserGeo=false still enforces Geo sync
+        let explicit_eea = json!({ "eeaRegion": { "mode": "eea", "syncUserGeo": false } });
+        assert_eq!(resolve_eea_mode(&explicit_eea), "eea");
+        assert!(is_eea_sync_geo(&explicit_eea));
 
         // Explicit edge_only overrides legacy enabled=false/true and never syncs geo
         let edge_only = json!({ "eeaRegion": { "mode": "edge_only", "enabled": false, "syncUserGeo": true, "uninstallEdge": false } });
