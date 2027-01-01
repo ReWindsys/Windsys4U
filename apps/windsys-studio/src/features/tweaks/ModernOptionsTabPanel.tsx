@@ -70,7 +70,8 @@ export function ModernOptionsTabPanel({ profileData: p }: ModernOptionsTabPanelP
 
   const sudoField = wrapWin10Tooltip(
     <FormField
-      label={isWin10 ? '原生 Windows 11 sudo 模式（仅 Win11）' : '原生 Windows 11 sudo 模式'}
+      label="原生 Windows 11 sudo 模式"
+      labelExtra={isWin10 ? <Badge variant="neutral">仅 Win11</Badge> : undefined}
       help={h('builtinSudoMode')}
     >
       <Select

@@ -270,6 +270,7 @@ export function TweaksStep() {
               const recallMismatch = !isWin10 && Boolean(p.features.removeRecall) !== recallPolicy;
               const keepList = p.appx.keepList || [];
               const widgetsUnblockedButRemoved =
+                !isWin10 &&
                 p.appx.mode === 'keep_selected' &&
                 st.disableWidgetsPolicy === false &&
                 !keepList.includes('MicrosoftWindows.Client.WebExperience');
@@ -410,11 +411,19 @@ export function TweaksStep() {
                                 <SelectValue />
                               </SelectTrigger>
                               <SelectContent>
-                                {(t.options || []).map((opt) => (
-                                  <SelectItem key={opt} value={opt}>
-                                    {formatEnumOption(t.id, opt)}
-                                  </SelectItem>
-                                ))}
+                                {(t.options || []).map((opt) => {
+                                  const optWin11Only =
+                                    isWin10 &&
+                                    t.id === 'taskbarSearchMode' &&
+                                    opt === 'iconAndLabel';
+                                  return (
+                                    <SelectItem key={opt} value={opt} disabled={optWin11Only}>
+                                      {optWin11Only
+                                        ? `${formatEnumOption(t.id, opt)}（仅 Win11）`
+                                        : formatEnumOption(t.id, opt)}
+                                    </SelectItem>
+                                  );
+                                })}
                               </SelectContent>
                             </Select>
                           ) : (

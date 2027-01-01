@@ -14,6 +14,7 @@ import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
 import { copyToClipboard, formatTime, matchPackPattern } from '../../lib/utils';
 import {
+  isWindows10Build,
   resolveEeaMode,
   serializeProfileYamlPreview,
   validateHostname,
@@ -131,6 +132,14 @@ export function BuildStep() {
   const edgeWarn =
     (eeaMode === 'edge_only' || (eeaMode === 'eea' && p.eeaRegion.uninstallEdge)) && !chromeOn;
   const hasSource = Boolean(s.sourceImagePath.trim());
+  const isWin10 = isWindows10Build(s.sourceScanResult?.buildVer);
+  const win11NamingRe = /(?<![a-z0-9])(win11|w11)(?![a-z0-9])/i;
+  const hasWin11NamingOnWin10 =
+    isWin10 &&
+    (win11NamingRe.test(p.output.imageName || '') ||
+      win11NamingRe.test(p.output.isoLabel || '') ||
+      p.volumes.some((v) => win11NamingRe.test(v.nameTemplate || '')) ||
+      (p.deployUi.hostname.enabled && win11NamingRe.test(p.deployUi.hostname.name || '')));
   const hostCheck = validateHostname(
     p.deployUi.hostname.enabled,
     p.deployUi.hostname.mode || 3,
@@ -272,6 +281,21 @@ export function BuildStep() {
             onAction: () => {
               s.setTweaksTab('modern');
               s.setActiveView('tweaks');
+            },
+          },
+        ]
+      : []),
+    ...(hasWin11NamingOnWin10
+      ? [
+          {
+            key: 'win10Naming',
+            label: 'Win10 镜像命名与主机名前缀提示',
+            detail: '当前源镜像为 Windows 10，但输出名、卷标、卷名或主机名前缀仍含 Win11 / W11，建议按需调整',
+            state: 'warn' as const,
+            actionLabel: '去修改',
+            onAction: () => {
+              s.setDeployTab('output');
+              s.setActiveView('deploy');
             },
           },
         ]
@@ -638,8 +662,8 @@ export function BuildStep() {
                 ['输出格式', outs || '未启用'],
                 ['压缩等级', `${p.output.compress || 'max'} · 线程 ${p.output.threads ?? 'auto'}`],
                 ['镜像卷数', `${p.volumes.length} 卷`],
-                ['Recall 特性', p.features.removeRecall ? '离线禁用' : '保留'],
-                ['原生 sudo', p.features.builtinSudoMode],
+                ['Recall 特性', isWin10 ? 'Win10 不适用（已跳过）' : p.features.removeRecall ? '离线禁用' : '保留'],
+                ['原生 sudo', isWin10 ? 'Win10 不适用（已跳过）' : p.features.builtinSudoMode],
                 [
                   '欧盟 / EEA 区域',
                   eeaMode === 'eea'

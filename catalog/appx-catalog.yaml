@@ -373,3 +373,46 @@ apps:
     description: 部分地区 UUP 镜像预装的微软电脑管家清理工具，按需保留。
     defaultKeepStandard: false
     defaultKeepLtsc: false
+  # ========== Windows 10 历史内置应用（默认移除，不影响 Win11 镜像） ==========
+  - id: Microsoft.Microsoft3DViewer
+    name: 3D 查看器 (3D Viewer)
+    group: bloat_and_ai
+    description: Windows 10 内置 3D 模型查看器，微软已逐步停用。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.MixedReality.Portal
+    name: 混合现实门户 (Mixed Reality Portal)
+    group: bloat_and_ai
+    description: Windows 10 Mixed Reality 头显配套应用（Win11 24H2 起已移除该特性）。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.MSPaint
+    name: 画图 3D (Paint 3D)
+    group: bloat_and_ai
+    description: Windows 10 UWP 版画图 3D（已停服下架，移除不影响经典 Win32 mspaint.exe）。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.Office.OneNote
+    name: OneNote for Windows 10
+    group: bloat_and_ai
+    description: UWP 版 OneNote（已停止支持，移除不影响桌面版 Office OneNote）。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.SkypeApp
+    name: Skype
+    group: bloat_and_ai
+    description: Windows 10 内置 Skype 聊天应用（微软已停止 Skype 服务）。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.Wallet
+    name: 微软钱包 (Microsoft Pay)
+    group: bloat_and_ai
+    description: Windows 10 旧版支付与钱包组件，国内基本无使用场景。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false
+  - id: Microsoft.XboxApp
+    name: Xbox 主机小帮手 (旧版)
+    group: bloat_and_ai
+    description: Windows 10 旧版 Xbox 客户端，已被新版 Xbox 应用 (GamingApp) 取代。
+    defaultKeepStandard: false
+    defaultKeepLtsc: false

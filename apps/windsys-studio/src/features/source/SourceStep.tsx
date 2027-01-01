@@ -32,7 +32,7 @@ export function SourceStep() {
     Boolean(trimmedSource) && normPath(trimmedSource) !== normPath(scan?.sourcePath || '');
 
   const pickImage = async () => {
-    const f = await studioApi.pickFile('选择源 Windows 11 镜像', ['iso', 'wim', 'esd']);
+    const f = await studioApi.pickFile('选择源 Windows 镜像', ['iso', 'wim', 'esd']);
     if (!f) return;
     s.setSourceImagePath(f);
     s.setSourceScanResult(null);
@@ -58,7 +58,7 @@ export function SourceStep() {
           <section className="rounded-[8px] border border-border bg-surface p-4">
             <div className="mb-3 flex items-center gap-2">
               <Disc3 className="h-4 w-4 text-primary" strokeWidth={1.75} />
-              <h2 className="text-[13.5px] font-semibold text-fg">导入源 Windows 11 镜像</h2>
+              <h2 className="text-[13.5px] font-semibold text-fg">导入源 Windows 镜像</h2>
               <HelpTip help={s.helpFor('appxImageScan')} />
             </div>
 
