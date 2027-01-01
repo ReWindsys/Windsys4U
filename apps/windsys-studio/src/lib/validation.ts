@@ -355,6 +355,7 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     outDate: { ...DEFAULT_OUTDATE_CONFIG },
     oobeBlackTheme: true,
     wallpaper: 'runtime/wtdr/Wallpaper.jpg',
+    lockScreenWallpaper: '',
     hostname: { enabled: true, mode: 3, name: 'W11' },
     uacLevel: 2,
     driveLetterRestore: true,

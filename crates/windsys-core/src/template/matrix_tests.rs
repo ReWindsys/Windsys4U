@@ -47,7 +47,7 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
             ("taskbarCombine", "never"),
         ],
     );
-    assert_eq!(tweaks.len(), 73);
+    assert_eq!(tweaks.len(), 74);
     tweaks.insert("defender".into(), Value::String("disabled".into()));
     tweaks.insert("runOOSU10".into(), Value::Bool(true));
 
@@ -164,8 +164,10 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
     assert_eq!(mo["outDate"]["mode"], "fixed_date");
     assert_eq!(mo["outDate"]["fixedDate"], "2020-01-01");
     assert_eq!(mo["outDate"]["countdownSeconds"], 5);
-    assert_eq!(mo["tweaks"].as_object().unwrap().len(), 73);
+    assert_eq!(mo["tweaks"].as_object().unwrap().len(), 74);
     assert!(mo["tweaks"].get("defender").is_none());
+    assert_eq!(mo["deployUi"]["wallpaperFile"], "Wallpaper.jpg");
+    assert_eq!(mo["deployUi"]["lockScreenFile"], "");
     for entry in tcat["tweaks"].as_array().unwrap() {
         let id = entry["id"].as_str().unwrap();
         if entry["type"] == "bool" {
@@ -192,6 +194,7 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
     assert!(sysopt.contains("DisableWD=\r\n"));
     assert!(sysopt.contains("ClearIconCache=\r\n"));
     assert!(sysopt.contains("Wallpaper=Wallpaper.jpg\r\n"));
+    assert!(sysopt.contains("LockScreen=\r\n"));
 
     // WTDR_Config.ini per volume
     let w1 = fs::read_to_string(

@@ -1,4 +1,6 @@
-use super::wtdr::resolve_outdate_config;
+use super::wtdr::{
+    normalize_desktop_wallpaper_name, persistent_lockscreen_file_name, resolve_outdate_config,
+};
 use crate::encoding::expand_workflow_template;
 use crate::schema::{
     get_bool, get_str, is_eea_edge_uninstall, is_eea_full_enabled, is_eea_sync_geo,
@@ -15,6 +17,26 @@ pub fn render_modernopt_config_json(
     target_release_version: &str,
     resolved_code: &str,
     resolved_version: &str,
+) -> Result<String, String> {
+    render_modernopt_config_json_with_media(
+        profile,
+        tweaks_catalog,
+        target_release_version,
+        resolved_code,
+        resolved_version,
+        None,
+        None,
+    )
+}
+
+pub fn render_modernopt_config_json_with_media(
+    profile: &Value,
+    tweaks_catalog: &Value,
+    target_release_version: &str,
+    resolved_code: &str,
+    resolved_version: &str,
+    wallpaper_override: Option<&str>,
+    lockscreen_override: Option<&str>,
 ) -> Result<String, String> {
     let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
     let pause_fu = get_bool(profile, &["likeLtsc", "pauseFeatureUpdates"], false);
@@ -102,6 +124,20 @@ pub fn render_modernopt_config_json(
         }
     }
 
+    let wallpaper_file = match wallpaper_override {
+        Some(ov) => ov,
+        None => normalize_desktop_wallpaper_name(get_str(profile, &["deployUi", "wallpaper"]))
+            .unwrap_or(""),
+    };
+    let lockscreen_file = match lockscreen_override {
+        Some(ov) => ov,
+        None => persistent_lockscreen_file_name(get_str(
+            profile,
+            &["deployUi", "lockScreenWallpaper"],
+        ))
+        .unwrap_or(""),
+    };
+
     let obj = json!({
         "meta": {
             "code": meta_code,
@@ -109,6 +145,10 @@ pub fn render_modernopt_config_json(
             "buildDate": build_date
         },
         "outDate": resolve_outdate_config(profile),
+        "deployUi": {
+            "wallpaperFile": wallpaper_file,
+            "lockScreenFile": lockscreen_file
+        },
         "bypass": {
             "hardwareChecks": get_bool(profile, &["bypass", "hardwareChecks"], false),
             "oobeBypassNro": get_bool(profile, &["bypass", "oobeBypassNro"], false),
@@ -201,6 +241,7 @@ mod tests {
         assert_eq!(mo["tweaks"]["disableGameDvr"], false);
         assert_eq!(mo["tweaks"]["disableFastStartup"], false);
         assert_eq!(mo["tweaks"]["disableModernStandbyNet"], false);
+        assert_eq!(mo["tweaks"]["disablePca"], false);
         assert_eq!(mo["tweaks"]["enableLongPaths"], true);
         assert_eq!(mo["tweaks"]["disableStickyKeys"], true);
         assert_eq!(mo["tweaks"]["disableMouseAcceleration"], false);

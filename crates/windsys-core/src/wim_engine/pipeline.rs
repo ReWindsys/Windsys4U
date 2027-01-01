@@ -22,8 +22,10 @@ use crate::progress::{
 };
 use crate::template::{
     extract_pack_names_from_config_text, get_bool, get_i64, get_str, new_profile_snapshot_yaml,
-    render_modernopt_config_json, render_workflow_artifacts, render_wtdr_sysopt_with_catalog,
-    RenderedArtifacts,
+    normalize_desktop_wallpaper_name, normalize_lockscreen_wallpaper_name,
+    persistent_lockscreen_file_name, render_modernopt_config_json,
+    render_modernopt_config_json_with_media, render_workflow_artifacts,
+    render_wtdr_sysopt_with_overrides, RenderedArtifacts,
 };
 use crate::toolbox_builder::copy_dir_recursive;
 use crate::tools::{find_workflow_tools, is_current_process_admin, silent_command, WorkflowTools};
@@ -1336,8 +1338,6 @@ where
         fs::copy(&takeover_exe, wtdr_dest.join("WindsysTakeover.exe"))
             .map_err(|e| e.to_string())?;
     }
-    fs::copy(runtime_dir.join(r"wtdr\Wallpaper.jpg"), wtdr_dest.join("Wallpaper.jpg"))
-        .map_err(|e| e.to_string())?;
     fs::copy(
         runtime_dir.join(r"wtdr\WTDR.Pack.exe"),
         wtdr_pack_dest.join("WTDR.Pack.exe"),
@@ -1396,26 +1396,97 @@ where
     }
 
     let wp_cfg = get_str(profile, &["deployUi", "wallpaper"]);
-    let mut wallpaper_missing = false;
+    let mut wallpaper_override: Option<&str> = None;
+    let mut resolved_wp_file: Option<&str> = None;
     if !wp_cfg.trim().is_empty() {
-        let wp_full = if Path::new(wp_cfg).is_absolute() {
-            PathBuf::from(wp_cfg)
-        } else {
-            repo_root.join(wp_cfg)
-        };
-        if wp_full.is_file() {
-            if let Some(leaf) = wp_full.file_name() {
-                fs::copy(&wp_full, wtdr_dest.join(leaf)).map_err(|e| e.to_string())?;
+        match normalize_desktop_wallpaper_name(wp_cfg) {
+            Some(norm_name) => {
+                let wp_full = if Path::new(wp_cfg).is_absolute() {
+                    PathBuf::from(wp_cfg)
+                } else {
+                    repo_root.join(wp_cfg)
+                };
+                if wp_full.is_file() {
+                    fs::copy(&wp_full, wtdr_dest.join(norm_name)).map_err(|e| e.to_string())?;
+                    let persist_dir = mount_dir.join(r"Windows\Web\Wallpaper\Windsys");
+                    fs::create_dir_all(&persist_dir).map_err(|e| e.to_string())?;
+                    fs::copy(&wp_full, persist_dir.join(norm_name)).map_err(|e| e.to_string())?;
+                    resolved_wp_file = Some(norm_name);
+                    log_out(on_event, &format!("  >> Bundled desktop wallpaper: {norm_name} (WTDR + persistent)"));
+                } else {
+                    wallpaper_override = Some("");
+                    resolved_wp_file = Some("");
+                    log_err(
+                        on_event,
+                        &format!(
+                            "  WARN: Configured desktop wallpaper not found: {}; clearing Wallpaper= in WTDR_SysOpt.ini.",
+                            wp_full.display()
+                        ),
+                    );
+                }
             }
-        } else {
-            wallpaper_missing = true;
-            log_err(
-                on_event,
-                &format!(
-                    "  WARN: Configured wallpaper not found: {}; clearing Wallpaper= in WTDR_SysOpt.ini.",
-                    wp_full.display()
-                ),
-            );
+            None => {
+                wallpaper_override = Some("");
+                resolved_wp_file = Some("");
+                log_err(
+                    on_event,
+                    &format!(
+                        "  WARN: Unsupported desktop wallpaper extension '{}' (expected .jpg/.jpeg/.bmp); clearing Wallpaper=.",
+                        wp_cfg
+                    ),
+                );
+            }
+        }
+    }
+
+    let ls_cfg = get_str(profile, &["deployUi", "lockScreenWallpaper"]);
+    let mut lockscreen_override: Option<&str> = None;
+    let mut resolved_ls_file: Option<&str> = None;
+    if !ls_cfg.trim().is_empty() {
+        match (
+            normalize_lockscreen_wallpaper_name(ls_cfg),
+            persistent_lockscreen_file_name(ls_cfg),
+        ) {
+            (Some(wtdr_ls_name), Some(persist_ls_name)) => {
+                let ls_full = if Path::new(ls_cfg).is_absolute() {
+                    PathBuf::from(ls_cfg)
+                } else {
+                    repo_root.join(ls_cfg)
+                };
+                if ls_full.is_file() {
+                    fs::copy(&ls_full, wtdr_dest.join(wtdr_ls_name)).map_err(|e| e.to_string())?;
+                    let persist_dir = mount_dir.join(r"Windows\Web\Screen");
+                    fs::create_dir_all(&persist_dir).map_err(|e| e.to_string())?;
+                    fs::copy(&ls_full, persist_dir.join(persist_ls_name))
+                        .map_err(|e| e.to_string())?;
+                    resolved_ls_file = Some(persist_ls_name);
+                    log_out(
+                        on_event,
+                        &format!("  >> Bundled lock screen wallpaper: {wtdr_ls_name} -> {persist_ls_name}"),
+                    );
+                } else {
+                    lockscreen_override = Some("");
+                    resolved_ls_file = Some("");
+                    log_err(
+                        on_event,
+                        &format!(
+                            "  WARN: Configured lock screen wallpaper not found: {}; clearing LockScreen= in WTDR_SysOpt.ini.",
+                            ls_full.display()
+                        ),
+                    );
+                }
+            }
+            _ => {
+                lockscreen_override = Some("");
+                resolved_ls_file = Some("");
+                log_err(
+                    on_event,
+                    &format!(
+                        "  WARN: Unsupported lock screen wallpaper extension '{}' (expected .jpg/.jpeg); clearing LockScreen=.",
+                        ls_cfg
+                    ),
+                );
+            }
         }
     }
 
@@ -1423,9 +1494,27 @@ where
         copy_dir_recursive(custom_overlay, mount_dir)?;
     }
     copy_dir_recursive(&rendered.common_dir, mount_dir)?;
-    if wallpaper_missing {
-        let fallback_sysopt = render_wtdr_sysopt_with_catalog(profile, tweaks_catalog, Some(""));
+    if wallpaper_override.is_some() || lockscreen_override.is_some() {
+        let fallback_sysopt = render_wtdr_sysopt_with_overrides(
+            profile,
+            tweaks_catalog,
+            wallpaper_override,
+            lockscreen_override,
+        );
         write_text_utf8_nobom(&wtdr_dest.join("WTDR_SysOpt.ini"), &fallback_sysopt)?;
+        let fallback_json = render_modernopt_config_json_with_media(
+            profile,
+            tweaks_catalog,
+            &off_ver.display_version,
+            &rendered.code,
+            &rendered.version,
+            resolved_wp_file,
+            resolved_ls_file,
+        )?;
+        write_text_utf8_nobom(
+            &mount_dir.join(r"Windsys_Setup\ModernOpt\config.json"),
+            &fallback_json,
+        )?;
     }
 
     if !req.no_embed_profile {

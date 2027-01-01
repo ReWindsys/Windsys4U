@@ -79,8 +79,13 @@ export function DeployStep() {
   };
 
   const pickWallpaper = async () => {
-    const f = await studioApi.pickFile('选择部署壁纸', ['jpg', 'jpeg', 'bmp']);
+    const f = await studioApi.pickFile('选择自定义桌面壁纸', ['jpg', 'jpeg', 'bmp']);
     if (f) s.mutateProfile((d) => { d.deployUi.wallpaper = f; });
+  };
+
+  const pickLockScreenWallpaper = async () => {
+    const f = await studioApi.pickFile('选择自定义锁屏壁纸', ['jpg', 'jpeg']);
+    if (f) s.mutateProfile((d) => { d.deployUi.lockScreenWallpaper = f; });
   };
 
   const pickDriversDir = async () => {
@@ -589,12 +594,44 @@ export function DeployStep() {
                     </SelectContent>
                   </Select>
                 </FormField>
-                <FormField label="部署壁纸路径" htmlFor="uiWallpaper">
+                <FormField label="自定义桌面壁纸（.jpg / .bmp）" htmlFor="uiWallpaper" help={h('desktopWallpaper')}>
                   <PathInput
                     id="uiWallpaper"
                     value={p.deployUi.wallpaper || ''}
+                    placeholder="留空保持系统默认壁纸"
                     onChange={(v) => s.mutateProfile((d) => { d.deployUi.wallpaper = v; })}
                     onBrowse={pickWallpaper}
+                    extra={
+                      p.deployUi.wallpaper ? (
+                        <Button
+                          size="md"
+                          variant="ghost"
+                          onClick={() => s.mutateProfile((d) => { d.deployUi.wallpaper = ''; })}
+                        >
+                          清空
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                </FormField>
+                <FormField label="自定义锁屏壁纸（.jpg）" htmlFor="uiLockScreenWallpaper" help={h('lockScreenWallpaper')}>
+                  <PathInput
+                    id="uiLockScreenWallpaper"
+                    value={p.deployUi.lockScreenWallpaper || ''}
+                    placeholder="留空保持系统默认锁屏"
+                    onChange={(v) => s.mutateProfile((d) => { d.deployUi.lockScreenWallpaper = v; })}
+                    onBrowse={pickLockScreenWallpaper}
+                    extra={
+                      p.deployUi.lockScreenWallpaper ? (
+                        <Button
+                          size="md"
+                          variant="ghost"
+                          onClick={() => s.mutateProfile((d) => { d.deployUi.lockScreenWallpaper = ''; })}
+                        >
+                          清空
+                        </Button>
+                      ) : undefined
+                    }
                   />
                 </FormField>
                 {p.deployUi.uacLevel === 1 && Boolean(p.securityAndTweaks.filterAdminToken ?? true) && (

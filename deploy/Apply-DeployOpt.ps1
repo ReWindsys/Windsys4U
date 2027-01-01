@@ -447,10 +447,20 @@ function Apply-MachinePolicies {
     }
     if ($cfg.tweaks.disableWidgetsPolicy) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests' -Type DWord -Value 0
-        Write-OptLog 'Disabled Widgets / NewsAndInterests via policy'
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' -Name 'EnableFeeds' -Type DWord -Value 0
+        Write-OptLog 'Disabled Widgets / Win10 News & Interests via policy'
     } elseif ($cfg.tweaks.runOOSU10) {
         Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests' -ErrorAction SilentlyContinue
-        Write-OptLog 'Restored Widgets policy after OOSU10++ (disableWidgetsPolicy=false in profile)'
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' -Name 'EnableFeeds' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored Widgets / Feeds policies after OOSU10++ (disableWidgetsPolicy=false in profile)'
+    }
+    if ($cfg.tweaks.disablePca) {
+        # Safe Group Policy only: suppresses PCA prompts without stopping PcaSvc service
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat' -Name 'DisablePCA' -Type DWord -Value 1
+        Write-OptLog 'Disabled Program Compatibility Assistant via policy (DisablePCA=1, PcaSvc kept intact)'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat' -Name 'DisablePCA' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored PCA policy after OOSU10++ (disablePca=false in profile)'
     }
 
     # 10. KB5028723 Personal Data Export Notice suppression
@@ -465,13 +475,22 @@ function Apply-MachinePolicies {
     # Winlogon reads AutoRestartShell from HKLM (NOT HKCU)
     $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
 
-    # 12. Like LTSC Feature Update lock (re-enforce)
+    # 12. Like LTSC Feature Update lock (re-enforce; auto-detect Windows 10 vs Windows 11 ProductVersion)
     if ($cfg.likeLtsc -and $cfg.likeLtsc.pauseFeatureUpdates -and -not [string]::IsNullOrWhiteSpace([string]$cfg.likeLtsc.targetReleaseVersion)) {
         $trv = ([string]$cfg.likeLtsc.targetReleaseVersion).Trim().ToUpper()
+        $osBuild = 22000
+        try {
+            $rawBuild = Get-ItemPropertyValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name 'CurrentBuildNumber' -ErrorAction Stop
+            $parsedBuild = 0
+            if ([int]::TryParse(([string]$rawBuild).Trim(), [ref]$parsedBuild) -and $parsedBuild -ge 10240) {
+                $osBuild = $parsedBuild
+            }
+        } catch { }
+        $productVer = if ($osBuild -lt 22000) { 'Windows 10' } else { 'Windows 11' }
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersion' -Type DWord -Value 1
-        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ProductVersion' -Type String -Value 'Windows 11'
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ProductVersion' -Type String -Value $productVer
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersionInfo' -Type String -Value $trv
-        Write-OptLog "Enforced Like LTSC TargetReleaseVersionInfo = $trv"
+        Write-OptLog "Enforced Like LTSC ProductVersion=$productVer TargetReleaseVersionInfo=$trv (build=$osBuild)"
     }
 
     # 13. Extended safe Win11 24H2-26H2 machine policies
@@ -634,12 +653,48 @@ switch ($Phase) {
         Apply-Hibernate
     }
     'FirstLogon' {
-        # Post-OOBE enforcement (SystemSetupInProgress=0, defeats Chinese ISO OOBE region reset)
-        Apply-EeaDeviceRegion
-        Apply-ReservedStorage
-        Apply-PowerPlan
-        Apply-Hibernate
-        Apply-EdgeUninstall
+        # Idempotent cross-process guard: runs once whether invoked by WTDR -FirstLogon or Apply-DesktopOpt fallback
+        $doneMarker = Join-Path $env:SystemRoot 'Temp\WindsysModernOpt_FirstLogon.done'
+        $mutex = $null
+        $acquired = $false
+        try {
+            $mutex = New-Object System.Threading.Mutex($false, 'Global\WindsysModernOptFirstLogon')
+            try {
+                $acquired = $mutex.WaitOne(60000)
+            } catch [System.Threading.AbandonedMutexException] {
+                $acquired = $true
+                Write-OptLog 'INFO: Acquired abandoned FirstLogon mutex; continuing safely.'
+            }
+            if (-not $acquired) {
+                Write-OptLog 'WARN: Timed out waiting for Global\WindsysModernOptFirstLogon mutex (60s).'
+            } elseif (Test-Path -LiteralPath $doneMarker) {
+                Write-OptLog 'INFO: FirstLogon phase already completed; skipping duplicate invocation.'
+            } else {
+                # Post-OOBE enforcement (SystemSetupInProgress=0, defeats Chinese ISO OOBE region reset)
+                Apply-EeaDeviceRegion
+                Apply-ReservedStorage
+                Apply-PowerPlan
+                Apply-Hibernate
+                Apply-EdgeUninstall
+                try {
+                    $markerDir = Split-Path -Parent $doneMarker
+                    if (-not (Test-Path -LiteralPath $markerDir)) {
+                        New-Item -ItemType Directory -Path $markerDir -Force | Out-Null
+                    }
+                    Set-Content -LiteralPath $doneMarker -Value (Get-Date).ToString('o') -Encoding UTF8 -ErrorAction Stop
+                    Write-OptLog "Wrote FirstLogon completion marker: $doneMarker"
+                } catch {
+                    Write-OptLog "WARN: Failed writing FirstLogon completion marker: $($_.Exception.Message)"
+                }
+            }
+        } finally {
+            if ($acquired -and $null -ne $mutex) {
+                try { $mutex.ReleaseMutex() } catch { }
+            }
+            if ($null -ne $mutex) {
+                try { $mutex.Dispose() } catch { }
+            }
+        }
     }
     'ReassertPolicies' {
         # Re-assert HKLM policies after elevated desktop OOSU10++ run

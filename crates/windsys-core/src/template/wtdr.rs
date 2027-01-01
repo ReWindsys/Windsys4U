@@ -229,31 +229,74 @@ LogonRunasAdmin=0\r\n"
     ))
 }
 
+pub fn normalize_desktop_wallpaper_name(raw_path: &str) -> Option<&'static str> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let ext = Path::new(trimmed)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    match ext.as_str() {
+        "jpg" | "jpeg" => Some("Wallpaper.jpg"),
+        "bmp" => Some("Wallpaper.bmp"),
+        _ => None,
+    }
+}
+
+pub fn normalize_lockscreen_wallpaper_name(raw_path: &str) -> Option<&'static str> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let ext = Path::new(trimmed)
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_lowercase())?;
+    match ext.as_str() {
+        "jpg" | "jpeg" => Some("LockScreen.jpg"),
+        _ => None,
+    }
+}
+
+pub fn persistent_lockscreen_file_name(raw_path: &str) -> Option<&'static str> {
+    normalize_lockscreen_wallpaper_name(raw_path).map(|_| "Windsys_LockScreen.jpg")
+}
+
 pub fn render_wtdr_sysopt_with_catalog(
+    profile: &Value,
+    tweaks_catalog: &Value,
+    wallpaper_override: Option<&str>,
+) -> String {
+    render_wtdr_sysopt_with_overrides(profile, tweaks_catalog, wallpaper_override, None)
+}
+
+pub fn render_wtdr_sysopt_with_overrides(
     profile: &Value,
     _tweaks_catalog: &Value,
     wallpaper_override: Option<&str>,
+    lockscreen_override: Option<&str>,
 ) -> String {
     let wallpaper_file = match wallpaper_override {
         Some(ov) => ov,
-        None => {
-            let wp = get_str(profile, &["deployUi", "wallpaper"]);
-            if wp.trim().is_empty() {
-                ""
-            } else {
-                Path::new(wp)
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-            }
-        }
+        None => normalize_desktop_wallpaper_name(get_str(profile, &["deployUi", "wallpaper"]))
+            .unwrap_or(""),
+    };
+    let lockscreen_file = match lockscreen_override {
+        Some(ov) => ov,
+        None => normalize_lockscreen_wallpaper_name(get_str(
+            profile,
+            &["deployUi", "lockScreenWallpaper"],
+        ))
+        .unwrap_or(""),
     };
 
     format!(
         "[SysOpt]\r\n\
 ;Windsys For You - WTDR SysOpt (Firewall/SmartScreen/Power/Hibernate/IconCache managed by ModernOpt; Defender untouched)\r\n\
 Wallpaper={wallpaper_file}\r\n\
-LockScreen=\r\n\
+LockScreen={lockscreen_file}\r\n\
 OffHiber=\r\n\
 ExcellentPF=\r\n\
 WUControl=0\r\n\
@@ -373,6 +416,25 @@ mod tests {
         assert!(sysopt_dis.contains("OffHiber=\r\n"));
         assert!(sysopt_dis.contains("DisableWD=\r\n"));
         assert!(sysopt_dis.contains("ClearIconCache=\r\n"));
+        assert!(sysopt_dis.contains("LockScreen=\r\n"));
+
+        // LockScreen and normalized Wallpaper extensions
+        sysopt_prof["deployUi"]["wallpaper"] = json!(r"C:\walls\my_desk.JPEG");
+        sysopt_prof["deployUi"]["lockScreenWallpaper"] = json!(r"C:\walls\my_lock.jpg");
+        let sysopt_ls = render_wtdr_sysopt_with_overrides(&sysopt_prof, &json!({}), None, None);
+        assert!(sysopt_ls.contains("Wallpaper=Wallpaper.jpg\r\n"));
+        assert!(sysopt_ls.contains("LockScreen=LockScreen.jpg\r\n"));
+
+        sysopt_prof["deployUi"]["wallpaper"] = json!(r"C:\walls\desk.bmp");
+        sysopt_prof["deployUi"]["lockScreenWallpaper"] = json!(r"C:\walls\lock.png");
+        let sysopt_bmp = render_wtdr_sysopt_with_overrides(&sysopt_prof, &json!({}), None, None);
+        assert!(sysopt_bmp.contains("Wallpaper=Wallpaper.bmp\r\n"));
+        assert!(sysopt_bmp.contains("LockScreen=\r\n"));
+
+        let sysopt_ovr =
+            render_wtdr_sysopt_with_overrides(&sysopt_prof, &json!({}), Some(""), Some(""));
+        assert!(sysopt_ovr.contains("Wallpaper=\r\n"));
+        assert!(sysopt_ovr.contains("LockScreen=\r\n"));
     }
 
     #[test]

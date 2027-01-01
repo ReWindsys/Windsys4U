@@ -137,8 +137,8 @@ tweaks:
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Shell/Taskbar/Widgets_Win11/Hide
-    name: 禁用任务栏小组件与资讯流
-    description: 禁止资讯/天气小组件后台拉取数据。
+    name: 禁用任务栏小组件与资讯和兴趣
+    description: 同时关闭 Win11 任务栏小组件（AllowNewsAndInterests / TaskbarDa）与 Win10 任务栏“资讯和兴趣”（EnableFeeds / ShellFeedsTaskbarViewMode）。
     risk: safe
     type: bool
     defaultValue: true
@@ -387,6 +387,20 @@ tweaks:
       what: 将电源策略 f15576e8-98b7-4186-b944-eafa664402d9 的 ACSettingIndex 与 DCSettingIndex 置为 0。
       recommended: 现代待机笔记本可按需开启；需要睡眠接收远程推送的设备请保持关闭。
       notes: 仅影响支持 S0ix 的现代待机平台，对传统 S3 台式机无副作用。
+    risk: caution
+    type: bool
+    defaultValue: false
+  - id: disablePca
+    group: performance
+    target: deploy_ps1
+    layers: [offline_reg, deploy_ps1]
+    legacyTisKey: Service/DismPP_DisablePcaSvcService
+    name: 禁用程序兼容性助手 (PCA) 弹窗
+    description: 仅通过官方组策略 DisablePCA=1 关闭兼容性提示弹窗，保持 PcaSvc 服务正常运行以避免破坏安装器、兼容垫片或反作弊。
+    detail:
+      what: 写入 HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat\DisablePCA = 1（ADMX 官方“关闭程序兼容性助手”策略）。
+      recommended: 常规用户建议保持关闭；装机后经常被旧软件兼容性提示打扰的进阶用户可按需开启。
+      notes: 绝不停用底层 PcaSvc 服务，Windows 10 与 Windows 11 均安全生效。
     risk: caution
     type: bool
     defaultValue: false

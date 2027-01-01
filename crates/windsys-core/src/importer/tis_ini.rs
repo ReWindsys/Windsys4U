@@ -40,9 +40,6 @@ fn legacy_tis_unsafe_reason(key_lower: &str) -> Option<&'static str> {
         "security/disablecomputerrestore" | "security/disbalesystemrestore" => {
             Some("安全风险拦截：禁用系统还原会移除系统回滚保护，不默认迁移。")
         }
-        "service/dismpp_disablepcasvcservice" => {
-            Some("兼容性拦截：禁用 PcaSvc 会破坏程序兼容层与安装器/反作弊，不予迁移。")
-        }
         "security/disablesecuritycenternotifications" => {
             Some("安全基线拦截：Windows Defender 由系统安全策略与篡改防护保护，Windsys4U 不再支持通过规则或旧配置关闭 Defender 或其通知。")
         }
@@ -60,9 +57,6 @@ fn legacy_tis_obsolete_reason(key_lower: &str) -> Option<&'static str> {
         }
         "shell/dismpp_hidepeoplebar" | "shell/dismpp_hidetaskbarcortana" => {
             Some("已过时：人脉栏与旧版任务栏 Cortana 在 Windows 11 中已移除。")
-        }
-        "shell/disablefeed" => {
-            Some("已过时：Win10 资讯与兴趣已被 Win11 小组件策略取代。")
         }
         "shell/taskbar/chat_win11/hide" | "shell/taskbar/chat_win11/show" => {
             Some("已过时：Win11 21H2-22H2 Teams Chat 图标已在 23H2/24H2+ 移除。")
@@ -188,6 +182,18 @@ fn legacy_tis_special_mapping(
             "disableAutoRun",
             Value::Bool(true),
             "同义旧规则映射至 disableAutoRun。",
+        )),
+        "shell/disablefeed" => Some((
+            "securityAndTweaks",
+            "disableWidgetsPolicy",
+            Value::Bool(true),
+            "已统一映射至 disableWidgetsPolicy（同步覆盖 Win10 资讯和兴趣与 Win11 小组件）。",
+        )),
+        "service/dismpp_disablepcasvcservice" => Some((
+            "securityAndTweaks",
+            "disablePca",
+            Value::Bool(true),
+            "已安全迁移为官方组策略 DisablePCA=1（保持 PcaSvc 服务运行，避免破坏兼容层与反作弊）。",
         )),
         _ => None,
     }
@@ -514,6 +520,16 @@ apply=1
         }
         let unm = find_blocked("Custom/UnknownExperimentalRule").expect("expected unmapped");
         assert_eq!(unm.category, "unmapped");
+
+        // Verify safe mappings for legacy Win10 Feed & PCA service disable rules
+        let safe_ini = "[Shell/DisableFeed]\r\napply=1\r\n[Service/DismPP_DisablePcaSvcService]\r\napply=1\r\n";
+        let safe_rep = parse_legacy_tis_ini_text(safe_ini, "safe_mig.ini", &real_tcat);
+        assert_eq!(
+            safe_rep.profile_patch["securityAndTweaks"]["disableWidgetsPolicy"],
+            true
+        );
+        assert_eq!(safe_rep.profile_patch["securityAndTweaks"]["disablePca"], true);
+        assert!(safe_rep.blocked.is_empty());
     }
 
     #[test]

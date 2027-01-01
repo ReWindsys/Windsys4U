@@ -31,6 +31,7 @@ export interface TweakItem {
   tisKey?: string;
   legacyTisKey?: string;
   forcedByEea?: boolean;
+  minBuild?: number;
   name: string;
   description: string;
   detail?: {
@@ -256,6 +257,7 @@ export interface ProfileData {
     outDate?: OutDateConfig;
     oobeBlackTheme: boolean;
     wallpaper: string;
+    lockScreenWallpaper?: string;
     hostname: { enabled: boolean; mode: number; name: string };
     uacLevel: number;
     driveLetterRestore: boolean;

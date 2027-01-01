@@ -9,13 +9,17 @@ pub use crate::schema::{
     get_bool, get_i64, get_str, is_tweak_forced_by_eea, resolve_tweak_bool, resolve_tweak_str,
     validate_target_release_version, validate_workflow_hostname, EEA_LINKED_TWEAK_IDS,
 };
-pub use modernopt::render_modernopt_config_json;
+pub use modernopt::{render_modernopt_config_json, render_modernopt_config_json_with_media};
 pub use pack_config::{
     extract_pack_names_from_config_text, render_pack_config, resolve_pack_archive_file,
     PackConfigOutput,
 };
 pub use unattend::{render_oobe_xml, render_unattend_xml, validate_volume_key};
-pub use wtdr::{render_wtdr_config, render_wtdr_sysopt_with_catalog, resolve_outdate_config};
+pub use wtdr::{
+    normalize_desktop_wallpaper_name, normalize_lockscreen_wallpaper_name,
+    persistent_lockscreen_file_name, render_wtdr_config, render_wtdr_sysopt_with_catalog,
+    render_wtdr_sysopt_with_overrides, resolve_outdate_config,
+};
 
 use crate::encoding::{
     expand_workflow_template, sanitize_ini_value, write_text_gbk, write_text_utf8_nobom,
@@ -93,7 +97,7 @@ pub fn render_workflow_artifacts(
     // 2. WTDR_SysOpt.ini (UTF-8 NoBOM)
     write_text_utf8_nobom(
         &common_dir.join(r"Windsys_Setup\WTDR\WTDR_SysOpt.ini"),
-        &render_wtdr_sysopt_with_catalog(profile, tweaks_catalog, None),
+        &render_wtdr_sysopt_with_overrides(profile, tweaks_catalog, None, None),
     )?;
 
     // 3. WTDR.Pack\Pack_Config.ini (GBK / CP936!)

@@ -86,6 +86,7 @@ deployUi:
     countdownSeconds: 0
   oobeBlackTheme: true
   wallpaper: "runtime/wtdr/Wallpaper.jpg"
+  lockScreenWallpaper: ""
   hostname:
     enabled: true
     mode: 3
@@ -123,6 +124,7 @@ securityAndTweaks:
   disableGameDvr: false
   disableFastStartup: false
   disableModernStandbyNet: false
+  disablePca: false
   disableTelemetry: true
   disableAdsAndTips: true
   disablePrivacyExperience: true

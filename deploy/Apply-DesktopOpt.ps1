@@ -88,6 +88,22 @@ if ($cfg.tweaks.runOOSU10) {
     }
 }
 
+# Deterministic FirstLogon fallback: WTDR -FirstLogon often does not fire on Admin/SkipUserOOBE or OOBE handoff
+if ($isElevated) {
+    $flMarker = Join-Path $env:SystemRoot 'Temp\WindsysModernOpt_FirstLogon.done'
+    if (-not (Test-Path -LiteralPath $flMarker)) {
+        $deployOptScript = Join-Path $PSScriptRoot 'Apply-DeployOpt.ps1'
+        if (Test-Path -LiteralPath $deployOptScript) {
+            try {
+                Write-DeskLog 'FirstLogon marker absent; triggering deterministic Apply-DeployOpt.ps1 -Phase FirstLogon fallback.'
+                & $deployOptScript -ConfigPath $ConfigPath -Phase FirstLogon -PrivacyDir $PrivacyDir
+            } catch {
+                Write-DeskLog "WARN: FirstLogon fallback failed: $($_.Exception.Message)"
+            }
+        }
+    }
+}
+
 $appliedList = New-Object 'System.Collections.Generic.List[string]'
 $skippedList = New-Object 'System.Collections.Generic.List[string]'
 
@@ -238,7 +254,10 @@ if ($cfg.tweaks.disableCopilot) {
 }
 if ($cfg.tweaks.disableWidgetsPolicy) {
     $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarDa' -Type DWord -Value 0
+    $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' -Name 'ShellFeedsTaskbarViewMode' -Type DWord -Value 2
     $appliedList.Add('disableWidgetsPolicy')
+} elseif ($cfg.tweaks.runOOSU10) {
+    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' -Name 'ShellFeedsTaskbarViewMode' -ErrorAction SilentlyContinue
 }
 
 # 8. Explorer, Wallpaper, NumLock & Taskbar preferences
@@ -622,18 +641,7 @@ function Test-ShellStable {
     }
 }
 
-function Invoke-SafeExplorerRestart {
-    $mySessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
-    if ($mySessionId -eq 0) {
-        Write-DeskLog 'INFO: Non-interactive Session 0; skipping Explorer restart.'
-        return
-    }
-
-    if ($isElevated) {
-        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
-    }
-
-    $hasNative = $false
+function Ensure-DesktopShellNative {
     try {
         if (-not ('WindsysDesktopShellNative' -as [type])) {
             $nativeCode = @'
@@ -648,15 +656,109 @@ public static class WindsysDesktopShellNative {
     public static extern bool IsWindow(IntPtr hWnd);
     [DllImport("shell32.dll")]
     public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern bool SystemParametersInfoW(uint uiAction, uint uiParam, string pvParam, uint fWinIni);
 }
 '@
             Add-Type -TypeDefinition $nativeCode -ErrorAction Stop | Out-Null
         }
-        $hasNative = ($null -ne ('WindsysDesktopShellNative' -as [type]))
+        return ($null -ne ('WindsysDesktopShellNative' -as [type]))
     } catch {
         Write-DeskLog "INFO: Win32 shell probe unavailable, falling back to process-only checks: $($_.Exception.Message)"
-        $hasNative = $false
+        return $false
     }
+}
+
+function Apply-CustomDesktopAndLockScreenWallpaper {
+    param([switch]$SkipLockScreen)
+    if ($null -eq $cfg.deployUi) { return }
+    $wpFile = [string]$cfg.deployUi.wallpaperFile
+    if (-not [string]::IsNullOrWhiteSpace($wpFile)) {
+        $wpPath = Join-Path $env:SystemRoot ("Web\Wallpaper\Windsys\" + $wpFile.Trim())
+        if (Test-Path -LiteralPath $wpPath) {
+            # Keep Spotlight disabled on desktop so custom wallpaper is never overridden on Admin/NewAccount (remains unlocked)
+            $spKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\DesktopSpotlight\Settings'
+            $null = Set-RegValue -Path $spKey -Name 'EnabledState' -Type DWord -Value 0
+            $null = Set-RegValue -Path $spKey -Name 'OneTimeUpgrade' -Type DWord -Value 1
+            $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager' -Name 'SubscribedContent-338387Enabled' -Type DWord -Value 0
+            $deskKey = 'HKCU:\Control Panel\Desktop'
+            $null = Set-RegValue -Path $deskKey -Name 'WallPaper' -Type String -Value $wpPath
+            $null = Set-RegValue -Path $deskKey -Name 'WallpaperStyle' -Type String -Value '10'
+            $null = Set-RegValue -Path $deskKey -Name 'TileWallpaper' -Type String -Value '0'
+            $hasSpi = Ensure-DesktopShellNative
+            if ($hasSpi) {
+                try {
+                    $spiOk = [WindsysDesktopShellNative]::SystemParametersInfoW(0x0014, 0, $wpPath, 0x03)
+                    Write-DeskLog "Applied custom desktop wallpaper via SystemParametersInfoW (ok=$spiOk, path=$wpPath)"
+                } catch {
+                    Write-DeskLog "WARN: SystemParametersInfoW failed for desktop wallpaper: $($_.Exception.Message)"
+                }
+            }
+            if (-not $SkipLockScreen) { $appliedList.Add('customWallpaper') }
+        } else {
+            Write-DeskLog "INFO: Configured desktop wallpaper not found at $wpPath, skipping."
+        }
+    }
+
+    if ($SkipLockScreen) { return }
+    $lsFile = [string]$cfg.deployUi.lockScreenFile
+    if (-not [string]::IsNullOrWhiteSpace($lsFile)) {
+        $lsPath = Join-Path $env:SystemRoot ("Web\Screen\" + $lsFile.Trim())
+        if (Test-Path -LiteralPath $lsPath) {
+            $cdm = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager'
+            $null = Set-RegValue -Path $cdm -Name 'RotatingLockScreenEnabled' -Type DWord -Value 0
+            $null = Set-RegValue -Path $cdm -Name 'RotatingLockScreenOverlayEnabled' -Type DWord -Value 0
+            try {
+                Add-Type -AssemblyName System.Runtime.WindowsRuntime -ErrorAction Stop
+                $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+                $null = [Windows.System.UserProfile.LockScreen, Windows.System.UserProfile, ContentType = WindowsRuntime]
+                $asTaskOp = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+                    $_.Name -eq 'AsTask' -and
+                    $_.GetParameters().Count -eq 1 -and
+                    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+                }) | Select-Object -First 1
+                $asTaskAct = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+                    $_.Name -eq 'AsTask' -and
+                    $_.GetParameters().Count -eq 1 -and
+                    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction'
+                }) | Select-Object -First 1
+                if ($null -eq $asTaskOp -or $null -eq $asTaskAct) {
+                    throw 'WinRT AsTask bridge methods not found.'
+                }
+                $sfOp = [Windows.Storage.StorageFile]::GetFileFromPathAsync($lsPath)
+                $sfTask = $asTaskOp.MakeGenericMethod([Windows.Storage.StorageFile]).Invoke($null, @($sfOp))
+                if (-not $sfTask.Wait(15000)) {
+                    throw 'Timed out loading lock screen StorageFile (15s).'
+                }
+                $storageFile = $sfTask.Result
+                $lsAction = [Windows.System.UserProfile.LockScreen]::SetImageFileAsync($storageFile)
+                $lsTask = $asTaskAct.Invoke($null, @($lsAction))
+                if (-not $lsTask.Wait(15000)) {
+                    throw 'Timed out applying lock screen image (15s).'
+                }
+                Write-DeskLog "Applied unlocked custom lock screen via WinRT LockScreen API (path=$lsPath)"
+                $appliedList.Add('customLockScreen')
+            } catch {
+                Write-DeskLog "WARN: WinRT LockScreen::SetImageFileAsync failed (path=$lsPath): $($_.Exception.Message)"
+            }
+        } else {
+            Write-DeskLog "INFO: Configured lock screen wallpaper not found at $lsPath, skipping."
+        }
+    }
+}
+
+function Invoke-SafeExplorerRestart {
+    $mySessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    if ($mySessionId -eq 0) {
+        Write-DeskLog 'INFO: Non-interactive Session 0; skipping Explorer restart.'
+        return
+    }
+
+    if ($isElevated) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
+    }
+
+    $hasNative = Ensure-DesktopShellNative
 
     # Phase A: Wait until FirstLogonAnim exits and shell creates Shell_TrayWnd (avoid premature kill)
     $readySw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -791,7 +893,9 @@ public static class WindsysDesktopShellNative {
     }
 }
 
-# 11. Trigger user parameter refresh & shell-readiness-gated Explorer restart
+# 11. Apply custom unlocked desktop/lockscreen wallpaper, refresh params, and run shell-readiness-gated Explorer restart
+Apply-CustomDesktopAndLockScreenWallpaper
+
 try {
     $paramProc = Start-Process -FilePath 'rundll32.exe' -ArgumentList 'user32.dll,UpdatePerUserSystemParameters' -WindowStyle Hidden -PassThru
     if ($null -ne $paramProc) { $null = $paramProc.WaitForExit(10000) }
@@ -803,6 +907,8 @@ if (-not $SkipExplorerRestart) {
     } catch {
         Write-DeskLog "WARN: Explorer restart failed: $($_.Exception.Message)"
     }
+    # Re-apply desktop wallpaper once after Explorer stabilizes so Spotlight/first-logon shell init cannot overwrite it
+    Apply-CustomDesktopAndLockScreenWallpaper -SkipLockScreen
 }
 
 Write-DeskLog ("Summary: applied={0} [{1}] skipped={2} [{3}]" -f $appliedList.Count, ($appliedList -join ','), $skippedList.Count, ($skippedList -join ','))

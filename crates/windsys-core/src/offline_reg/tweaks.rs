@@ -1,7 +1,7 @@
 use super::hive::{
-    remove_offline_reg_key, remove_offline_reg_value, resolve_offline_control_set,
-    set_offline_reg_default_value, set_offline_reg_value, set_offline_reg_value_soft_with_log,
-    OfflineHiveGuard,
+    read_hklm_reg_sz, remove_offline_reg_key, remove_offline_reg_value,
+    resolve_offline_control_set, set_offline_reg_default_value, set_offline_reg_value,
+    set_offline_reg_value_soft_with_log, OfflineHiveGuard,
 };
 use super::{PHOTO_VIEWER_FILE_ASSOCS, WTDR_TAKEOVER_CMDLINE};
 use crate::schema::{
@@ -9,6 +9,7 @@ use crate::schema::{
     needs_offline_eea_device_region, resolve_eea_mode, resolve_tweak_bool, resolve_tweak_str,
     validate_target_release_version,
 };
+use crate::template::{normalize_desktop_wallpaper_name, normalize_lockscreen_wallpaper_name};
 use serde_json::Value;
 use std::path::Path;
 
@@ -56,6 +57,7 @@ struct ResolvedTweaks<'a> {
     disable_game_dvr: bool,
     disable_fast_startup: bool,
     disable_s0_net: bool,
+    disable_pca: bool,
     enable_long_paths: bool,
     disable_sticky_keys: bool,
     disable_mouse_accel: bool,
@@ -217,6 +219,7 @@ impl<'a> ResolvedTweaks<'a> {
                 "disableModernStandbyNet",
                 false,
             ),
+            disable_pca: resolve_tweak_bool(st, tweaks_catalog, "disablePca", false),
             enable_long_paths: resolve_tweak_bool(st, tweaks_catalog, "enableLongPaths", true),
             disable_sticky_keys: resolve_tweak_bool(st, tweaks_catalog, "disableStickyKeys", true),
             disable_mouse_accel: resolve_tweak_bool(
@@ -583,6 +586,25 @@ fn apply_software_hive_tweaks(
             "Widgets machine policy",
             on_log,
         )?;
+        // Windows 10 taskbar "News and Interests" official policy
+        set_offline_reg_value_soft_with_log(
+            &format!(r"{rk}\Policies\Microsoft\Windows\Windows Feeds"),
+            "EnableFeeds",
+            "REG_DWORD",
+            "0",
+            guard.mount_name(),
+            "Win10 News and Interests policy",
+            on_log,
+        )?;
+    }
+    if t.disable_pca {
+        // Safe Group Policy only: suppresses PCA dialogs without stopping PcaSvc service
+        set_offline_reg_value(
+            &format!(r"{rk}\Policies\Microsoft\Windows\AppCompat"),
+            "DisablePCA",
+            "REG_DWORD",
+            "1",
+        )?;
     }
     if t.disable_lock_widgets {
         set_offline_reg_value_soft_with_log(
@@ -880,9 +902,20 @@ fn apply_software_hive_tweaks(
             validated
         };
         if !trv.is_empty() {
+            let build_num = read_hklm_reg_sz(
+                &format!(r"{}\Microsoft\Windows NT\CurrentVersion", guard.mount_name()),
+                "CurrentBuildNumber",
+            )
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .unwrap_or(22000);
+            let product_ver = if (10240..22000).contains(&build_num) {
+                "Windows 10"
+            } else {
+                "Windows 11"
+            };
             let wu = format!(r"{rk}\Policies\Microsoft\Windows\WindowsUpdate");
             set_offline_reg_value(&wu, "TargetReleaseVersion", "REG_DWORD", "1")?;
-            set_offline_reg_value(&wu, "ProductVersion", "REG_SZ", "Windows 11")?;
+            set_offline_reg_value(&wu, "ProductVersion", "REG_SZ", product_ver)?;
             set_offline_reg_value(&wu, "TargetReleaseVersionInfo", "REG_SZ", &trv)?;
         }
     }
@@ -994,9 +1027,18 @@ fn apply_ntuser_hive_tweaks(
         )?;
     }
     // Machine policy HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests=0 already
-    // disables and hides taskbar widgets. Skip redundant offline NTUSER.DAT\...\TaskbarDa
+    // disables and hides Win11 taskbar widgets. Skip redundant offline NTUSER.DAT\...\TaskbarDa
     // because host Win11 UCPD.sys blocks reg.exe writes to it even on offline hives;
     // Apply-DesktopOpt.ps1 handles online fallback silently if ever allowed.
+    // For Windows 10, seed News & Interests taskbar view mode = 2 (Turn off) in Default NTUSER.DAT.
+    if t.disable_widgets {
+        set_offline_reg_value(
+            &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Feeds"),
+            "ShellFeedsTaskbarViewMode",
+            "REG_DWORD",
+            "2",
+        )?;
+    }
     if t.disable_pde {
         set_offline_reg_value(
             &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\CloudExperienceHost\Intent\PersonalDataExport"),
@@ -1179,6 +1221,41 @@ fn apply_ntuser_hive_tweaks(
             "REG_DWORD",
             "100",
         )?;
+    }
+    if let Some(wp_name) =
+        normalize_desktop_wallpaper_name(get_str(profile, &["deployUi", "wallpaper"]))
+    {
+        // Prevent Win11 Desktop Spotlight from hijacking the initial custom wallpaper (unlocked; users can still change it later).
+        let sp_key = format!(
+            r"{rk}\Software\Microsoft\Windows\CurrentVersion\DesktopSpotlight\Settings"
+        );
+        set_offline_reg_value(&sp_key, "EnabledState", "REG_DWORD", "0")?;
+        set_offline_reg_value(&sp_key, "OneTimeUpgrade", "REG_DWORD", "1")?;
+        set_offline_reg_value(
+            &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager"),
+            "SubscribedContent-338387Enabled",
+            "REG_DWORD",
+            "0",
+        )?;
+        let desk_key = format!(r"{rk}\Control Panel\Desktop");
+        set_offline_reg_value(
+            &desk_key,
+            "WallPaper",
+            "REG_SZ",
+            &format!(r"C:\Windows\Web\Wallpaper\Windsys\{wp_name}"),
+        )?;
+        set_offline_reg_value(&desk_key, "WallpaperStyle", "REG_SZ", "10")?;
+        set_offline_reg_value(&desk_key, "TileWallpaper", "REG_SZ", "0")?;
+    }
+    if normalize_lockscreen_wallpaper_name(get_str(
+        profile,
+        &["deployUi", "lockScreenWallpaper"],
+    ))
+    .is_some()
+    {
+        let cdm = format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager");
+        set_offline_reg_value(&cdm, "RotatingLockScreenEnabled", "REG_DWORD", "0")?;
+        set_offline_reg_value(&cdm, "RotatingLockScreenOverlayEnabled", "REG_DWORD", "0")?;
     }
     if t.disable_comm_ducking {
         set_offline_reg_value(
