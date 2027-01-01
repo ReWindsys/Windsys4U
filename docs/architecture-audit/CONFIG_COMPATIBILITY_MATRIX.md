@@ -65,7 +65,8 @@
 | `deployUi` | `deployUi.outDate.countdownSeconds` | `0` | 否 | 否（≥ 0） | 整数，负值夹取至 `0` | 是 | 是 | 是 |
 | `deployUi` | `deployUi.outDate.<unknown>` | *(无)* | 否 | 是 | `normalizeOutDateConfig` 先展开原对象，无损保留未知字段 | 是 | 是 | 否（保留） |
 | `deployUi` | `deployUi.oobeBlackTheme` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
-| `deployUi` | `deployUi.wallpaper` | `"runtime/wtdr/Wallpaper.jpg"` | 否 | 是 | YAML 相对/绝对路径字符串 | 是 | 是 | 是 |
+| `deployUi` | `deployUi.wallpaper` | `"runtime/wtdr/Wallpaper.jpg"` | 否 | 是 | YAML 相对/绝对路径字符串（`.jpg` / `.bmp`）；持久化至 `Windows\Web\Wallpaper\Windsys\` 并关闭 Spotlight | 是 | 是 | 是 |
+| `deployUi` | `deployUi.lockScreenWallpaper` | `""` | 否 | 是 | YAML 相对/绝对路径字符串（`.jpg`）；持久化至 `Windows\Web\Screen\Windsys_LockScreen.jpg`，写入 WTDR `LockScreen=` 并在桌面期通过 WinRT `LockScreen::SetImageFileAsync` 非锁定设置 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.hostname.enabled` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.hostname.mode` | `3` | 否 | 否 | 整数：`1`（固定）/ `2`（自动）/ `3`（前缀+日期） | 是 | 是 | 是 |
 | `deployUi` | `deployUi.hostname.name` | `"W11"` | 否 | 是（模式 2 可空） | ASCII `[A-Za-z0-9-]`，模式 1 ≤15 非纯数字，模式 3 ≤7 | 是 | 是 | 是 |
@@ -74,7 +75,7 @@
 | `deployUi` | `deployUi.driveLetterRestore` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.osUpdateHook` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.cleanupSetupDir` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
-| `securityAndTweaks` | `securityAndTweaks.<id>`（73 项；已移除 `defender`） | 见 `catalog/tweaks-catalog.yaml` | 否 | 是（缺失按 catalog 默认值） | 映射对象（`bool` / `string` 枚举）；未知键及遗留 `defender` 原样保留于 YAML 但构建/离线注册表/部署脚本均忽略为 no-op（`DisableWD=` 恒留空）；`smartScreen: disabled` 仅写 Explorer/Edge/AppHost，不写 `Windows\System\EnableSmartScreen` 组策略锁定 | 是 | 是 | 是 |
+| `securityAndTweaks` | `securityAndTweaks.<id>`（74 项；已移除 `defender`，新增 `disablePca` 默认 `false`） | 见 `catalog/tweaks-catalog.yaml` | 否 | 是（缺失按 catalog 默认值） | 映射对象（`bool` / `string` 枚举）；重组为 9 个语义分组，10 项含 `minBuild: 22000` 在 Win10 源镜像下 UI 置灰折叠但原值无损保留；未知键及遗留 `defender` 原样保留于 YAML 但构建/离线注册表/部署脚本均忽略为 no-op（`DisableWD=` 恒留空）；`smartScreen: disabled` 仅写 Explorer/Edge/AppHost，不写 `Windows\System\EnableSmartScreen` 组策略锁定；`disablePca` 仅写 `AppCompat\DisablePCA=1` 且保持 `PcaSvc` 运行 | 是 | 是 | 是 |
 | `packs` | `packs.<coreId>.enabled`（11 核心包） | 见 `catalog/packs-catalog.yaml` | 否 | 否 | 对象 `{ enabled: bool, mode?: string, ... }`；未知字段展开保留 | 是 | 是 | 是 |
 | `packs` | `packs.vcredist.mode` | `"modern_only"` | 否 | 是 | 字符串（`modern_only` / `full_aio`），禁用 `/aiR` | 是 | 是 | 是 |
 | `packs` | `packs.customPacks[]` | `[]` | 否 | 是 | 兼容纯字符串文件名或对象 `{ id?, file, title?, runTiming?, firstDesktop?, osUpdate? }`；无 `runTiming` 时按旧 `firstDesktop` 语义回退 | 是 | 是（兼容） | 是 |
@@ -113,7 +114,7 @@
 | `appx-catalog` | `apps[].{id,name,group,description,defaultKeepStandard,defaultKeepLtsc}` | 见 YAML | 是 | `description` 可空 | 只读 `serde_yaml_ng` → `Value` | 是 | 是 | 否（只读目录） |
 | `options-help` | `items[].{id,title,what,recommended,notes}` | 见 YAML | 是 | `notes` 可空 | 只读 `serde_yaml_ng` → `Value` | 是 | 是 | 否（只读帮助） |
 | `tweaks-catalog` | `forcedDisabledTisKeys[]` | 28 项安全/过时强禁 | 是 | 否 | 只读字符串数组；Phase 3 前严禁移除安全强禁项 | 是 | 是 | 否（只读守卫） |
-| `tweaks-catalog` | `tweaks[].{id,group,target,tisKey?,name,description,detail?,risk,type,options?,defaultValue}` | 73 项（已移除 `defender`） | 是（`tisKey`/`detail`/`options` 可选） | 可选键可空 | 只读 `serde_yaml_ng` → `Value`；保留 `legacyTisKey` 与 `forcedDisabledTisKeys` 供只读 `import_legacy_tis_ini` 使用 | 是 | 是 | 否（只读目录） |
+| `tweaks-catalog` | `tweaks[].{id,group,target,tisKey?,minBuild?,name,description,detail?,risk,type,options?,defaultValue}` | 74 项（9 分组；已移除 `defender`，新增 `disablePca`；10 项标 `minBuild: 22000`） | 是（`tisKey`/`minBuild`/`detail`/`options` 可选） | 可选键可空 | 只读 `serde_yaml_ng` → `Value`；保留 `legacyTisKey` 与 `forcedDisabledTisKeys` 供只读 `import_legacy_tis_ini` 使用 | 是 | 是 | 否（只读目录） |
 | `packs-catalog` | `packs[].{id,name,category,packFilePattern,defaultPackFile,sourceType,firstDesktop,osUpdate,defaultEnabled,description,...}` | 11 项 | 核心键必填 | URL/模式/备注可选 | 只读 `serde_yaml_ng` → `Value`；按 `sourceType` 选填 `repo`/`assetRegex`/`downloadUrl`/`silentArgs`/`msiArgs` | 是 | 是 | 否（只读目录） |
 | `toolbox-catalog` | `tools[].{id,name,shortcutName,category,enabled,sourceType,targetSubDir,targetExe,description,...}` | 见 YAML | 核心键必填 | `targetSubDir` 可空 | 只读 `serde_yaml_ng` → `Value`；用户修改写入 `assets/toolbox-custom/toolbox-user.json`，不污染跟踪目录 | 是 | 是 | 仅勾选状态与导入覆盖 |
 

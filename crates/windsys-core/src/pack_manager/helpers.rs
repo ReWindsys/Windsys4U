@@ -1,58 +1,24 @@
-#[allow(unused_imports)]
 use super::*;
-#[allow(unused_imports)]
 use crate::encoding::{
-    ensure_parent_dir, read_text_auto_encoding, strip_win_verbatim_prefix, wildcard_match,
-    write_text_gbk, write_text_utf8_nobom,
+    read_text_auto_encoding, strip_win_verbatim_prefix, wildcard_match, write_text_gbk,
+    write_text_utf8_nobom,
 };
-#[allow(unused_imports)]
-use crate::importer::{
-    flatten_single_wrapper_dir, inspect_software_import_source, sanitize_cmd_token,
-};
-#[allow(unused_imports)]
+use crate::importer::{inspect_software_import_source, sanitize_cmd_token};
 use crate::pack_builder::{
-    build_http_client_with_info, extract_archive_7z, http_download_file, http_get_text,
-    is_cancelled, is_downloaded_file_not_html, new_wtdr_pack, race_cancel,
-    resolve_core_pack_output_name, resolve_github_release_asset, resolve_scraped_download_url,
-    wait_until_cancelled, CANCELLED_ERR_MSG,
+    extract_archive_7z, new_wtdr_pack, race_cancel, resolve_core_pack_output_name,
 };
-#[allow(unused_imports)]
-use crate::profiles::read_yaml_as_json;
-#[allow(unused_imports)]
-use crate::toolbox_builder::{
-    build_custom_toolbox_pack, copy_dir_recursive, load_effective_toolbox_catalog,
-    pack_item_requires_windsys_tools_plus, resolve_toolbox_item_source,
-    toolbox_item_requires_windsys_tools_plus, WINDSYS_TOOLS_PLUS_RELEASES_URL,
-};
-#[allow(unused_imports)]
-use crate::tools::{get_tool_version_line, silent_command};
-#[allow(unused_imports)]
-use chrono::{DateTime, Local, Utc};
-#[allow(unused_imports)]
-use futures_util::stream::{self, StreamExt};
-#[allow(unused_imports)]
+use crate::tools::silent_command;
+use chrono::{DateTime, Utc};
 use regex::Regex;
-#[allow(unused_imports)]
 use reqwest::Client;
-#[allow(unused_imports)]
-use serde::{Deserialize, Serialize};
-#[allow(unused_imports)]
-use serde_json::{json, Value};
-#[allow(unused_imports)]
+use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
-#[allow(unused_imports)]
 use std::fs;
-#[allow(unused_imports)]
 use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
 use std::process::Stdio;
-#[allow(unused_imports)]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[allow(unused_imports)]
-use std::sync::{Arc, OnceLock};
-#[allow(unused_imports)]
+use std::sync::atomic::AtomicBool;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
-#[allow(unused_imports)]
 use walkdir::WalkDir;
 
 pub(super) fn write_chrome_exe_wrapper(
@@ -379,9 +345,9 @@ pub(super) fn read_pe_file_version(path: &Path) -> Option<String> {
         if ver_dll.is_null() {
             return None;
         }
-        let get_size_ptr = GetProcAddress(ver_dll, b"GetFileVersionInfoSizeW\0".as_ptr());
-        let get_info_ptr = GetProcAddress(ver_dll, b"GetFileVersionInfoW\0".as_ptr());
-        let query_val_ptr = GetProcAddress(ver_dll, b"VerQueryValueW\0".as_ptr());
+        let get_size_ptr = GetProcAddress(ver_dll, c"GetFileVersionInfoSizeW".as_ptr().cast());
+        let get_info_ptr = GetProcAddress(ver_dll, c"GetFileVersionInfoW".as_ptr().cast());
+        let query_val_ptr = GetProcAddress(ver_dll, c"VerQueryValueW".as_ptr().cast());
         let (Some(get_size_p), Some(get_info_p), Some(query_val_p)) =
             (get_size_ptr, get_info_ptr, query_val_ptr)
         else {
@@ -633,7 +599,6 @@ pub(super) fn compare_direct_url_update(
     ver_entry: Option<&Value>,
     local_mtime: Option<SystemTime>,
 ) -> (bool, &'static str) {
-    let mut compared_by_header = false;
     if let Some(ve) = ver_entry {
         let prev_url = ve.get("url").and_then(Value::as_str).unwrap_or("");
         if !prev_url.is_empty() && !prev_url.eq_ignore_ascii_case(url) {
@@ -654,21 +619,18 @@ pub(super) fn compare_direct_url_update(
             let changed = plen != head.content_length;
             return (changed, if changed { "远端文件已更新" } else { "" });
         }
-        let _ = &mut compared_by_header;
     }
-    if !compared_by_header {
-        if let (Some(dt), Some(mtime)) = (head.last_modified_utc, local_mtime) {
-            let local_dt: DateTime<Utc> = mtime.into();
-            if dt > local_dt + chrono::Duration::seconds(60) {
-                return (true, "远端文件已更新");
-            }
-            return (false, "");
+    if let (Some(dt), Some(mtime)) = (head.last_modified_utc, local_mtime) {
+        let local_dt: DateTime<Utc> = mtime.into();
+        if dt > local_dt + chrono::Duration::seconds(60) {
+            return (true, "远端文件已更新");
         }
-        // Without a Last-Modified header and without stored etag/lastModified/contentLength,
-        // we cannot prove an untracked local file is current when .versions.json is absent.
-        if ver_entry.is_none() {
-            return (true, "本地缺少版本记录（建议更新以同步版本状态）");
-        }
+        return (false, "");
+    }
+    // Without a Last-Modified header and without stored etag/lastModified/contentLength,
+    // we cannot prove an untracked local file is current when .versions.json is absent.
+    if ver_entry.is_none() {
+        return (true, "本地缺少版本记录（建议更新以同步版本状态）");
     }
     (false, "")
 }
@@ -917,6 +879,7 @@ pub(super) fn stage_and_build_core_pack(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn normalizes_7zip_and_tag_versions() {

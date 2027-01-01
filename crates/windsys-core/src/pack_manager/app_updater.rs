@@ -1,59 +1,10 @@
-#[allow(unused_imports)]
-use super::*;
-#[allow(unused_imports)]
-use crate::encoding::{
-    ensure_parent_dir, read_text_auto_encoding, strip_win_verbatim_prefix, wildcard_match,
-    write_text_gbk, write_text_utf8_nobom,
-};
-#[allow(unused_imports)]
-use crate::importer::{
-    flatten_single_wrapper_dir, inspect_software_import_source, sanitize_cmd_token,
-};
-#[allow(unused_imports)]
-use crate::pack_builder::{
-    build_http_client_with_info, extract_archive_7z, http_download_file, http_get_text,
-    is_cancelled, is_downloaded_file_not_html, new_wtdr_pack, race_cancel,
-    resolve_core_pack_output_name, resolve_github_release_asset, resolve_scraped_download_url,
-    wait_until_cancelled, CANCELLED_ERR_MSG,
-};
-#[allow(unused_imports)]
-use crate::profiles::read_yaml_as_json;
-#[allow(unused_imports)]
-use crate::toolbox_builder::{
-    build_custom_toolbox_pack, copy_dir_recursive, load_effective_toolbox_catalog,
-    pack_item_requires_windsys_tools_plus, resolve_toolbox_item_source,
-    toolbox_item_requires_windsys_tools_plus, WINDSYS_TOOLS_PLUS_RELEASES_URL,
-};
-#[allow(unused_imports)]
-use crate::tools::{get_tool_version_line, silent_command};
-#[allow(unused_imports)]
-use chrono::{DateTime, Local, Utc};
-#[allow(unused_imports)]
-use futures_util::stream::{self, StreamExt};
-#[allow(unused_imports)]
 use regex::Regex;
-#[allow(unused_imports)]
 use reqwest::Client;
-#[allow(unused_imports)]
 use serde::{Deserialize, Serialize};
-#[allow(unused_imports)]
-use serde_json::{json, Value};
-#[allow(unused_imports)]
-use std::collections::{BTreeMap, HashSet};
-#[allow(unused_imports)]
-use std::fs;
-#[allow(unused_imports)]
-use std::path::{Path, PathBuf};
-#[allow(unused_imports)]
+use serde_json::Value;
 use std::process::Stdio;
-#[allow(unused_imports)]
-use std::sync::atomic::{AtomicBool, Ordering};
-#[allow(unused_imports)]
-use std::sync::{Arc, OnceLock};
-#[allow(unused_imports)]
-use std::time::{Duration, SystemTime};
-#[allow(unused_imports)]
-use walkdir::WalkDir;
+use std::sync::OnceLock;
+use std::time::Duration;
 
 pub const WINDSYS_LATEST_RELEASE_API_URL: &str =
     "https://api.github.com/repos/ReWindsys/Windsys4U/releases/latest";
@@ -824,6 +775,7 @@ mod tests {
 
     #[tokio::test]
     async fn check_app_update_works_against_loopback_mock_server() {
+        use serde_json::json;
         use std::io::{Read, Write};
         use std::net::TcpListener;
 

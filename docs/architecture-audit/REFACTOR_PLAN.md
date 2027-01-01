@@ -1,6 +1,6 @@
 # REFACTOR_PLAN — 建议的重构路线与实施门禁
 
-> **当前阶段状态**：**Phase 2A–2C 与 Phase 3 M1–M3 均已在 `dev` 分支完成并通过验证（含 Win11 26H2 `26300.10253` 全自动 VM 端到端验收，`runtime/tis/tis.exe` 已正式退役）。** 实测验收复用方案见 `docs/guides/VM_E2E_VERIFICATION_GUIDE.md`。
+> **当前阶段状态**：**Phase 2A–2C 与 Phase 3 M1–M3 均已在 `dev` 分支完成并通过验证（含 Win11 26H2 `26300.10253` 全自动 VM 端到端验收，`runtime/tis/tis.exe` 已正式退役）。** 后续已完成 10 项实机缺陷与体验加固（`FirstLogon` 兜底、桌面+非锁定锁屏壁纸与 Spotlight 关闭、`WSHub` Per-Monitor V2 纯黑衬底、9 分组与 Win10 置灰折叠、Win10 Feeds/`ProductVersion`、安全 `DisablePCA`、检测失败本地状态双徽章、手动替换跳过+PE 版本回退、替换窗口拖拽直通与 `pack_manager/` 清理）。实测验收复用方案见 `docs/guides/VM_E2E_VERIFICATION_GUIDE.md`。
 
 ---
 

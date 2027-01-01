@@ -115,10 +115,11 @@
 1. `diskpart` 以 **`attach vdisk readonly`** 挂载，自动定位含 `Windows\System32\config\SOFTWARE` 的卷。
 2. **拷贝 Hive 副本再加载**：将 `SYSTEM`、`SOFTWARE`、`Users\<User>\NTUSER.DAT`（连同 `.LOG1` / `.LOG2` 若存在）复制到 `%TEMP%\ws_hive_audit_<label>\`，再对临时副本执行 `reg.exe load`；审计完在 `finally` 中执行 `[GC]::Collect()` + 多轮重试 `reg.exe unload`、删除临时目录并 `detach vdisk`。
 3. 校验五大维度：
-   - **日志与清理**：`Windows\Temp\WindsysModernOpt.log` 与 `Users\<User>\AppData\Local\Temp\WindsysModernOpt_Desktop.log` 存在且完整、无已退役组件引用、`C:\Windsys_Setup` 已被 `ByeDel` 清理。
-   - **安全红线**：`ScheduledDefrag` 任务文件存在、`defragsvc\Start != 4`、`BootExecute` 含 `autocheck autochk *`、`mpssvc\Start == 2`、防火墙三配置档按策略关闭、Defender 默认未写入 `DisableRealtimeMonitoring`、`EdgeWebView2\...\msedgewebview2.exe` 完好。
-   - **机器级策略**：`SYSTEM` / `SOFTWARE` 对应键值与注册表类型（如 `Shell Extensions\Blocked` 为 0 字节 `REG_SZ` 空串）。
-   - **用户级策略**：`NTUSER.DAT` 对应键值与精确二进制类型（如 `Explorer\Link` 必须为 4 字节 `REG_BINARY 00000000`）。
+   - **日志与清理**：`Windows\Temp\WindsysModernOpt.log` 与 `Users\<User>\AppData\Local\Temp\WindsysModernOpt_Desktop.log` 存在且完整（检查无意外 `WARN`）、`Windows\Temp\WindsysModernOpt_FirstLogon.done` 幂等标记存在且日志记录 `[DEPLOY/FirstLogon]` 执行、`DISM /Get-ReservedStorageState` 与配置一致（开启禁用时为 `Disabled`）、无已退役组件引用、`C:\Windsys_Setup` 已被 `ByeDel` 清理。
+   - **部署界面与壁纸/锁屏**：`WSHub` 部署期截图确认全屏纯黑无边框衬底（左上及顶部边缘零白线、正常退出）；配置自定义壁纸/锁屏时确认 `Windows\Web\Wallpaper\Windsys\` 与 `Windows\Web\Screen\Windsys_LockScreen.jpg` 持久化存在、`DesktopSpotlight\Settings\EnabledState=0`、`SubscribedContent-338387Enabled=0`、`RotatingLockScreenEnabled=0`、桌面日志记录 WinRT `LockScreen::SetImageFileAsync` 成功，且未写入 `PersonalizationCSP` 组策略锁定。
+   - **安全红线**：`ScheduledDefrag` 任务文件存在、`defragsvc\Start != 4`、`BootExecute` 含 `autocheck autochk *`、`mpssvc\Start == 2`、防火墙三配置档按策略关闭、Defender 默认未写入 `DisableRealtimeMonitoring`、`PcaSvc\Start != 4`（启用 `disablePca` 时仅验证 `AppCompat\DisablePCA=1`）、`EdgeWebView2\...\msedgewebview2.exe` 完好。
+   - **机器级策略**：`SYSTEM` / `SOFTWARE` 对应键值与注册表类型（如 `Shell Extensions\Blocked` 为 0 字节 `REG_SZ` 空串；关闭资讯/小组件时 `Dsh\AllowNewsAndInterests=0` 且 `Windows Feeds\EnableFeeds=0`）。
+   - **用户级策略**：`NTUSER.DAT` 对应键值与精确二进制类型（如 `Explorer\Link` 必须为 4 字节 `REG_BINARY 00000000`；`Feeds\ShellFeedsTaskbarViewMode=2`）。
    - **原地升级复原证据**：`LaunchTo` 从 `2` 恢复为 `1`、`Psched\NonBestEffortLimit` 从 `20` 恢复为 `0`，且升级后日志时间戳晚于首次安装。
 
 ---

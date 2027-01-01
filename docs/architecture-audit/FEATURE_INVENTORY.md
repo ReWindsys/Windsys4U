@@ -1,6 +1,6 @@
 # FEATURE_INVENTORY — 现有功能清单与跨层整合分析
 
-> **基线状态**：Phase 1 只读审计基线（`dev` 分支，源提交 `8db23ad`）。
+> **基线状态**：Phase 1 只读审计基线（`dev` 分支，源提交 `8db23ad`）；后续在 `dev` 分支已新增/加固：74 项调优重组为 9 组及 Win10 `minBuild: 22000` 自动置灰折叠、Win10 `Windows Feeds` 与动态 `ProductVersion`、安全 `DisablePCA=1`（保 `PcaSvc`）、`FirstLogon` 幂等互斥锁与桌面兜底、非锁定自定义锁屏壁纸与 Spotlight 关闭、`WSHub` Per-Monitor V2 纯黑无边框衬底、更新失败双徽章、手动替换自动跳过与 PE 版本回退及替换弹窗拖拽直通。以下主表保留审计基线对照。
 > **说明**：已由首席架构师修正跨 Agent 核验差异（如 Studio 提权构建真实链路为 `Windsys Studio.exe --elevated-build`，而非 `windsys-cli`）。
 
 ---

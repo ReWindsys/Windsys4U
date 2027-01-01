@@ -1,6 +1,6 @@
 # TECHNICAL_DEBT — 技术债务清单与安全/质量审计
 
-> **基线状态**：Phase 1 只读审计基线（`dev` 分支，源提交 `8db23ad`）。
+> **基线状态**：Phase 1 只读审计基线（`dev` 分支，源提交 `8db23ad`）；后续已在 `dev` 分支分批完成 Phase 2A–2C、Phase 3 M1–M3 及实机缺陷修复（包含：`pack_manager/` 子模块导入清理与死变量 `compared_by_header` 移除、`FirstLogon` 互斥锁与桌面兜底、Win10 `ProductVersion`/`Windows Feeds`、安全 `DisablePCA=1`、非锁定自定义锁屏壁纸、`WSHub` Per-Monitor V2 DPI 与纯黑无边框衬底、手动替换版本跳过与 PE 版本回退、替换弹窗拖拽路由）。以下表格保留原始审计快照供溯源。
 > **分级标准**：
 > - **P0**：可能造成数据损坏、安全漏洞或核心功能失效。
 > - **P1**：影响核心架构、功能完整性、跨层一致性或维护能力。

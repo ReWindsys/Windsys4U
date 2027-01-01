@@ -96,15 +96,17 @@
 - 🚀 **自适应 `wimlib` 线程缩放与容错回退（`output.threads: auto`）**
   LZX 优化自动使用全部逻辑 CPU 线程；LZMS 固实 ESD 压缩（64M chunk）按 `min(CPU 线程数, floor((实时可用内存GB - 2) / 1.5))` 动态计算。
 - 🔄 **高并发更新中心、自动代理与本地手动替换**
-  基于 `tokio` 并发探测上游软件与工具箱更新，无需开启代理软件 TUN 模式即可自动识别 Windows 系统代理、WinHTTP PAC 与环境变量；支持拖拽或浏览本地 `.exe` / `.msi` / `.7z` 手动替换任意核心运行库或工具箱条目；未覆盖 `WindsysTools+.zip` 时自动检测缺失项，在软件页置灰锁定离线工具并在环境设置与构建核验中给出下载覆盖指引。
+  基于 `tokio` 并发探测上游软件与工具箱更新，无需开启代理软件 TUN 模式即可自动识别 Windows 系统代理、WinHTTP PAC 与环境变量；支持直接拖入替换窗口或浏览本地 `.exe` / `.msi` / `.zip` / `.7z` / `.pack` / 便携文件夹（支持含版本号点号的目录名）手动替换任意核心运行库或工具箱条目；检测失败时以双徽章明确区分本地旧包是否可用，已手动替换条目在检查更新时自动跳过联网覆盖（支持读取 PE `FileVersion` 回退版本，并提供单条「恢复在线版」操作）；未覆盖 `WindsysTools+.zip` 时自动检测缺失项，在软件页置灰锁定离线工具并在环境设置与构建核验中给出下载覆盖指引。
 - 🧰 **三合一本地软件与 `WTDR.Pack` 导入器**
   支持拖入或浏览 `.exe` / `.msi` / `.cmd` / `.bat` / `.ps1` / `.zip` / `.7z` / `.pack` / 文件夹，合并「导入可执行文件」与「导入自定义 WTDR.Pack」入口，自动识别 Inno Setup / NSIS / MSI / InstallShield / WiX Burn 静默参数，支持按部署期与首次进桌面期分组的拖拽排序与上下调序。
 - 🛡️ **DISM 卸载提交加固与离线 Hive 显式校验**
   工作与挂载目录自动关闭内容索引属性，离线注册表 `OfflineHiveGuard` 显式重试卸载并校验键消失；遇杀毒或索引占用触发 DISM `0xC1420117` 时自动重试、清理残留挂载并用 `wimlib verify` 或 `DISM /Get-WimInfo` 复核提交完整性。
 - 🎨 **开源透明组件替代闭源遗产**
-  - [`apps/wshub/`](apps/wshub/)：基于 **Tauri v2**（部署期纯原生 Win32 + GDI+ 渲染，桌面「关于系统」使用 WebView2）忠实复刻的 `WSHub.exe`
+  - [`apps/wshub/`](apps/wshub/)：基于 **Tauri v2**（部署期纯原生 Win32 + GDI+ 渲染，启用 Per-Monitor V2 DPI 与纯黑无边框衬底防止高分屏白边，桌面「关于系统」使用 WebView2）忠实复刻的 `WSHub.exe`
   - [`crates/windsys-deploy/`](crates/windsys-deploy/)：原生 Win32 GUI 接管守护 `WindsysTakeover.exe`（解决 Windows 11 26H2+ 部署结束阶段可能卡住不进 OOBE 的问题）
-- 🧠 **面向现代 Win11 的贴心细节**
+- 🧠 **面向现代 Win11 与兼容 Win10 的贴心细节**
+  - 74 项系统调优重组为 9 大语义分组（含安全 `DisablePCA` 组策略且保留 `PcaSvc`、Win10 任务栏「资讯和兴趣」策略、以及类 LTSC 动态识别 Win10/Win11 `ProductVersion`）；检测到 Windows 10 源镜像时自动将仅 Win11 生效的选项置灰折叠并支持悬停说明，同时无损保留原配置值；
+  - 支持自定义桌面壁纸（关闭 Spotlight 防止首登覆写）与非锁定自定义锁屏壁纸（WinRT `LockScreen::SetImageFileAsync`，无 `PersonalizationCSP` 锁定）；
   - 智能电源计划 `auto`：台式机 S3 自动启用卓越性能，笔记本 S0ix / AMD 双 CCD X3D 保持平衡；
   - 离线禁用 `Windows Recall`、禁用 `BitLocker` 自动设备加密、双端 `LabConfig` 硬件检查绕过、`OOBE\BypassNRO`、原生 `sudo inline` 模式；
   - 可选纯注册表 **欧盟 / EEA 区域**开关（仅写 `DeviceRegion`，绝不篡改签名系统文件 `IntegratedServicesRegionPolicySet.json`），启用后支持按需卸载 Edge 本体并严格保留 `EdgeWebView2`。
