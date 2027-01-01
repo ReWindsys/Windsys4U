@@ -378,6 +378,51 @@ fn is_uefi_boot() -> bool {
     false
 }
 
+pub fn is_valid_webview2_version(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    !trimmed.is_empty() && trimmed != "0.0.0.0"
+}
+
+#[cfg(windows)]
+pub fn has_webview2_runtime() -> bool {
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ,
+    };
+
+    const SUBKEY_WOW64: &str =
+        r"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    const SUBKEY_NATIVE: &str =
+        r"SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+
+    let targets: &[(HKEY, &str)] = &[
+        (HKEY_LOCAL_MACHINE, SUBKEY_WOW64),
+        (HKEY_LOCAL_MACHINE, SUBKEY_NATIVE),
+        (HKEY_CURRENT_USER, SUBKEY_NATIVE),
+    ];
+
+    for &(root, subkey) in targets {
+        let wsub = to_wide(subkey);
+        unsafe {
+            let mut hkey: HKEY = std::ptr::null_mut();
+            if RegOpenKeyExW(root, wsub.as_ptr(), 0, KEY_READ, &mut hkey) == 0 {
+                let pv = reg_read_string(hkey, "pv");
+                RegCloseKey(hkey);
+                if let Some(ver) = pv {
+                    if is_valid_webview2_version(&ver) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(windows))]
+pub fn has_webview2_runtime() -> bool {
+    true
+}
+
 #[derive(serde::Deserialize)]
 struct ExtendedProbe {
     gpu: Option<String>,

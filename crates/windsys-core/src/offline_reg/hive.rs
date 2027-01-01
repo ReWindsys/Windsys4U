@@ -48,6 +48,18 @@ pub struct OfflineWindowsVersion {
     pub current_build: String,
 }
 
+pub fn parse_windows_build_number(raw: &str) -> Option<u32> {
+    let head = raw.trim().split('.').next()?.trim();
+    if head.is_empty() {
+        return None;
+    }
+    head.parse::<u32>().ok().filter(|&n| n >= 10240)
+}
+
+pub fn is_win10_build(build: u32) -> bool {
+    (10240..22000).contains(&build)
+}
+
 pub struct OfflineHiveGuard {
     reg_mount_key: String,
     loaded: bool,
@@ -443,12 +455,33 @@ pub fn get_offline_windows_display_version(
     let mount_name = format!("WF_READVER_{}", std::process::id());
     let guard = OfflineHiveGuard::load(&sw_hive, &mount_name)?;
     let cv_sub = format!(r"{}\Microsoft\Windows NT\CurrentVersion", guard.mount_name());
+    let cur_build = read_hklm_reg_sz(&cv_sub, "CurrentBuildNumber")
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| read_hklm_reg_sz(&cv_sub, "CurrentBuild"))
+        .unwrap_or_default();
     let ver = OfflineWindowsVersion {
         display_version: read_hklm_reg_sz(&cv_sub, "DisplayVersion").unwrap_or_default(),
-        current_build: read_hklm_reg_sz(&cv_sub, "CurrentBuild").unwrap_or_default(),
+        current_build: cur_build,
     };
     guard.unload()?;
     Ok(ver)
+}
+
+pub fn read_offline_windows_build_number(mount_path: &Path) -> u32 {
+    let sw_hive = mount_path.join(r"Windows\System32\config\SOFTWARE");
+    let mount_name = format!("WF_READBLD_{}", std::process::id());
+    let Ok(guard) = OfflineHiveGuard::load(&sw_hive, &mount_name) else {
+        return 22000;
+    };
+    let cv_sub = format!(r"{}\Microsoft\Windows NT\CurrentVersion", guard.mount_name());
+    let parsed = read_hklm_reg_sz(&cv_sub, "CurrentBuildNumber")
+        .and_then(|s| parse_windows_build_number(&s))
+        .or_else(|| {
+            read_hklm_reg_sz(&cv_sub, "CurrentBuild").and_then(|s| parse_windows_build_number(&s))
+        })
+        .unwrap_or(22000);
+    let _ = guard.unload();
+    parsed
 }
 
 pub fn apply_boot_wim_labconfig(boot_mount_path: &Path) -> Result<bool, String> {
@@ -474,6 +507,19 @@ pub fn apply_boot_wim_labconfig(boot_mount_path: &Path) -> Result<bool, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_windows_build_numbers_and_detects_win10() {
+        assert_eq!(parse_windows_build_number("19045"), Some(19045));
+        assert_eq!(parse_windows_build_number("19045.7943"), Some(19045));
+        assert_eq!(parse_windows_build_number(" 26300.10253 "), Some(26300));
+        assert_eq!(parse_windows_build_number(""), None);
+        assert_eq!(parse_windows_build_number("abc"), None);
+        assert!(is_win10_build(19045));
+        assert!(is_win10_build(10240));
+        assert!(!is_win10_build(22000));
+        assert!(!is_win10_build(26300));
+    }
 
     #[test]
     fn detects_ucpd_access_denied_errors() {

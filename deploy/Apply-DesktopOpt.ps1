@@ -106,6 +106,8 @@ if ($isElevated) {
 
 $appliedList = New-Object 'System.Collections.Generic.List[string]'
 $skippedList = New-Object 'System.Collections.Generic.List[string]'
+$osBuild = Get-CurrentOsBuild
+$isWin11 = ($osBuild -ge 22000)
 
 # 1. Smart Power Plan (auto | ultimate | balanced) - elevated only
 if ($isElevated) {
@@ -117,8 +119,8 @@ if ($isElevated) {
     $skippedList.Add('powerPlan(non-elev)')
 }
 
-# 1b. Per-user unsupported hardware watermark suppression
-if ($cfg.bypass -and $cfg.bypass.hideUnsupportedHardwareWatermark) {
+# 1b. Per-user unsupported hardware watermark suppression (Win11 only)
+if ($isWin11 -and $cfg.bypass -and $cfg.bypass.hideUnsupportedHardwareWatermark) {
     $null = Set-RegValue -Path 'HKCU:\Control Panel\UnsupportedHardwareNotificationCache' -Name 'SV2' -Type DWord -Value 0
     Write-DeskLog 'Hidden unsupported hardware watermark for current user (SV2 = 0)'
     $appliedList.Add('hideWatermark')
@@ -324,20 +326,22 @@ if ($cfg.tweaks.disableCommDucking) {
     $appliedList.Add('disableCommDucking')
 }
 
-$taskbarAlign = [string]$cfg.tweaks.taskbarAlign
-if ($taskbarAlign -eq 'left') {
-    $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarAl' -Type DWord -Value 0
-    $appliedList.Add('taskbarAlign=left')
-} elseif ($taskbarAlign -eq 'center') {
-    $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarAl' -Type DWord -Value 1
-    $appliedList.Add('taskbarAlign=center')
+if ($isWin11) {
+    $taskbarAlign = [string]$cfg.tweaks.taskbarAlign
+    if ($taskbarAlign -eq 'left') {
+        $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarAl' -Type DWord -Value 0
+        $appliedList.Add('taskbarAlign=left')
+    } elseif ($taskbarAlign -eq 'center') {
+        $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarAl' -Type DWord -Value 1
+        $appliedList.Add('taskbarAlign=center')
+    }
 }
 
 $searchModeMap = @{
     'hide'         = 0
     'iconOnly'     = 1
     'bar'          = 2
-    'iconAndLabel' = 3
+    'iconAndLabel' = if ($isWin11) { 3 } else { 1 }
 }
 $smKey = [string]$cfg.tweaks.taskbarSearchMode
 if ($searchModeMap.ContainsKey($smKey)) {
@@ -364,11 +368,11 @@ if ($combineMap.ContainsKey($cbKey)) {
     $null = Set-RegValue -Path $advPath -Name 'MMTaskbarGlomLevel' -Type DWord -Value $cv
     $appliedList.Add("taskbarCombine=$cbKey")
 }
-if ($cfg.tweaks.enableTaskbarEndTask) {
+if ($isWin11 -and $cfg.tweaks.enableTaskbarEndTask) {
     $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings' -Name 'TaskbarEndTask' -Type DWord -Value 1
     $appliedList.Add('enableTaskbarEndTask')
 }
-if ($cfg.tweaks.disablePhoneLinkInStart) {
+if ($isWin11 -and $cfg.tweaks.disablePhoneLinkInStart) {
     $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe' -Name 'IsEnabled' -Type DWord -Value 0
     $appliedList.Add('disablePhoneLinkInStart')
 }
@@ -392,7 +396,7 @@ if ($cfg.tweaks.disableMouseAcceleration) {
     $null = Set-RegValue -Path $mouseKey -Name 'MouseThreshold2' -Type String -Value '0'
     $appliedList.Add('disableMouseAcceleration')
 }
-if ($cfg.tweaks.hideExplorerGallery) {
+if ($isWin11 -and $cfg.tweaks.hideExplorerGallery) {
     $null = Set-RegValue -Path 'HKCU:\Software\Classes\CLSID\{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}' -Name 'System.IsPinnedToNameSpaceTree' -Type DWord -Value 0
     $appliedList.Add('hideExplorerGallery')
 }
@@ -414,7 +418,7 @@ if ($cfg.tweaks.disableScoobe) {
     Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement' -Name 'ScoobeSystemSettingEnabled' -ErrorAction SilentlyContinue
     Write-DeskLog 'Restored HKCU ScoobeSystemSettingEnabled after OOSU10++ (disableScoobe=false in profile)'
 }
-if ($cfg.tweaks.disableStartAccountNotifications) {
+if ($isWin11 -and $cfg.tweaks.disableStartAccountNotifications) {
     $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'Start_AccountNotifications' -Type DWord -Value 0
     $appliedList.Add('disableStartAccountNotifications')
 }
@@ -426,7 +430,7 @@ if ($cfg.tweaks.hideExplorerCloudRecommendations) {
 }
 
 # 9. Optional Win11 Classic Context Menu
-if ($cfg.tweaks.enableClassicContextMenu) {
+if ($isWin11 -and $cfg.tweaks.enableClassicContextMenu) {
     $clsidKey = 'HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32'
     if (-not (Test-Path -LiteralPath $clsidKey)) {
         New-Item -Path $clsidKey -Force | Out-Null

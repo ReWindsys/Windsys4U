@@ -1,5 +1,6 @@
 use super::hive::{
-    read_hklm_reg_sz, remove_offline_reg_key, remove_offline_reg_value,
+    is_win10_build, parse_windows_build_number, read_hklm_reg_sz,
+    read_offline_windows_build_number, remove_offline_reg_key, remove_offline_reg_value,
     resolve_offline_control_set, set_offline_reg_default_value, set_offline_reg_value,
     set_offline_reg_value_soft_with_log, OfflineHiveGuard,
 };
@@ -361,11 +362,22 @@ impl<'a> ResolvedTweaks<'a> {
     }
 }
 
+fn resolve_taskbar_search_mode_val(mode: &str, is_win11: bool) -> Option<&'static str> {
+    match mode {
+        "hide" => Some("0"),
+        "iconOnly" => Some("1"),
+        "bar" => Some("2"),
+        "iconAndLabel" => Some(if is_win11 { "3" } else { "1" }),
+        _ => None,
+    }
+}
+
 fn apply_system_hive_tweaks(
     sys_hive: &Path,
     pid: u32,
     profile: &Value,
     t: &ResolvedTweaks<'_>,
+    is_win11: bool,
 ) -> Result<(), String> {
     let guard = OfflineHiveGuard::load(sys_hive, &format!("WF_SYS_{pid}"))?;
     let rk = guard.reg_key();
@@ -387,7 +399,7 @@ fn apply_system_hive_tweaks(
             "1",
         )?;
     }
-    if get_bool(profile, &["bypass", "hardwareChecks"], false) {
+    if is_win11 && get_bool(profile, &["bypass", "hardwareChecks"], false) {
         let lab_key = format!(r"{rk}\Setup\LabConfig");
         for name in [
             "BypassTPMCheck",
@@ -474,8 +486,14 @@ fn apply_software_hive_tweaks(
 ) -> Result<(), String> {
     let guard = OfflineHiveGuard::load(sw_hive, &format!("WF_SW_{pid}"))?;
     let rk = guard.reg_key();
+    let cv_sub = format!(r"{}\Microsoft\Windows NT\CurrentVersion", guard.mount_name());
+    let build_num = read_hklm_reg_sz(&cv_sub, "CurrentBuildNumber")
+        .and_then(|s| parse_windows_build_number(&s))
+        .or_else(|| read_hklm_reg_sz(&cv_sub, "CurrentBuild").and_then(|s| parse_windows_build_number(&s)))
+        .unwrap_or(22000);
+    let is_win11 = !is_win10_build(build_num);
 
-    if get_bool(profile, &["bypass", "oobeBypassNro"], false) {
+    if is_win11 && get_bool(profile, &["bypass", "oobeBypassNro"], false) {
         set_offline_reg_value(
             &format!(r"{rk}\Microsoft\Windows\CurrentVersion\OOBE"),
             "BypassNRO",
@@ -484,21 +502,23 @@ fn apply_software_hive_tweaks(
         )?;
     }
 
-    let sudo_raw = get_str(profile, &["features", "builtinSudoMode"]).trim();
-    let sudo_val = match sudo_raw.to_ascii_lowercase().as_str() {
-        "off" => Some("0"),
-        "newwindow" => Some("1"),
-        "disableinput" => Some("2"),
-        "inline" => Some("3"),
-        _ => None,
-    };
-    if let Some(sv) = sudo_val {
-        set_offline_reg_value(
-            &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Sudo"),
-            "Enabled",
-            "REG_DWORD",
-            sv,
-        )?;
+    if is_win11 {
+        let sudo_raw = get_str(profile, &["features", "builtinSudoMode"]).trim();
+        let sudo_val = match sudo_raw.to_ascii_lowercase().as_str() {
+            "off" => Some("0"),
+            "newwindow" => Some("1"),
+            "disableinput" => Some("2"),
+            "inline" => Some("3"),
+            _ => None,
+        };
+        if let Some(sv) = sudo_val {
+            set_offline_reg_value(
+                &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Sudo"),
+                "Enabled",
+                "REG_DWORD",
+                sv,
+            )?;
+        }
     }
 
     // EEA / EU DMA Region (or temporary IE=68 for edge_only uninstall; pure registry, NEVER modifies IntegratedServicesRegionPolicySet.json)
@@ -562,7 +582,7 @@ fn apply_software_hive_tweaks(
             "1",
         )?;
     }
-    if t.disable_recall {
+    if is_win11 && t.disable_recall {
         set_offline_reg_value(
             &format!(r"{rk}\Policies\Microsoft\Windows\WindowsAI"),
             "DisableAIDataAnalysis",
@@ -606,7 +626,7 @@ fn apply_software_hive_tweaks(
             "1",
         )?;
     }
-    if t.disable_lock_widgets {
+    if is_win11 && t.disable_lock_widgets {
         set_offline_reg_value_soft_with_log(
             &format!(r"{rk}\Policies\Microsoft\Dsh"),
             "DisableWidgetsOnLockScreen",
@@ -652,6 +672,14 @@ fn apply_software_hive_tweaks(
             "REG_DWORD",
             "1",
         )?;
+        if !is_win11 {
+            set_offline_reg_value(
+                &format!(r"{rk}\Policies\Microsoft\Windows\Windows Search"),
+                "AllowCortana",
+                "REG_DWORD",
+                "0",
+            )?;
+        }
     }
     if t.disable_pde {
         set_offline_reg_value(
@@ -821,7 +849,7 @@ fn apply_software_hive_tweaks(
             "0",
         )?;
     }
-    if t.disable_app_ai {
+    if is_win11 && t.disable_app_ai {
         set_offline_reg_value(
             &format!(r"{rk}\Policies\WindowsNotepad"),
             "DisableAIFeatures",
@@ -839,7 +867,7 @@ fn apply_software_hive_tweaks(
             set_offline_reg_value(&paint_key, val, "REG_DWORD", "1")?;
         }
     }
-    if t.disable_settings_home {
+    if is_win11 && t.disable_settings_home {
         set_offline_reg_value(
             &format!(r"{rk}\Policies\Microsoft\Windows\CloudContent"),
             "DisableConsumerAccountStateContent",
@@ -927,6 +955,7 @@ fn apply_default_hive_tweaks(
     pid: u32,
     profile: &Value,
     t: &ResolvedTweaks<'_>,
+    is_win11: bool,
 ) -> Result<(), String> {
     let guard = OfflineHiveGuard::load(default_hive, &format!("WF_DEFAULT_{pid}"))?;
     let rk = guard.reg_key();
@@ -939,7 +968,7 @@ fn apply_default_hive_tweaks(
             "2147483650",
         )?;
     }
-    if get_bool(profile, &["bypass", "hideUnsupportedHardwareWatermark"], false) {
+    if is_win11 && get_bool(profile, &["bypass", "hideUnsupportedHardwareWatermark"], false) {
         set_offline_reg_value(
             &format!(r"{rk}\Control Panel\UnsupportedHardwareNotificationCache"),
             "SV2",
@@ -960,6 +989,7 @@ fn apply_ntuser_hive_tweaks(
     pid: u32,
     profile: &Value,
     t: &ResolvedTweaks<'_>,
+    is_win11: bool,
 ) -> Result<(), String> {
     let guard = OfflineHiveGuard::load(ntuser_hive, &format!("WF_DEFUSER_{pid}"))?;
     let rk = guard.reg_key();
@@ -970,7 +1000,7 @@ fn apply_ntuser_hive_tweaks(
             "OneDriveSetup",
         );
     }
-    if get_bool(profile, &["bypass", "hideUnsupportedHardwareWatermark"], false) {
+    if is_win11 && get_bool(profile, &["bypass", "hideUnsupportedHardwareWatermark"], false) {
         set_offline_reg_value(
             &format!(r"{rk}\Control Panel\UnsupportedHardwareNotificationCache"),
             "SV2",
@@ -1198,7 +1228,7 @@ fn apply_ntuser_hive_tweaks(
             "00000000",
         )?;
     }
-    if t.classic_ctx_menu {
+    if is_win11 && t.classic_ctx_menu {
         set_offline_reg_default_value(
             &format!(r"{rk}\Software\Classes\CLSID\{{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}}\InprocServer32"),
             "REG_SZ",
@@ -1264,29 +1294,24 @@ fn apply_ntuser_hive_tweaks(
             "2",
         )?;
     }
-    if t.taskbar_align == "left" {
-        set_offline_reg_value(
-            &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
-            "TaskbarAl",
-            "REG_DWORD",
-            "0",
-        )?;
-    } else if t.taskbar_align == "center" {
-        set_offline_reg_value(
-            &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
-            "TaskbarAl",
-            "REG_DWORD",
-            "1",
-        )?;
+    if is_win11 {
+        if t.taskbar_align == "left" {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "TaskbarAl",
+                "REG_DWORD",
+                "0",
+            )?;
+        } else if t.taskbar_align == "center" {
+            set_offline_reg_value(
+                &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
+                "TaskbarAl",
+                "REG_DWORD",
+                "1",
+            )?;
+        }
     }
-    let sm_val = match t.search_mode {
-        "hide" => Some("0"),
-        "iconOnly" => Some("1"),
-        "bar" => Some("2"),
-        "iconAndLabel" => Some("3"),
-        _ => None,
-    };
-    if let Some(sv) = sm_val {
+    if let Some(sv) = resolve_taskbar_search_mode_val(t.search_mode, is_win11) {
         let search_key = format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Search");
         set_offline_reg_value(&search_key, "SearchboxTaskbarMode", "REG_DWORD", sv)?;
         // Seed SearchboxTaskbarModeCache=1 so Win11 26H2 Explorer honors Default\NTUSER.DAT instead of resetting 0 -> 2 on first logon
@@ -1311,7 +1336,7 @@ fn apply_ntuser_hive_tweaks(
         set_offline_reg_value(&adv, "TaskbarGlomLevel", "REG_DWORD", gv)?;
         set_offline_reg_value(&adv, "MMTaskbarGlomLevel", "REG_DWORD", gv)?;
     }
-    if t.taskbar_end_task {
+    if is_win11 && t.taskbar_end_task {
         set_offline_reg_value(
             &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced\TaskbarDeveloperSettings"),
             "TaskbarEndTask",
@@ -1319,7 +1344,7 @@ fn apply_ntuser_hive_tweaks(
             "1",
         )?;
     }
-    if t.disable_phone_link {
+    if is_win11 && t.disable_phone_link {
         set_offline_reg_value(
             &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Start\Companions\Microsoft.YourPhone_8wekyb3d8bbwe"),
             "IsEnabled",
@@ -1355,7 +1380,7 @@ fn apply_ntuser_hive_tweaks(
         set_offline_reg_value(&mouse_key, "MouseThreshold1", "REG_SZ", "0")?;
         set_offline_reg_value(&mouse_key, "MouseThreshold2", "REG_SZ", "0")?;
     }
-    if t.hide_gallery {
+    if is_win11 && t.hide_gallery {
         set_offline_reg_value(
             &format!(r"{rk}\Software\Classes\CLSID\{{e88865ea-0e1c-4e20-9aa6-edcd0212c87c}}"),
             "System.IsPinnedToNameSpaceTree",
@@ -1379,7 +1404,7 @@ fn apply_ntuser_hive_tweaks(
             "0",
         )?;
     }
-    if t.disable_start_acct_notif {
+    if is_win11 && t.disable_start_acct_notif {
         set_offline_reg_value(
             &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"),
             "Start_AccountNotifications",
@@ -1451,17 +1476,25 @@ pub fn apply_offline_registry_tweaks_with_log(
     let ntuser_hive = mount_path.join(r"Users\Default\NTUSER.DAT");
     let resolved = ResolvedTweaks::from_profile(profile, tweaks_catalog);
 
+    let target_build = read_offline_windows_build_number(mount_path);
+    let is_win11 = !is_win10_build(target_build);
+    if !is_win11 {
+        on_log(&format!(
+            "  INFO: Target image is Windows 10 (Build {target_build}); skipping Win11-only offline registry policies."
+        ));
+    }
+
     // 1. SYSTEM Hive
-    apply_system_hive_tweaks(&sys_hive, pid, profile, &resolved)?;
+    apply_system_hive_tweaks(&sys_hive, pid, profile, &resolved, is_win11)?;
     // 2. SOFTWARE Hive
     apply_software_hive_tweaks(&sw_hive, pid, profile, &resolved, detected_display_version, on_log)?;
     // 3. System DEFAULT Hive (HKU\.DEFAULT - Lock/Login screen)
     if default_hive.is_file() {
-        apply_default_hive_tweaks(&default_hive, pid, profile, &resolved)?;
+        apply_default_hive_tweaks(&default_hive, pid, profile, &resolved, is_win11)?;
     }
     // 4. Default User NTUSER.DAT Hive
     if ntuser_hive.is_file() {
-        apply_ntuser_hive_tweaks(&ntuser_hive, pid, profile, &resolved)?;
+        apply_ntuser_hive_tweaks(&ntuser_hive, pid, profile, &resolved, is_win11)?;
     }
 
     Ok(())
@@ -1505,6 +1538,16 @@ mod tests {
         let lower = WTDR_TAKEOVER_CMDLINE.to_ascii_lowercase();
         assert!(!lower.contains(".vbs"));
         assert!(!lower.contains("cmd.exe"));
+    }
+
+    #[test]
+    fn maps_search_mode_downgrading_icon_and_label_on_win10() {
+        assert_eq!(resolve_taskbar_search_mode_val("hide", false), Some("0"));
+        assert_eq!(resolve_taskbar_search_mode_val("iconOnly", false), Some("1"));
+        assert_eq!(resolve_taskbar_search_mode_val("bar", false), Some("2"));
+        assert_eq!(resolve_taskbar_search_mode_val("iconAndLabel", false), Some("1"));
+        assert_eq!(resolve_taskbar_search_mode_val("iconAndLabel", true), Some("3"));
+        assert_eq!(resolve_taskbar_search_mode_val("unknown", true), None);
     }
 
     #[test]

@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod native_about;
+#[cfg(windows)]
 mod native_deploy;
 mod sysinfo;
 
@@ -6,7 +8,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::time::{SystemTime, UNIX_EPOCH};
-use sysinfo::{collect_system_info, read_windsys_ini, SystemInfo, WindsysIni};
+use sysinfo::{collect_system_info, has_webview2_runtime, read_windsys_ini, SystemInfo, WindsysIni};
 use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEPLOY_LOG_PATH: &str = r"C:\Windows\Temp\WSHub_deploy.log";
@@ -17,6 +19,16 @@ pub fn is_deploying_mode() -> bool {
             || a.eq_ignore_ascii_case("-deploying")
             || a.eq_ignore_ascii_case("--deploying")
     })
+}
+
+pub fn is_native_about_forced() -> bool {
+    std::env::args().any(|a| {
+        a.eq_ignore_ascii_case("--native-about") || a.eq_ignore_ascii_case("-native-about")
+    })
+}
+
+pub fn should_use_native_about(forced: bool, has_webview2: bool) -> bool {
+    forced || !has_webview2
 }
 
 pub fn resolve_webview_data_dir(is_deploying: bool) -> PathBuf {
@@ -155,6 +167,12 @@ pub fn run() {
         return;
     }
 
+    if should_use_native_about(is_native_about_forced(), has_webview2_runtime()) {
+        #[cfg(windows)]
+        native_about::run_native_about_ui();
+        return;
+    }
+
     let udf_dir = resolve_webview_data_dir(false);
     let builder_res = tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -190,6 +208,17 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_about_fallback_and_webview2_version_checks() {
+        assert!(should_use_native_about(true, true));
+        assert!(should_use_native_about(false, false));
+        assert!(!should_use_native_about(false, true));
+        assert!(!sysinfo::is_valid_webview2_version(""));
+        assert!(!sysinfo::is_valid_webview2_version("   "));
+        assert!(!sysinfo::is_valid_webview2_version("0.0.0.0"));
+        assert!(sysinfo::is_valid_webview2_version("132.0.2957.115"));
+    }
 
     #[test]
     fn open_url_allows_clean_https_only() {

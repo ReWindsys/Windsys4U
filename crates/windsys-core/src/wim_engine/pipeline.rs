@@ -345,14 +345,48 @@ where
 
     if req.dry_run {
         let stage_dir = repo_root.join("work").join(format!("dryrun_{profile_base}"));
+        let dry_src = if !req.iso_path.trim().is_empty() {
+            req.iso_path.trim().trim_matches('"')
+        } else if !req.mounted_drive.trim().is_empty() {
+            req.mounted_drive.trim().trim_matches('"')
+        } else {
+            req.wim_path.trim().trim_matches('"')
+        };
+        let scanned_dry = if !dry_src.is_empty() && Path::new(dry_src).exists() {
+            crate::scanner::scan_source_image_appx(
+                dry_src,
+                &appx_catalog,
+                &tools,
+                crate::schema::get_i64(&profile, &["source", "editionIndex"], 1).max(1) as u32,
+                get_str(&profile, &["source", "editionName"]),
+            )
+            .ok()
+        } else {
+            None
+        };
+        let dry_build_ver = scanned_dry
+            .as_ref()
+            .map(|s| s.build_ver.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "<buildver>".into());
+        let dry_edition = scanned_dry
+            .as_ref()
+            .map(|s| s.selected_edition.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| get_str(&profile, &["source", "editionName"]).to_string());
+        let dry_arch = scanned_dry
+            .as_ref()
+            .map(|s| s.arch.clone())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "X64".into());
+        let dry_is_win10 = crate::offline_reg::parse_windows_build_number(&dry_build_ver)
+            .is_some_and(crate::offline_reg::is_win10_build);
+
         let mut vars = HashMap::new();
-        vars.insert("buildver".into(), "26200.0000".into());
+        vars.insert("buildver".into(), dry_build_ver.clone());
         vars.insert("code".into(), get_str(&profile, &["meta", "code"]).to_string());
-        vars.insert(
-            "edition".into(),
-            get_str(&profile, &["source", "editionName"]).to_string(),
-        );
-        vars.insert("arch".into(), "X64".into());
+        vars.insert("edition".into(), dry_edition);
+        vars.insert("arch".into(), dry_arch);
 
         let rendered = render_workflow_artifacts(
             &stage_dir,
@@ -361,7 +395,7 @@ where
             &packs_catalog,
             &packs_dir,
             &vars,
-            "25H2",
+            if dry_is_win10 { "22H2" } else { "25H2" },
             false,
         )?;
         let mut name_vars = vars.clone();
@@ -398,14 +432,19 @@ where
                 get_bool(&profile, &["appx", "strict"], false)
             ),
         );
-        log_out(
-            &mut on_event,
-            &format!("  Recall Remove : {}", get_bool(&profile, &["features", "removeRecall"], false)),
-        );
-        log_out(
-            &mut on_event,
-            &format!("  Native sudo   : {}", get_str(&profile, &["features", "builtinSudoMode"])),
-        );
+        if dry_is_win10 {
+            log_out(&mut on_event, "  Recall Remove : N/A (Win10 skipped)");
+            log_out(&mut on_event, "  Native sudo   : N/A (Win10 skipped)");
+        } else {
+            log_out(
+                &mut on_event,
+                &format!("  Recall Remove : {}", get_bool(&profile, &["features", "removeRecall"], false)),
+            );
+            log_out(
+                &mut on_event,
+                &format!("  Native sudo   : {}", get_str(&profile, &["features", "builtinSudoMode"])),
+            );
+        }
         log_out(
             &mut on_event,
             &format!(
@@ -788,11 +827,15 @@ where
         on_event,
     )?;
 
+    let is_win11 = !crate::offline_reg::parse_windows_build_number(&off_ver.current_build)
+        .is_some_and(crate::offline_reg::is_win10_build);
+
     stage_remove_appx_recall_and_drivers(
         &ctx,
         profile,
         appx_catalog,
         dism,
+        is_win11,
         tracker,
         cancel,
         on_event,
@@ -830,6 +873,7 @@ where
         profile,
         tools,
         dism,
+        is_win11,
         req,
         tracker,
         cancel,
@@ -1150,6 +1194,7 @@ fn stage_remove_appx_recall_and_drivers<F>(
     profile: &Value,
     appx_catalog: &Value,
     dism: &Path,
+    is_win11: bool,
     tracker: &mut BuildProgressTracker,
     cancel: &Arc<AtomicBool>,
     on_event: &mut F,
@@ -1214,7 +1259,11 @@ where
     }
 
     tracker.update("appx", 78.0, "检查并禁用 Recall 可选特性...", true, on_event);
-    if get_bool(profile, &["features", "removeRecall"], false)
+    if !is_win11 {
+        if get_bool(profile, &["features", "removeRecall"], false) {
+            log_out(on_event, "  INFO: Windows 10 target detected; skipping Recall optional feature check.");
+        }
+    } else if get_bool(profile, &["features", "removeRecall"], false)
         && is_recall_feature_enabled(dism, mount_dir)
     {
         log_out(on_event, "  >> Disabling Windows optional feature: Recall");
@@ -1928,6 +1977,7 @@ fn stage_optimize_and_package_outputs<F>(
     profile: &Value,
     tools: &WorkflowTools,
     dism: &Path,
+    is_win11: bool,
     req: &BuildRequest,
     tracker: &mut BuildProgressTracker,
     cancel: &Arc<AtomicBool>,
@@ -2175,9 +2225,10 @@ where
     } else if plan.do_iso {
             tracker.update("iso", 0.0, "准备修补 boot.wim...", true, on_event);
             let boot_wim = iso_stage_dir.join(r"sources\boot.wim");
-            let need_boot_patch = get_bool(profile, &["bypass", "hardwareChecks"], false)
-                || (get_bool(profile, &["drivers", "injectToBootWim"], false)
-                    && drivers_dir.as_deref().is_some_and(has_any_inf));
+            let need_labconfig = is_win11 && get_bool(profile, &["bypass", "hardwareChecks"], false);
+            let need_boot_drivers = get_bool(profile, &["drivers", "injectToBootWim"], false)
+                && drivers_dir.as_deref().is_some_and(has_any_inf);
+            let need_boot_patch = need_labconfig || need_boot_drivers;
             if boot_wim.is_file() && need_boot_patch {
                 fs::create_dir_all(boot_mount_dir).map_err(|e| e.to_string())?;
                 mark_dir_not_content_indexed(boot_mount_dir);
@@ -2213,9 +2264,7 @@ where
                     2,
                     tools.wimlib_path.clone(),
                 );
-                if get_bool(profile, &["bypass", "hardwareChecks"], false)
-                    && apply_boot_wim_labconfig(boot_mount_dir)?
-                {
+                if need_labconfig && apply_boot_wim_labconfig(boot_mount_dir)? {
                     log_out(on_event, "  OK Injected LabConfig hardware bypasses into boot.wim Index 2.");
                 }
                 if get_bool(profile, &["drivers", "injectToBootWim"], false) {

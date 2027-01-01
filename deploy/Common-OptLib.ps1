@@ -67,6 +67,21 @@ function Set-RegValue {
     }
 }
 
+function Get-CurrentOsBuild {
+    $cvPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    foreach ($valName in @('CurrentBuildNumber', 'CurrentBuild')) {
+        try {
+            $raw = Get-ItemPropertyValue -Path $cvPath -Name $valName -ErrorAction Stop
+            $head = ([string]$raw).Trim().Split('.')[0].Trim()
+            $parsed = 0
+            if ([int]::TryParse($head, [ref]$parsed) -and $parsed -ge 10240) {
+                return $parsed
+            }
+        } catch { }
+    }
+    return 22000
+}
+
 function Get-EeaMode {
     param([Parameter(Mandatory)]$Config)
     if ($null -eq $Config -or $null -eq $Config.PSObject.Properties['eeaRegion'] -or $null -eq $Config.eeaRegion) {

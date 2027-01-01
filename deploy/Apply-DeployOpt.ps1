@@ -198,8 +198,11 @@ function Apply-Hibernate {
 }
 
 function Apply-MachinePolicies {
-    # 1. Re-enforce critical Win11 24H2-26H2 bypass & BitLocker protection
-    if ($cfg.bypass.oobeBypassNro) {
+    $osBuild = Get-CurrentOsBuild
+    $isWin11 = ($osBuild -ge 22000)
+
+    # 1. Re-enforce critical bypass & BitLocker protection (Win11-only items gated by build >= 22000)
+    if ($isWin11 -and $cfg.bypass.oobeBypassNro) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE' -Name 'BypassNRO' -Type DWord -Value 1
         Write-OptLog 'Enforced OOBE\BypassNRO = 1'
     }
@@ -207,23 +210,25 @@ function Apply-MachinePolicies {
         $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' -Name 'PreventDeviceEncryption' -Type DWord -Value 1
         Write-OptLog 'Enforced BitLocker\PreventDeviceEncryption = 1'
     }
-    if ($cfg.bypass.hideUnsupportedHardwareWatermark) {
+    if ($isWin11 -and $cfg.bypass.hideUnsupportedHardwareWatermark) {
         $null = Set-RegValue -Path 'Registry::HKEY_USERS\.DEFAULT\Control Panel\UnsupportedHardwareNotificationCache' -Name 'SV2' -Type DWord -Value 0
         Write-OptLog 'Hidden unsupported hardware watermark for .DEFAULT profile (SV2 = 0)'
     }
 
     # 2. Native Windows 11 sudo mode (0=disabled, 1=forceNewWindow, 2=disableInput, 3=normal/inline)
-    $sudoMap = @{
-        'off'          = 0
-        'newwindow'    = 1
-        'disableinput' = 2
-        'inline'       = 3
-    }
-    $sudoKey = ([string]$cfg.features.builtinSudoMode).Trim().ToLower()
-    if ($sudoMap.ContainsKey($sudoKey)) {
-        $sudoVal = $sudoMap[$sudoKey]
-        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name 'Enabled' -Type DWord -Value $sudoVal
-        Write-OptLog "Set native sudo Enabled = $sudoVal ($sudoKey)"
+    if ($isWin11) {
+        $sudoMap = @{
+            'off'          = 0
+            'newwindow'    = 1
+            'disableinput' = 2
+            'inline'       = 3
+        }
+        $sudoKey = ([string]$cfg.features.builtinSudoMode).Trim().ToLower()
+        if ($sudoMap.ContainsKey($sudoKey)) {
+            $sudoVal = $sudoMap[$sudoKey]
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name 'Enabled' -Type DWord -Value $sudoVal
+            Write-OptLog "Set native sudo Enabled = $sudoVal ($sudoKey)"
+        }
     }
 
     # 3. EEA / EU DMA Region (pure safe registry, NEVER touches IntegratedServicesRegionPolicySet.json)
@@ -425,10 +430,13 @@ function Apply-MachinePolicies {
     # 8. Privacy experience suppression
     if ($cfg.tweaks.disablePrivacyExperience) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name 'DisablePrivacyExperience' -Type DWord -Value 1
+        if (-not $isWin11) {
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' -Name 'AllowCortana' -Type DWord -Value 0
+        }
         Write-OptLog 'Disabled OOBE privacy experience prompt'
     }
 
-    # 9. Copilot, Recall & Widgets Policies (Win11 24H2-26H2)
+    # 9. Copilot, Recall & Widgets Policies
     if ($cfg.tweaks.disableCopilot) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' -Name 'TurnOffWindowsCopilot' -Type DWord -Value 1
         Write-OptLog 'Disabled Windows Copilot via policy'
@@ -436,14 +444,16 @@ function Apply-MachinePolicies {
         Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' -Name 'TurnOffWindowsCopilot' -ErrorAction SilentlyContinue
         Write-OptLog 'Restored Windows Copilot policy after OOSU10++ (disableCopilot=false in profile)'
     }
-    if ($cfg.tweaks.disableRecall) {
-        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'DisableAIDataAnalysis' -Type DWord -Value 1
-        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'AllowRecallEnablement' -Type DWord -Value 0
-        Write-OptLog 'Disabled Windows Recall / AI Data Analysis via policy'
-    } elseif ($cfg.tweaks.runOOSU10) {
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'DisableAIDataAnalysis' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'AllowRecallEnablement' -ErrorAction SilentlyContinue
-        Write-OptLog 'Restored Windows Recall policy after OOSU10++ (disableRecall=false in profile)'
+    if ($isWin11) {
+        if ($cfg.tweaks.disableRecall) {
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'DisableAIDataAnalysis' -Type DWord -Value 1
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'AllowRecallEnablement' -Type DWord -Value 0
+            Write-OptLog 'Disabled Windows Recall / AI Data Analysis via policy'
+        } elseif ($cfg.tweaks.runOOSU10) {
+            Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'DisableAIDataAnalysis' -ErrorAction SilentlyContinue
+            Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'AllowRecallEnablement' -ErrorAction SilentlyContinue
+            Write-OptLog 'Restored Windows Recall policy after OOSU10++ (disableRecall=false in profile)'
+        }
     }
     if ($cfg.tweaks.disableWidgetsPolicy) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests' -Type DWord -Value 0
@@ -478,23 +488,15 @@ function Apply-MachinePolicies {
     # 12. Like LTSC Feature Update lock (re-enforce; auto-detect Windows 10 vs Windows 11 ProductVersion)
     if ($cfg.likeLtsc -and $cfg.likeLtsc.pauseFeatureUpdates -and -not [string]::IsNullOrWhiteSpace([string]$cfg.likeLtsc.targetReleaseVersion)) {
         $trv = ([string]$cfg.likeLtsc.targetReleaseVersion).Trim().ToUpper()
-        $osBuild = 22000
-        try {
-            $rawBuild = Get-ItemPropertyValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name 'CurrentBuildNumber' -ErrorAction Stop
-            $parsedBuild = 0
-            if ([int]::TryParse(([string]$rawBuild).Trim(), [ref]$parsedBuild) -and $parsedBuild -ge 10240) {
-                $osBuild = $parsedBuild
-            }
-        } catch { }
-        $productVer = if ($osBuild -lt 22000) { 'Windows 10' } else { 'Windows 11' }
+        $productVer = if ($isWin11) { 'Windows 11' } else { 'Windows 10' }
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersion' -Type DWord -Value 1
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ProductVersion' -Type String -Value $productVer
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersionInfo' -Type String -Value $trv
         Write-OptLog "Enforced Like LTSC ProductVersion=$productVer TargetReleaseVersionInfo=$trv (build=$osBuild)"
     }
 
-    # 13. Extended safe Win11 24H2-26H2 machine policies
-    if ($cfg.tweaks.disableAppAiFeatures) {
+    # 13. Extended safe machine policies (Win11-only items gated by build >= 22000)
+    if ($isWin11 -and $cfg.tweaks.disableAppAiFeatures) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\WindowsNotepad' -Name 'DisableAIFeatures' -Type DWord -Value 1
         $paintKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
         foreach ($v in @('DisableCocreator', 'DisableGenerativeFill', 'DisableImageCreator', 'DisableGenerativeErase', 'DisableRemoveBackground')) {
@@ -502,7 +504,7 @@ function Apply-MachinePolicies {
         }
         Write-OptLog 'Disabled Notepad & Paint AI features via policy'
     }
-    if ($cfg.tweaks.disableSettingsHomeAndAds) {
+    if ($isWin11 -and $cfg.tweaks.disableSettingsHomeAndAds) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' -Name 'DisableConsumerAccountStateContent' -Type DWord -Value 1
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name 'SettingsPageVisibility' -Type String -Value 'hide:home'
         Write-OptLog 'Hid Settings Home page & consumer account banners'
@@ -554,7 +556,7 @@ function Apply-MachinePolicies {
         Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue
         Write-OptLog 'Restored WU driver update policy after OOSU10++ (excludeDriverUpdates=false in profile)'
     }
-    if ($cfg.tweaks.disableLockScreenWidgets) {
+    if ($isWin11 -and $cfg.tweaks.disableLockScreenWidgets) {
         $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'DisableWidgetsOnLockScreen' -Type DWord -Value 1
         Write-OptLog 'Disabled lock screen widgets via policy'
     }
