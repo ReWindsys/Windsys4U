@@ -252,13 +252,6 @@ if ($cfg.tweaks.disableCopilot) {
     }
     Write-DeskLog 'Restored HKCU Copilot button/policy after OOSU10++ (disableCopilot=false in profile)'
 }
-if ($cfg.tweaks.disableWidgetsPolicy) {
-    $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'TaskbarDa' -Type DWord -Value 0
-    $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' -Name 'ShellFeedsTaskbarViewMode' -Type DWord -Value 2
-    $appliedList.Add('disableWidgetsPolicy')
-} elseif ($cfg.tweaks.runOOSU10) {
-    Remove-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Feeds' -Name 'ShellFeedsTaskbarViewMode' -ErrorAction SilentlyContinue
-}
 
 # 8. Explorer, Wallpaper, NumLock & Taskbar preferences
 if ($cfg.tweaks.showFileExt) {

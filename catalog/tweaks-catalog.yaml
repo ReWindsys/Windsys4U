@@ -136,10 +136,10 @@ tweaks:
   - id: disableWidgetsPolicy
     group: taskbar
     target: deploy_ps1
-    layers: [offline_reg, deploy_ps1, desktop_ps1]
+    layers: [offline_reg, deploy_ps1]
     legacyTisKey: Shell/Taskbar/Widgets_Win11/Hide
     name: 禁用任务栏小组件与资讯和兴趣
-    description: 同时关闭 Win11 任务栏小组件（AllowNewsAndInterests / TaskbarDa）与 Win10 任务栏“资讯和兴趣”（EnableFeeds / ShellFeedsTaskbarViewMode）。
+    description: 通过官方机器级组策略关闭 Win11 任务栏小组件（Dsh\AllowNewsAndInterests=0）与 Win10 任务栏“资讯和兴趣”（Windows Feeds\EnableFeeds=0）。
     risk: safe
     type: bool
     defaultValue: true

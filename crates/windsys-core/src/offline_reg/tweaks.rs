@@ -960,7 +960,6 @@ fn apply_ntuser_hive_tweaks(
     pid: u32,
     profile: &Value,
     t: &ResolvedTweaks<'_>,
-    on_log: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     let guard = OfflineHiveGuard::load(ntuser_hive, &format!("WF_DEFUSER_{pid}"))?;
     let rk = guard.reg_key();
@@ -1027,23 +1026,10 @@ fn apply_ntuser_hive_tweaks(
             "0",
         )?;
     }
-    // Machine policy HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests=0 already
-    // disables and hides Win11 taskbar widgets. Skip redundant offline NTUSER.DAT\...\TaskbarDa
-    // because host Win11 UCPD.sys blocks reg.exe writes to it even on offline hives.
-    // For Windows 10, seed News & Interests taskbar view mode = 2 (Turn off) softly: host Win11
-    // UCPD.sys also blocks offline writes to ShellFeedsTaskbarViewMode, while Win10 hosts write
-    // it offline and Windows Feeds\EnableFeeds=0 + Apply-DesktopOpt.ps1 cover the target Win10 OS.
-    if t.disable_widgets {
-        set_offline_reg_value_soft_with_log(
-            &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Feeds"),
-            "ShellFeedsTaskbarViewMode",
-            "REG_DWORD",
-            "2",
-            guard.mount_name(),
-            "Win10 News and Interests taskbar view mode",
-            on_log,
-        )?;
-    }
+    // Machine-level policies HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests=0 (Win11)
+    // and HKLM\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds\EnableFeeds=0 (Win10) override
+    // per-user preferences TaskbarDa and ShellFeedsTaskbarViewMode (both blocked by UCPD.sys),
+    // so we intentionally do not write either user key here or in Apply-DesktopOpt.ps1.
     if t.disable_pde {
         set_offline_reg_value(
             &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\CloudExperienceHost\Intent\PersonalDataExport"),
@@ -1475,7 +1461,7 @@ pub fn apply_offline_registry_tweaks_with_log(
     }
     // 4. Default User NTUSER.DAT Hive
     if ntuser_hive.is_file() {
-        apply_ntuser_hive_tweaks(&ntuser_hive, pid, profile, &resolved, on_log)?;
+        apply_ntuser_hive_tweaks(&ntuser_hive, pid, profile, &resolved)?;
     }
 
     Ok(())
