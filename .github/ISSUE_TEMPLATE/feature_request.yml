@@ -1,0 +1,35 @@
+name: 功能建议
+description: 为 Windsys For You 提出功能增强或目录条目建议
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: background
+    attributes:
+      label: 背景与目标
+      description: 描述你希望解决的问题或新增的能力。
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建议方案
+      description: 说明期望的交互、CLI 参数或 YAML 字段设计。
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: 安全性与兼容性考虑
+      description: 是否涉及默认启用项、系统服务、签名文件或提权行为？是否影响现有 pro-standard / pro-ltsc-like 预设？
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 安全红线确认
+      options:
+        - label: 该建议不禁用 `defragsvc` / `ScheduledDefrag`（SSD TRIM）或 `mpssvc` 服务，也不修改签名系统文件。
+          required: false
+        - label: 该建议不重新引入 `.vbs` 脚本、VC++ `/aiR` 参数或闭源黑盒组件。
+          required: false

@@ -113,23 +113,24 @@ CI 与 Release 会直接从当前源码现编现测，杜绝源码与预编译�
 
 ---
 
-## 6. 远端 GitHub `main` 分支保护配置（已启用）
+## 6. 远端 GitHub 分支保护、标签保护与仓库安全配置（已启用）
 
-仓库默认分支 `main` 已启用 active Ruleset **`Protect main`**（ID：`31031281`，作用域 `~DEFAULT_BRANCH`）：
+仓库已启用 3 条 active Rulesets（均保留 Repository Admin `actor_id: 5` 紧急旁路权限）：
 
-- **Enforcement status**：`Active`
-- **Bypass actors**：Repository Admin（`actor_id: 5`）保留紧急旁路权限
-- **已生效规则**：
-  - [x] `deletion`（禁止删除 `main`）
-  - [x] `non_fast_forward`（禁止强推与非快进推送）
-  - [x] `pull_request`（要求通过 PR 合并；`required_approving_review_count: 0`，适配单人维护，团队协作可按需上调）
-  - [x] `required_status_checks`（`strict_required_status_checks_policy: false`，强制以下 4 个 Check 名称全绿）：
-    - `rust-core-and-cli`
-    - `build-wshub`
-    - `build-windsys-studio`
-    - `powershell-tests`
-- **Repository General Settings**：
-  - **必须保持 `delete_branch_on_merge = false`**（禁止开启 `Automatically delete head branches`），防止合并长期分支 `dev → main` PR 时误删 `dev` 分支；短期主题分支在合并进 `dev` 后手动按需删除。
+| Ruleset | ID | 作用域 | 已生效规则 |
+| :--- | :--- | :--- | :--- |
+| **`Protect main`** | `31031281` | `~DEFAULT_BRANCH`（`main`） | `deletion`（禁删）、`non_fast_forward`（禁强推）、`pull_request`（`required_approving_review_count: 0`）、`required_status_checks`（`rust-core-and-cli`、`build-wshub`、`build-windsys-studio`、`powershell-tests`） |
+| **`Protect v* tags`** | `31033297` | `refs/tags/v*` | `deletion`（禁删）+ `update`（禁原地覆写，保障 CalVer 标签不可变） |
+| **`Protect dev`** | `31033299` | `refs/heads/dev` | `deletion`（仅防误删，不影响日常推送与分支整理） |
+
+- **仓库功能与合并设置**：
+  - `allow_merge_commit = true`、`allow_squash_merge = true`、`allow_rebase_merge = false`（防止改写提交哈希）
+  - `allow_auto_merge = true`、`allow_update_branch = true`
+  - **必须保持 `delete_branch_on_merge = false`**（禁止开启 `Automatically delete head branches`），防止合并长期分支 `dev → main` PR 时误删 `dev` 分支；短期主题分支在合并进 `dev` 后手动按需删除
+  - `has_issues = true`、`has_wiki = false`、`has_projects = false`、`has_discussions = false`
+- **安全配置**：
+  - 已启用 `Secret Scanning`、`Secret Scanning Push Protection`、`Private Vulnerability Reporting`（私密漏洞提报）与 `Dependabot Vulnerability Alerts`（CVE 告警）
+  - 保持 `Automated Security Fixes = disabled`（避免绕过 `.github/dependabot.yml` 直接向 `main` 提 PR）
 
 ---
 

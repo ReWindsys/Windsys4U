@@ -15,6 +15,7 @@
 
 - [README.md](../README.md)：项目总览、快速开始、预设对比与常见问题
 - [CONTRIBUTING.md](../CONTRIBUTING.md)：贡献指南、编码约定与 PR 检查清单
+- [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md)：社区行为准则（Contributor Covenant v2.1）
 - [SECURITY.md](../SECURITY.md)：安全策略与漏洞反馈渠道
 - [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)：第三方组件与开源许可说明
 - [AGENTS.md](../AGENTS.md)：仓库总开发约束（AI 编码助手必读）
