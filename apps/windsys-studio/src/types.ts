@@ -15,11 +15,23 @@ export interface AppxItem {
   defaultKeepLtsc: boolean;
 }
 
+export interface EeaCountryMeta {
+  code: string;
+  geoId: number;
+  zhName: string;
+  enName: string;
+  group: 'eu' | 'efta';
+}
+
 export interface TweakItem {
   id: string;
   group: string;
   target: string;
+  layers?: string[];
   tisKey?: string;
+  legacyTisKey?: string;
+  forcedByEea?: boolean;
+  minBuild?: number;
   name: string;
   description: string;
   detail?: {
@@ -41,6 +53,7 @@ export interface PackItem {
   packNameTemplate?: string;
   defaultPackFile: string;
   sourceType?: string;
+  coreTracked?: boolean;
   downloadUrl?: string;
   fallbackDownloadUrl?: string;
   manualDownloadUrl?: string;
@@ -100,6 +113,7 @@ export interface ToolboxItem {
   category: string;
   enabled: boolean;
   sourceType: string;
+  coreTracked?: boolean;
   scrapeOnly?: boolean;
   pageUrl?: string;
   downloadUrl?: string;
@@ -140,6 +154,8 @@ export interface SoftwareUpdateItem {
   localVersion?: string;
   remoteVersion?: string;
   localFile?: string;
+  localAvailable?: boolean;
+  localSource?: string;
   error?: string;
   manualDownloadUrl?: string;
 }
@@ -161,6 +177,7 @@ export interface ReplaceTarget {
   id: string;
   initialPath?: string;
   errorHint?: string;
+  dropNonce?: number;
 }
 
 export interface VolumeItem {
@@ -219,6 +236,7 @@ export interface ProfileData {
     builtinSudoMode: string;
   };
   eeaRegion: {
+    mode?: 'off' | 'edge_only' | 'eea';
     enabled: boolean;
     country: string;
     syncUserGeo: boolean;
@@ -242,6 +260,7 @@ export interface ProfileData {
     outDate?: OutDateConfig;
     oobeBlackTheme: boolean;
     wallpaper: string;
+    lockScreenWallpaper?: string;
     hostname: { enabled: boolean; mode: number; name: string };
     uacLevel: number;
     driveLetterRestore: boolean;
@@ -314,6 +333,10 @@ export interface CatalogBundle {
     wshubBuilt: boolean;
     rustEngine?: boolean;
   };
+  eeaCountries?: EeaCountryMeta[];
+  eeaLinkedTweakIds?: string[];
+  builtinProfiles?: string[];
+  defaultProfile?: ProfileData | null;
 }
 
 export interface ImportInspection {
@@ -333,6 +356,24 @@ export interface ImportInspection {
   SuggestedRunTiming?: PackRunTiming;
   SuggestedHideWindow?: boolean;
   SuggestedNoWait?: boolean;
+}
+
+export type UpdateEvent =
+  | { type: 'check_item'; item: SoftwareUpdateItem }
+  | {
+      type: 'check_summary';
+      total: number;
+      updatable: number;
+      up_to_date: number;
+      cannot_update: number;
+    }
+  | { type: 'update_start'; kind: 'pack' | 'toolbox' | string; id: string; name: string }
+  | { type: 'update_ok'; kind: 'pack' | 'toolbox' | string; id: string; detail: string }
+  | { type: 'update_fail'; kind: 'pack' | 'toolbox' | string; id: string; error: string };
+
+export interface TaskUpdateEvent {
+  taskId: string;
+  event: UpdateEvent;
 }
 
 export interface TaskLogEvent {

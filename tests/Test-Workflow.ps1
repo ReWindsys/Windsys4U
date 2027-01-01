@@ -6,6 +6,10 @@
     Rust unit tests (windsys-core & windsys-studio), windsys-cli scan/import/dry-run integration,
     and local pack/shortcut audits.
 #>
+param(
+    [switch]$SkipCargoTests,
+    [switch]$SkipNodeTests
+)
 
 $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Path $PSScriptRoot -Parent
@@ -95,6 +99,26 @@ foreach ($f in $psFiles) {
 }
 Assert-True ($parseErrors -eq 0) "All $($psFiles.Count) .ps1 files parse cleanly" "errors=$parseErrors"
 Assert-True ($missingBom -eq 0) "All $($psFiles.Count) .ps1 files have UTF-8 BOM" "missing=$missingBom"
+$noBomExts = @('.rs', '.ts', '.tsx', '.yaml', '.yml', '.json', '.toml', '.md', '.css', '.html')
+$textAuditFiles = Get-ChildItem -LiteralPath $RepoRoot -Recurse -File | Where-Object {
+    $_.FullName -notmatch '\\(work|downloads|assets|tools|node_modules|target|dist|\.git|runtime|release_stage)\\' -and
+    $noBomExts -contains $_.Extension.ToLowerInvariant()
+}
+$strayBomFiles = @()
+$mixedEolFiles = @()
+foreach ($tf in $textAuditFiles) {
+    if (Test-HasUtf8Bom -Path $tf.FullName) {
+        $strayBomFiles += $tf.FullName.Substring($RepoRoot.Length + 1)
+    }
+    $rawText = [System.IO.File]::ReadAllText($tf.FullName, [System.Text.Encoding]::UTF8)
+    $hasCrLf = $rawText.Contains("`r`n")
+    $hasBareLf = ($rawText -replace "`r`n", '').Contains("`n")
+    if ($hasCrLf -and $hasBareLf) {
+        $mixedEolFiles += $tf.FullName.Substring($RepoRoot.Length + 1)
+    }
+}
+Assert-True ($strayBomFiles.Count -eq 0) "All $($textAuditFiles.Count) non-.ps1 text files have no UTF-8 BOM" ($strayBomFiles -join ', ')
+Assert-True ($mixedEolFiles.Count -eq 0) "All $($textAuditFiles.Count) non-.ps1 text files have consistent EOL (zero mixed CRLF/LF)" ($mixedEolFiles -join ', ')
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'engine'))) 'Legacy engine/ directory retired cleanly'
 
 # 2. Locate windsys-cli.exe (prefer newer target\release build in dev workspaces)
@@ -144,9 +168,11 @@ Assert-True ($codenameHits.Count -eq 0) 'Zero Owari/Oat legacy codenames across 
 
 # 4. Runtime directory, WSHub, built-in profiles & original ESD integrity
 Write-Host "`n[4] Runtime Directory, WSHub, Profiles & Source ESD Audit" -ForegroundColor Yellow
-foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\WindsysTakeover.exe', 'wtdr\Wallpaper.jpg', 'tis\tis.exe', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
-    Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot "runtime\$req")) "runtime\$req exists"
+foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\WindsysTakeover.exe', 'wtdr\Wallpaper.jpg', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
+    $reqHint = if ($req -eq 'wtdr\WindsysTakeover.exe') { 'Run .\scripts\Build-RuntimeBinaries.ps1' } else { '' }
+    Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot "runtime\$req")) "runtime\$req exists" $reqHint
 }
+Assert-True (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'runtime\tis\tis.exe'))) 'Legacy runtime\tis\tis.exe retired cleanly (Phase 3 M3)'
 $takeoverExe = Join-Path $RepoRoot 'runtime\wtdr\WindsysTakeover.exe'
 if (Test-Path -LiteralPath $takeoverExe) {
     $tkLen = (Get-Item -LiteralPath $takeoverExe).Length
@@ -167,7 +193,9 @@ $oversized = @(Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'runtime') -Recur
 Assert-True ($oversized.Count -eq 0) 'All runtime/ files < 10 MB (GitHub safe)' ($oversized.Name -join ', ')
 
 $wshubExe = Join-Path $RepoRoot 'runtime\wshub\WSHub.exe'
-if (Test-Path -LiteralPath $wshubExe) {
+$wshubExists = Test-Path -LiteralPath $wshubExe -PathType Leaf
+Assert-True $wshubExists 'runtime\wshub\WSHub.exe built & present' 'Run .\scripts\Build-RuntimeBinaries.ps1'
+if ($wshubExists) {
     $wshubLen = (Get-Item -LiteralPath $wshubExe).Length
     Assert-True ($wshubLen -lt 10MB) "Tauri v2 WSHub.exe is compact ($([math]::Round($wshubLen/1MB,2)) MB)"
     if ($toolsObj) {
@@ -200,8 +228,11 @@ Assert-True (
 ) '.gitignore ignores custom profile branches while tracking built-in presets'
 Assert-True (
     $gitignoreText -notmatch '(?m)^!assets/packs/Win32Calc_X64_Pack\.7z$' -and
-    $gitignoreText -match '(?m)^apps/\*/src-tauri/gen/schemas/$'
-) '.gitignore excludes Win32Calc_X64_Pack.7z and Tauri generated schemas from Git'
+    $gitignoreText -match '(?m)^apps/\*/src-tauri/gen/schemas/$' -and
+    $gitignoreText -match '(?m)^runtime/wshub/WSHub\.exe$' -and
+    $gitignoreText -match '(?m)^runtime/wshub/WebView2Loader\.dll$' -and
+    $gitignoreText -match '(?m)^runtime/wtdr/WindsysTakeover\.exe$'
+) '.gitignore excludes Win32Calc_X64_Pack.7z, Tauri schemas, and first-party runtime binaries from Git'
 
 function Get-YamlSectionText {
     param([Parameter(Mandatory)][string]$Text, [Parameter(Mandatory)][string]$Section)
@@ -218,6 +249,7 @@ foreach ($baseProf in @('pro-standard', 'pro-ltsc-like')) {
     $outSec = Get-YamlSectionText -Text $pTxt -Section 'output'
     $volCount = ([regex]::Matches($volSec, '(?m)^\s*-\s*key:\s*\S+')).Count
     Assert-True ($eeaSec -match '(?m)^\s*enabled:\s*false\s*$') "$baseProf baseline eeaRegion.enabled=false"
+    Assert-True ($eeaSec -match '(?m)^\s*mode:\s*off\s*$') "$baseProf baseline eeaRegion.mode=off"
     Assert-True ($uiSec -match '(?m)^\s*wshub:\s*true\s*$' -and $uiSec -match '(?m)^\s*outDateWarning:\s*false\s*$') "$baseProf baseline wshub=true & outDateWarning=false"
     Assert-True ($volCount -eq 2) "$baseProf baseline has 2 volumes" "count=$volCount"
     Assert-True ($outSec -match '(?m)^\s*iso:\s*true\s*$' -and $outSec -match '(?m)^\s*esd:\s*true\s*$' -and $outSec -match '(?m)^\s*threads:\s*auto\s*$') "$baseProf baseline output iso/esd=true & threads=auto"
@@ -241,33 +273,47 @@ if ($cliExe -and (Test-Path -LiteralPath $origEsd)) {
 }
 
 if ($cliExe) {
-    $tmpImp = Join-Path $RepoRoot 'work\_test_importer_cli'
+    $tmpImp = Join-Path $RepoRoot "work\_test_importer_cli_$PID"
+    $tmpImpWs = Join-Path $tmpImp 'ws'
     if (Test-Path -LiteralPath $tmpImp) { Remove-Item -Recurse -Force $tmpImp }
     New-Item -ItemType Directory -Path $tmpImp -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'catalog') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'assets\packs') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'assets\toolbox-custom') -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $tmpImpWs 'profiles') -Force | Out-Null
+    Copy-Item -Path (Join-Path $RepoRoot 'catalog\*.yaml') -Destination (Join-Path $tmpImpWs 'catalog') -Force
+    if ($7z) {
+        $szDir = Join-Path $tmpImpWs 'tools\7zip'
+        New-Item -ItemType Directory -Path $szDir -Force | Out-Null
+        $szParent = Split-Path -Parent $7z
+        Copy-Item -LiteralPath $7z -Destination (Join-Path $szDir '7z.exe') -Force
+        $szDll = Join-Path $szParent '7z.dll'
+        if (Test-Path -LiteralPath $szDll) { Copy-Item -LiteralPath $szDll -Destination (Join-Path $szDir '7z.dll') -Force }
+    }
     try {
         $dummyExe = Join-Path $tmpImp 'DemoTool.exe'
         [System.IO.File]::WriteAllBytes($dummyExe, [System.Text.Encoding]::ASCII.GetBytes('MZ' + (' ' * 64) + 'Inno Setup'))
-        $inspObj = ((& $cliExe --repo-root $RepoRoot import inspect --source $dummyExe --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $inspObj = ((& $cliExe --repo-root $tmpImpWs import inspect --source $dummyExe --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($inspObj.Kind -eq 'exe_inno' -and $inspObj.SuggestedMode -eq 'silent_install') 'windsys-cli import inspect detects Inno Setup signature'
 
-        $addSil = ((& $cliExe --repo-root $RepoRoot import add --source $dummyExe --mode silent_install --name TestInnoApp --id _ut_inno --silent-args /VERYSILENT --first-desktop --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $addSil = ((& $cliExe --repo-root $tmpImpWs import add --source $dummyExe --mode silent_install --name TestInnoApp --id _ut_inno --silent-args /VERYSILENT --first-desktop --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($addSil.Ok -eq $true -and (Test-Path -LiteralPath $addSil.Path)) 'windsys-cli import add creates silent_install WTDR.Pack'
         if ($7z) {
             $pkList = (& $7z l $addSil.Path) -join "`n"
             Assert-True ($pkList -match '_wfy_run\.cmd') 'Custom silent pack includes _wfy_run.cmd wrapper'
         }
-        $rmSil = ((& $cliExe --repo-root $RepoRoot import remove --id _ut_inno --kind pack --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $rmSil = ((& $cliExe --repo-root $tmpImpWs import remove --id _ut_inno --kind pack --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($rmSil.Ok -eq $true -and -not (Test-Path -LiteralPath $addSil.Path)) 'windsys-cli import remove cleans up silent pack'
 
         $tbCatBefore = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\toolbox-catalog.yaml'), [System.Text.Encoding]::UTF8)
-        $addPort = ((& $cliExe --repo-root $RepoRoot import add --source $dummyExe --mode portable_toolbox --name TestPortable --id _ut_port --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $addPort = ((& $cliExe --repo-root $tmpImpWs import add --source $dummyExe --mode portable_toolbox --name TestPortable --id _ut_port --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($addPort.Ok -eq $true -and (Test-Path -LiteralPath $addPort.Path)) 'windsys-cli import add copies portable tool to toolbox-custom'
         $tbCatAfter = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\toolbox-catalog.yaml'), [System.Text.Encoding]::UTF8)
         Assert-True ($tbCatBefore -eq $tbCatAfter) 'toolbox import does not dirty Git-tracked catalog\toolbox-catalog.yaml'
-        $invObj = ((& $cliExe --repo-root $RepoRoot import list --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $invObj = ((& $cliExe --repo-root $tmpImpWs import list --json) | Select-Object -Last 1) | ConvertFrom-Json
         $invHit = @($invObj.ToolboxItems | Where-Object { $_.id -eq $addPort.Id })
         Assert-True ($invHit.Count -eq 1 -and $invHit[0].targetSubDir -eq "Custom\$($addPort.Id)") 'toolbox overlay records single-backslash Custom\<id>'
-        $rmPort = ((& $cliExe --repo-root $RepoRoot import remove --id _ut_port --kind toolbox --json) | Select-Object -Last 1) | ConvertFrom-Json
+        $rmPort = ((& $cliExe --repo-root $tmpImpWs import remove --id _ut_port --kind toolbox --json) | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($rmPort.Ok -eq $true -and -not (Test-Path -LiteralPath $addPort.Path)) 'windsys-cli import remove cleans up portable tool'
     } finally {
         if (Test-Path -LiteralPath $tmpImp) { Remove-Item -Recurse -Force $tmpImp -ErrorAction SilentlyContinue }
@@ -379,31 +425,20 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
     $wtdrCfgText = [System.IO.File]::ReadAllText($wtdrCfgPath, [System.Text.Encoding]::UTF8)
     Assert-True ($wtdrCfgText -notmatch '(?i)R\|powershell\.exe\|' -and $wtdrCfgText -match '(?i)R\|%SystemDrive%\\Windows\\System32\\WindowsPowerShell\\v1\.0\\powershell\.exe\|') "$prof WTDR_Config.ini uses full powershell.exe path"
     Assert-True ($wtdrCfgText -match '(?s)\[FirstLogon\].*?-Phase FirstLogon.*?\[FirstDesktop\]') "$prof WTDR_Config.ini [FirstLogon] runs -Phase FirstLogon"
-    Assert-True ($wtdrCfgText -match '(?s)\[FirstDesktop\].*?Task2=.*?-Phase PreTis.*?Task3=.*?tis\.exe.*?Task4=.*?Apply-DesktopOpt\.ps1.*?Task5=.*?RunDll32\.exe.*?\[OOBE_BG\]') "$prof WTDR_Config.ini [FirstDesktop] order is PreTis -> tis -> Main -> RunDll32"
-    Assert-True ($wtdrCfgText -match '(?s)\[OSUpdate\].*?D_Task1=.*?-Phase PreTis.*?D_Task2=.*?tis\.exe.*?D_Task3=.*?Apply-DesktopOpt\.ps1.*?D_Task4=.*?RunDll32\.exe') "$prof WTDR_Config.ini [OSUpdate] order is PreTis -> tis -> Main -> RunDll32"
+    Assert-True ($wtdrCfgText -notmatch '(?i)tis\.exe' -and $wtdrCfgText -notmatch '(?i)RunDll32\.exe' -and $wtdrCfgText -notmatch '(?i)-Phase\s+PreTis') "$prof WTDR_Config.ini removes tis.exe, RunDll32.exe, and PreTis"
+    Assert-True ($wtdrCfgText -match '(?s)\[Deploying\]\r?\n\[DeployOK\]\r?\nTask1=.*?Apply-DeployOpt\.ps1') "$prof WTDR_Config.ini [Deploying] is empty and [DeployOK] runs Apply-DeployOpt.ps1"
+    Assert-True ($wtdrCfgText -match '(?s)\[FirstDesktop\]\r?\nTask1=C\|taskkill /f /im msedge\.exe\r?\nTask2=.*?Apply-DesktopOpt\.ps1"\|\d\r?\n\[OOBE_BG\]') "$prof WTDR_Config.ini [FirstDesktop] runs taskkill -> Apply-DesktopOpt.ps1 only"
+    Assert-True ($wtdrCfgText -match '(?s)\[OSUpdate\].*?U_Task1=.*?Apply-DeployOpt\.ps1.*?UpdateDeskRun=1\r?\nD_Task1=.*?Apply-DesktopOpt\.ps1"\|\d\r?\nPack=1') "$prof WTDR_Config.ini [OSUpdate] runs native U_Task1 & D_Task1 only"
 
-    $tisText = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\tis\config.ini'), [System.Text.Encoding]::UTF8)
-    foreach ($bannedRule in @(
-        'Optimize/DeleteScheduledDefrag',
-        'Optimize/Less_AutoEndTasks_AppTimeout',
-        'Optimize/DisableHibernate',
-        'Security/DisableSpectreMeltdownPatch',
-        'Security/Network_EnableOldSecureProtocols',
-        'Security/Network_DisableFireWall',
-        'Security/DisableSmartScreen',
-        'Security/DisableExecuteRiskWarn',
-        'Security/DisbaleAutoRun',
-        'Shell/DismPP_DisableWinSomePromotionTips',
-        'Shell/Explorer/DismPP_NewShortcutNotAddNotes',
-        'Shell/DismPP_SetWallpaperHighQuality',
-        'Settings/DismPP_EnableKeypad'
-    )) {
-        Assert-True ($tisText -match "(?s)\[$([regex]::Escape($bannedRule))\].*?apply=0") "$prof TIS disables rule: $bannedRule"
-    }
+    $wtdrSysOptText = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\WTDR\WTDR_SysOpt.ini'), [System.Text.Encoding]::UTF8)
+    Assert-True ($wtdrSysOptText -match '(?m)^OffHiber=\r?$') "$prof WTDR_SysOpt.ini leaves OffHiber empty (owned by Apply-DeployOpt.ps1)"
+    Assert-True ($wtdrSysOptText -match '(?m)^DisableWD=\r?$') "$prof WTDR_SysOpt.ini leaves DisableWD empty (Defender untouched)"
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage 'common\Windsys_Setup\tis'))) "$prof DryRun does not emit Windsys_Setup\tis"
 
     $moJson = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\ModernOpt\config.json'), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     Assert-True ($moJson.meta.version -notmatch '\$\{date\(') "$prof ModernOpt meta.version expanded"
-    Assert-True ($moJson.tweaks.defender -eq 'enabled' -and $moJson.tweaks.firewall -eq 'disabled_profiles' -and $moJson.features.builtinSudoMode -eq 'inline') "$prof ModernOpt core defaults preserved"
+    Assert-True ($moJson.eeaRegion.mode -eq 'off' -and $moJson.eeaRegion.geoId -eq 68) "$prof ModernOpt eeaRegion defaults to mode=off & geoId=68 (IE)"
+    Assert-True ($null -eq $moJson.tweaks.PSObject.Properties['defender'] -and $moJson.tweaks.firewall -eq 'disabled_profiles' -and $moJson.features.builtinSudoMode -eq 'inline') "$prof ModernOpt removes defender & preserves core defaults"
     Assert-True (
         $null -ne $moJson.tweaks.PSObject.Properties['disableExecuteRiskWarn'] -and
         $null -ne $moJson.tweaks.PSObject.Properties['disableAutoRun'] -and
@@ -447,17 +482,34 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage 'common\Windows\System32\Oobe\Info\Oobe.xml'))) "$prof baseline DryRun does not emit Oobe.xml"
 }
 
-# 7b. 30-country EEA GeoID & Oobe.xml / Default NTUSER.DAT reinforcement check
+# 7b. 30-country EEA GeoID SSOT, Common-OptLib.ps1 delegation & Tools+ manifest check
+$eeaCommonTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Common-OptLib.ps1'), [System.Text.Encoding]::UTF8)
 $eeaDeployTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1'), [System.Text.Encoding]::UTF8)
 $eeaDeskTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1'), [System.Text.Encoding]::UTF8)
-$eeaRustTxt   = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg.rs'), [System.Text.Encoding]::UTF8)
+$eeaRustTxt    = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\schema.rs'), [System.Text.Encoding]::UTF8)
+$offlineRegTxt = (Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\src\offline_reg') -Filter '*.rs' -File | Sort-Object Name | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n"
 $eeaTsTxt     = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\lib\validation.ts'), [System.Text.Encoding]::UTF8)
 foreach ($sample in @('AT', 'NL', 'SE', 'IS', 'LI', 'NO')) {
-    Assert-True ($eeaDeployTxt -match "'$sample'\s*=" -and $eeaDeskTxt -match "'$sample'\s*=" -and $eeaRustTxt -match """$sample""" -and $eeaTsTxt -match "code:\s*'$sample'") "EEA country $sample synced across deploy/desktop/rust/studio"
+    Assert-True ($eeaCommonTxt -match "'$sample'\s*=" -and $eeaRustTxt -match """$sample""" -and $eeaTsTxt -match "code:\s*'$sample'") "EEA country $sample synced across Common-OptLib/schema/studio"
 }
-Assert-True ($eeaDeployTxt -match "'SE'\s*=\s*@\{\s*Id\s*=\s*221" -and $eeaDeskTxt -match "'SE'\s*=\s*@\{\s*Nation\s*=\s*'221'" -and $eeaRustTxt -match '\("SE",\s*221\)' -and $eeaTsTxt -match "code:\s*'SE',\s*geoId:\s*221") 'EEA Sweden GeoID is 221 across all layers'
+Assert-True ($eeaCommonTxt -match "'SE'\s*=\s*@\{\s*Id\s*=\s*221;\s*Nation\s*=\s*'221';\s*Name\s*=\s*'SE'\s*\}" -and $eeaRustTxt -match '\("SE",\s*221\)' -and $eeaTsTxt -match "code:\s*'SE',\s*geoId:\s*221") 'EEA Sweden GeoID is 221 across all 3 SSOT layers'
+Assert-True (
+    $eeaDeployTxt -match 'Common-OptLib\.ps1' -and $eeaDeployTxt -match 'Invoke-SmartPowerPlan' -and $eeaDeployTxt -match 'Invoke-EeaEdgeUninstall' -and
+    $eeaDeskTxt -match 'Common-OptLib\.ps1' -and $eeaDeskTxt -match 'Invoke-SmartPowerPlan' -and $eeaDeskTxt -match 'Invoke-EeaEdgeUninstall' -and
+    $eeaCommonTxt -match 'EdgeWebView2 integrity' -and $eeaCommonTxt -match 'msedgewebview2\.exe'
+) 'Deploy/Desktop scripts delegate to Common-OptLib.ps1 with EdgeWebView2 verification'
+$packTpTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\Pack-WindsysToolsPlus.ps1'), [System.Text.Encoding]::UTF8)
+$tpManifestOk = $false
+if ($cliExe) {
+    $tpRaw = & $cliExe --repo-root $RepoRoot tools-plus-manifest --json
+    if ($LASTEXITCODE -eq 0) {
+        $tpObj = ($tpRaw | Select-Object -Last 1) | ConvertFrom-Json
+        $tpManifestOk = ($null -ne $tpObj.allPaths -and @($tpObj.trackedLegacyFiles).Count -ge 2)
+    }
+}
+Assert-True ($tpManifestOk -and $packTpTxt -match 'tools-plus-manifest' -and $packTpTxt -notmatch 'toolbox-catalog\.yaml') 'Pack-WindsysToolsPlus.ps1 uses windsys-cli tools-plus-manifest SSOT'
 Assert-True ($eeaDeployTxt -match 'Oobe\.xml' -and $eeaDeployTxt -match 'WFY_DEFUSER_GEO' -and $eeaDeployTxt -match 'NTUSER\.DAT') 'Apply-DeployOpt.ps1 writes Oobe.xml and re-syncs Default NTUSER.DAT pre-OOBE'
-$tweaksStepTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'apps\windsys-studio\src\features\tweaks\TweaksStep.tsx'), [System.Text.Encoding]::UTF8)
+$tweaksStepTxt = (Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\src\features\tweaks') -File | Where-Object { $_.Extension -in '.ts', '.tsx' } | Sort-Object Name | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n"
 Assert-True (
     $eeaDeployTxt -match 'DisableWidgetsOnLockScreen' -and
     $eeaDeployTxt -match 'EnableDynamicContentInWSB' -and
@@ -469,17 +521,17 @@ Assert-True (
     $eeaDeskTxt -match 'ShowRecommendations' -and
     $eeaDeskTxt -match 'ShowSyncProviderNotifications' -and
     $eeaDeskTxt -match 'Start_AccountNotifications' -and
-    $eeaRustTxt -match 'DisableWidgetsOnLockScreen' -and
-    $eeaRustTxt -match 'EnableDynamicContentInWSB' -and
-    $eeaRustTxt -match 'EnableWindowsBackup' -and
-    $eeaRustTxt -match 'KFMBlockOptIn' -and
-    $eeaRustTxt -match 'ScoobeSystemSettingEnabled' -and
-    $eeaRustTxt -match 'ShowCloudFilesInQuickAccess' -and
-    $eeaRustTxt -match 'Start_AccountNotifications'
+    $offlineRegTxt -match 'DisableWidgetsOnLockScreen' -and
+    $offlineRegTxt -match 'EnableDynamicContentInWSB' -and
+    $offlineRegTxt -match 'EnableWindowsBackup' -and
+    $offlineRegTxt -match 'KFMBlockOptIn' -and
+    $offlineRegTxt -match 'ScoobeSystemSettingEnabled' -and
+    $offlineRegTxt -match 'ShowCloudFilesInQuickAccess' -and
+    $offlineRegTxt -match 'Start_AccountNotifications'
 ) 'All 6 EEA-inspired global tweaks are wired across deploy/desktop/offline_reg'
 Assert-True ($tweaksStepTxt -match 'EEA_AUTO_BENEFITS') 'TweaksStep.tsx includes EEA_AUTO_BENEFITS checklist'
 $tweaksCatTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml'), [System.Text.Encoding]::UTF8)
-$tmplRustTxt = [System.IO.File]::ReadAllText((Join-Path $RepoRoot 'crates\windsys-core\src\template.rs'), [System.Text.Encoding]::UTF8)
+$tmplRustTxt = (Get-ChildItem -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\src\template') -Filter '*.rs' -File | Sort-Object Name | ForEach-Object { [System.IO.File]::ReadAllText($_.FullName, [System.Text.Encoding]::UTF8) }) -join "`n"
 $eeaLinkedOk = $true
 foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disableWindowsBackup', 'disableScoobe', 'disableStartAccountNotifications', 'hideExplorerCloudRecommendations')) {
     if ($tweaksCatTxt -notmatch "(?s)-\s+id:\s+$lid\r?\n\s+group:\s+eea_benefits\b") {
@@ -487,16 +539,57 @@ foreach ($lid in @('disableLockScreenWidgets', 'disableSearchHighlights', 'disab
     }
 }
 Assert-True $eeaLinkedOk 'All 6 EEA-related tweaks belong to group eea_benefits in catalog'
-Assert-True ($tmplRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
+Assert-True ($eeaRustTxt -match 'EEA_LINKED_TWEAK_IDS' -and $eeaTsTxt -match 'EEA_LINKED_TWEAK_IDS' -and $tweaksStepTxt -match 'eea_benefits') 'EEA_LINKED_TWEAK_IDS and eea_benefits wired across Rust and Studio'
+
+# Phase 3 M2/M3 native primary path & TIS retirement regression checks
+$m1CommonTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Common-OptLib.ps1') -Raw -Encoding UTF8
+$m1DeployTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DeployOpt.ps1') -Raw -Encoding UTF8
+$m1DeskTxt   = Get-Content -LiteralPath (Join-Path $RepoRoot 'deploy\Apply-DesktopOpt.ps1') -Raw -Encoding UTF8
+$m1CatTxt    = Get-Content -LiteralPath (Join-Path $RepoRoot 'catalog\tweaks-catalog.yaml') -Raw -Encoding UTF8
+$pipelineTxt = Get-Content -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\src\wim_engine\pipeline.rs') -Raw -Encoding UTF8
+$depPolTxt   = Get-Content -LiteralPath (Join-Path $RepoRoot 'crates\windsys-deploy\src\policy.rs') -Raw -Encoding UTF8
+$depMainTxt  = Get-Content -LiteralPath (Join-Path $RepoRoot 'crates\windsys-deploy\src\main.rs') -Raw -Encoding UTF8
+Assert-True ($m1CommonTxt -match '\[AllowEmptyString\(\)\]' -and $m1CommonTxt -match 'function Ensure-BlankShortcutIcon') 'Common-OptLib.ps1 supports empty REG_SZ and Ensure-BlankShortcutIcon'
+Assert-True ($m1DeployTxt -match 'Shell Extensions\\Blocked' -and $m1DeployTxt -match 'HideRecentlyAddedApps' -and $m1DeployTxt -match 'AllowDevelopmentWithoutDevLicense' -and $m1DeployTxt -match 'DontOfferThroughWUAU' -and $m1DeployTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)') 'Apply-DeployOpt.ps1 covers native TIS rules and OOSU10 restore branches'
+Assert-True ($m1DeskTxt -match 'ShowRecent' -and $m1DeskTxt -match 'ShowFrequent' -and $m1DeskTxt -match 'LaunchTo' -and $m1DeskTxt -match 'Default Mode' -and $m1DeskTxt -match 'ShowStatus' -and $m1DeskTxt -match 'elseif \(\$cfg\.tweaks\.runOOSU10\)' -and $m1DeskTxt -match 'function Invoke-DesktopOOSU10') 'Apply-DesktopOpt.ps1 covers native TIS rules, OOSU10 restore branches, and Invoke-DesktopOOSU10'
+Assert-True ($m1CatTxt -notmatch '(?m)^\s*target:\s*tis\s*$' -and $m1CatTxt -notmatch '(?m)^\s*layers:\s*\[[^\]]*\btis\b[^\]]*\]' -and $m1CatTxt -notmatch '(?m)^\s*tisKey:\s*' -and $m1CatTxt -match '(?m)^\s*legacyTisKey:\s*') 'tweaks-catalog.yaml retired target/layers/tisKey while keeping legacyTisKey (M3)'
+Assert-True ($pipelineTxt -notmatch 'Windsys_Setup\\tis') 'wim_engine pipeline does not inject Windsys_Setup\tis'
+Assert-True ($depPolTxt -notmatch 'tis\.exe' -and $depMainTxt -notmatch 'tis\.exe') 'windsys-deploy removed legacy tis.exe process guard (M3)'
+if ($cliExe) {
+    $tmpTisIni = Join-Path $env:TEMP "ws_tis_smoke_$PID.ini"
+    try {
+        [System.IO.File]::WriteAllText($tmpTisIni, "[Optimize/DeleteScheduledDefrag]`r`napply=1`r`n[IE/SetStartPageBlank]`r`napply=1`r`n[Shell/Explorer/DismPP_OpenExplorerShowThisPC]`r`napply=1`r`n", [System.Text.Encoding]::UTF8)
+        $tisRepRaw = & $cliExe --repo-root $RepoRoot import tis-ini --source $tmpTisIni --json
+        $tisRep = ($tisRepRaw | Select-Object -Last 1) | ConvertFrom-Json
+        $blkDefrag = @($tisRep.blocked | Where-Object { $_.tisKey -eq 'Optimize/DeleteScheduledDefrag' -and $_.category -eq 'unsafe' })
+        $blkIe = @($tisRep.blocked | Where-Object { $_.tisKey -eq 'IE/SetStartPageBlank' -and $_.category -eq 'obsolete' })
+        Assert-True ($blkDefrag.Count -eq 1 -and $blkIe.Count -eq 1 -and $tisRep.profilePatch.securityAndTweaks.openExplorerThisPC -eq $true) 'windsys-cli import tis-ini blocks unsafe/obsolete rules and maps safe keys'
+    } finally {
+        Remove-Item -LiteralPath $tmpTisIni -Force -ErrorAction SilentlyContinue
+    }
+}
 
 # 8. Rust CLI WTDR.Pack / script import integration tests
 Write-Host "`n[8] CLI WTDR.Pack & Script Import Integration Tests" -ForegroundColor Yellow
 if ($cliExe -and $7z) {
-    $impTmp = Join-Path $env:TEMP "ws_cli_imp_$PID"
+    $impTmp = Join-Path $RepoRoot "work\_ws_cli_imp_$PID"
+    $impWs = Join-Path $impTmp 'ws'
     $packId = "wfytestpack$PID"
     $cmdId = "wfytestcmd$PID"
     try {
         if (Test-Path -LiteralPath $impTmp) { Remove-Item -LiteralPath $impTmp -Recurse -Force }
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'catalog') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'assets\packs') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'assets\toolbox-custom') -Force | Out-Null
+        New-Item -ItemType Directory -Path (Join-Path $impWs 'profiles') -Force | Out-Null
+        Copy-Item -Path (Join-Path $RepoRoot 'catalog\*.yaml') -Destination (Join-Path $impWs 'catalog') -Force
+        $szDir8 = Join-Path $impWs 'tools\7zip'
+        New-Item -ItemType Directory -Path $szDir8 -Force | Out-Null
+        $szParent8 = Split-Path -Parent $7z
+        Copy-Item -LiteralPath $7z -Destination (Join-Path $szDir8 '7z.exe') -Force
+        $szDll8 = Join-Path $szParent8 '7z.dll'
+        if (Test-Path -LiteralPath $szDll8) { Copy-Item -LiteralPath $szDll8 -Destination (Join-Path $szDir8 '7z.dll') -Force }
+
         $stagePack = Join-Path $impTmp 'stage\@@Pack@@'
         New-Item -ItemType Directory -Path $stagePack -Force | Out-Null
         $gbk = [System.Text.Encoding]::GetEncoding(936)
@@ -507,30 +600,30 @@ if ($cliExe -and $7z) {
         & $7z a -t7z -mx=5 -y $samplePack '*' | Out-Null
         Pop-Location
 
-        $inspPackRaw = & $cliExe --repo-root $RepoRoot import inspect --source $samplePack --json
+        $inspPackRaw = & $cliExe --repo-root $impWs import inspect --source $samplePack --json
         $inspPack = ($inspPackRaw | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($inspPack.IsWtdrPack -eq $true -and $inspPack.SuggestedMode -eq 'import_wtdr_pack') 'CLI detects .Pack archive as WTDR.Pack'
 
-        & $cliExe --repo-root $RepoRoot import add --source $samplePack --mode import_wtdr_pack --name 'WfySmokePack' --id $packId --run-timing pack_default --json | Out-Null
-        Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack'))) 'CLI imports .Pack preserving extension'
+        & $cliExe --repo-root $impWs import add --source $samplePack --mode import_wtdr_pack --name 'WfySmokePack' --id $packId --run-timing pack_default --json | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath (Join-Path $impWs 'assets\packs\WfySmokeTest.Pack'))) 'CLI imports .Pack preserving extension'
 
-        & $cliExe --repo-root $RepoRoot import remove --id $packId --kind pack --json | Out-Null
-        Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack'))) 'CLI removes real .Pack filename from assets/packs'
+        & $cliExe --repo-root $impWs import remove --id $packId --kind pack --json | Out-Null
+        Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $impWs 'assets\packs\WfySmokeTest.Pack'))) 'CLI removes real .Pack filename from assets/packs'
 
         $sampleCmd = Join-Path $impTmp 'install.cmd'
         [System.IO.File]::WriteAllText($sampleCmd, "@echo off`r`necho TEST_MARKER`r`n", [System.Text.Encoding]::ASCII)
-        $inspCmdRaw = & $cliExe --repo-root $RepoRoot import inspect --source $sampleCmd --json
+        $inspCmdRaw = & $cliExe --repo-root $impWs import inspect --source $sampleCmd --json
         $inspCmd = ($inspCmdRaw | Select-Object -Last 1) | ConvertFrom-Json
         Assert-True ($inspCmd.Kind -eq 'script_cmd' -and $inspCmd.SuggestedMode -eq 'silent_install') 'CLI inspects .cmd script for WTDR.Pack wrapping'
 
-        $addCmdRaw = & $cliExe --repo-root $RepoRoot import add --source $sampleCmd --mode silent_install --name 'WfySmokeCmd' --id $cmdId --run-timing deploy --hide-window true --no-wait false --json
+        $addCmdRaw = & $cliExe --repo-root $impWs import add --source $sampleCmd --mode silent_install --name 'WfySmokeCmd' --id $cmdId --run-timing deploy --hide-window true --no-wait false --json
         $addCmd = ($addCmdRaw | Select-Object -Last 1) | ConvertFrom-Json
-        $cmdPackPath = Join-Path $RepoRoot "assets\packs\$($addCmd.File)"
+        $cmdPackPath = Join-Path $impWs "assets\packs\$($addCmd.File)"
         Assert-True (Test-Path -LiteralPath $cmdPackPath) 'CLI wraps install.cmd into custom WTDR.Pack'
         $cmdEntries = (& $7z l -ba $cmdPackPath) -join "`n"
         Assert-True ($cmdEntries -match '_wfy_run\.cmd' -and $cmdEntries -match 'install\.cmd') 'Custom script pack preserves install.cmd alongside _wfy_run.cmd'
 
-        & $cliExe --repo-root $RepoRoot import remove --id $cmdId --kind pack --json | Out-Null
+        & $cliExe --repo-root $impWs import remove --id $cmdId --kind pack --json | Out-Null
         Assert-True ($LASTEXITCODE -eq 0 -and -not (Test-Path -LiteralPath $cmdPackPath)) 'CLI removes custom script pack cleanly'
 
         $sampleVbs = Join-Path $impTmp 'blocked.vbs'
@@ -538,7 +631,7 @@ if ($cliExe -and $7z) {
         $prevEap = $ErrorActionPreference
         $ErrorActionPreference = 'Continue'
         try {
-            & $cliExe --repo-root $RepoRoot import inspect --source $sampleVbs --json 2>&1 | Out-Null
+            & $cliExe --repo-root $impWs import inspect --source $sampleVbs --json 2>&1 | Out-Null
             $vbsExit = $LASTEXITCODE
         } finally {
             $ErrorActionPreference = $prevEap
@@ -549,15 +642,7 @@ if ($cliExe -and $7z) {
         $ErrorActionPreference = 'Continue'
         try {
             if ((Get-Location).Path -like "$impTmp*") { Pop-Location -ErrorAction SilentlyContinue }
-            Remove-Item -LiteralPath (Join-Path $RepoRoot 'assets\packs\WfySmokeTest.Pack') -Force -ErrorAction SilentlyContinue
-            & $cliExe --repo-root $RepoRoot import remove --id $packId --kind pack --json 2>$null | Out-Null
-            & $cliExe --repo-root $RepoRoot import remove --id $cmdId --kind pack --json 2>$null | Out-Null
             Remove-Item -LiteralPath $impTmp -Recurse -Force -ErrorAction SilentlyContinue
-            $manifestPath = Join-Path $RepoRoot 'assets\packs\custom-packs-manifest.json'
-            if (Test-Path -LiteralPath $manifestPath) {
-                $mText = ([System.IO.File]::ReadAllText($manifestPath, [System.Text.Encoding]::UTF8)).Trim()
-                if ($mText -eq '[]') { Remove-Item -LiteralPath $manifestPath -Force -ErrorAction SilentlyContinue }
-            }
         } finally {
             $ErrorActionPreference = $prevEapFinally
         }
@@ -566,32 +651,62 @@ if ($cliExe -and $7z) {
 
 # 9. Rust unit test suites
 Write-Host "`n[9] Rust Workspace & Studio Unit Tests" -ForegroundColor Yellow
-$cargoCmd = Get-Command 'cargo.exe' -ErrorAction SilentlyContinue
-$cargoExe = if ($cargoCmd) { $cargoCmd.Source } else { '' }
-if ([string]::IsNullOrWhiteSpace($cargoExe)) {
-    $candCargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
-    if (Test-Path -LiteralPath $candCargo -PathType Leaf) { $cargoExe = $candCargo }
-}
-if (-not [string]::IsNullOrWhiteSpace($cargoExe)) {
-    $prevPath = $env:PATH
-    $prevEap = $ErrorActionPreference
-    $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\mingw64\bin;$env:LOCALAPPDATA\mingw64\bin;$env:PATH"
-    $ErrorActionPreference = 'Continue'
-    try {
-        Push-Location -LiteralPath $RepoRoot
-        & $cargoExe test --workspace --quiet 2>&1 | Out-Null
-        $wsOk = ($LASTEXITCODE -eq 0)
-        Pop-Location
-        Assert-True $wsOk 'cargo test --workspace passes'
+if ($SkipCargoTests) {
+    Write-Host '  [SKIP] Rust cargo unit tests skipped via -SkipCargoTests (verified in dedicated CI job)' -ForegroundColor DarkGray
+} else {
+    $cargoCmd = Get-Command 'cargo.exe' -ErrorAction SilentlyContinue
+    $cargoExe = if ($cargoCmd) { $cargoCmd.Source } else { '' }
+    if ([string]::IsNullOrWhiteSpace($cargoExe)) {
+        $candCargo = Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe'
+        if (Test-Path -LiteralPath $candCargo -PathType Leaf) { $cargoExe = $candCargo }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($cargoExe)) {
+        $prevPath = $env:PATH
+        $prevEap = $ErrorActionPreference
+        $env:PATH = "$env:USERPROFILE\.cargo\bin;$env:LOCALAPPDATA\Programs\mingw64\bin;$env:LOCALAPPDATA\mingw64\bin;$env:PATH"
+        $ErrorActionPreference = 'Continue'
+        try {
+            Push-Location -LiteralPath $RepoRoot
+            & $cargoExe test --workspace --quiet 2>&1 | Out-Null
+            $wsOk = ($LASTEXITCODE -eq 0)
+            Pop-Location
+            Assert-True $wsOk 'cargo test --workspace passes'
 
-        Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\src-tauri')
-        & $cargoExe test --lib --no-default-features --quiet 2>&1 | Out-Null
-        $stOk = ($LASTEXITCODE -eq 0)
-        Pop-Location
-        Assert-True $stOk 'Studio cargo test --lib --no-default-features passes'
-    } finally {
-        $ErrorActionPreference = $prevEap
-        $env:PATH = $prevPath
+            Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\src-tauri')
+            & $cargoExe test --lib --no-default-features --quiet 2>&1 | Out-Null
+            $stOk = ($LASTEXITCODE -eq 0)
+            Pop-Location
+            Assert-True $stOk 'Studio cargo test --lib --no-default-features passes'
+        } finally {
+            $ErrorActionPreference = $prevEap
+            $env:PATH = $prevPath
+        }
+    }
+}
+if ($SkipNodeTests) {
+    Write-Host '  [SKIP] Node TypeScript unit tests skipped via -SkipNodeTests (verified in dedicated CI job)' -ForegroundColor DarkGray
+} else {
+    $nodeCmd = Get-Command 'node.exe' -ErrorAction SilentlyContinue
+    $npmCmd = Get-Command 'npm.cmd' -ErrorAction SilentlyContinue
+    if ($nodeCmd -and $npmCmd) {
+        $nodeMajor = 0
+        try {
+            $nv = (& $nodeCmd.Source -v).Trim().TrimStart('v')
+            $nodeMajor = [int](($nv -split '\.')[0])
+        } catch { }
+        if ($nodeMajor -ge 22) {
+            $prevEapNode = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                Push-Location -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio')
+                & $npmCmd.Source test 2>&1 | Out-Null
+                $tsOk = ($LASTEXITCODE -eq 0)
+                Pop-Location
+                Assert-True $tsOk 'Studio npm test (Node 22 TypeScript unit tests) passes'
+            } finally {
+                $ErrorActionPreference = $prevEapNode
+            }
+        }
     }
 }
 

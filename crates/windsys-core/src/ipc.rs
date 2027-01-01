@@ -7,6 +7,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+pub fn generate_random_run_id(prefix: &str) -> String {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    let mut h1 = RandomState::new().build_hasher();
+    h1.write_u32(std::process::id());
+    let mut h2 = RandomState::new().build_hasher();
+    h2.write_u64(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0),
+    );
+    format!("{prefix}-{:016x}{:016x}", h1.finish(), h2.finish())
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(digest.len() * 2);
+    for b in digest {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum WorkerControl {
@@ -32,17 +59,27 @@ mod win_pipe {
     use std::io;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::Foundation::{
-        GetLastError, ERROR_BROKEN_PIPE, ERROR_HANDLE_EOF, ERROR_IO_PENDING,
-        ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+        CloseHandle, GetLastError, ERROR_BROKEN_PIPE, ERROR_HANDLE_EOF, ERROR_IO_PENDING,
+        ERROR_PIPE_CONNECTED, GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+        WAIT_TIMEOUT,
+    };
+    use windows_sys::Win32::Security::{
+        AddAccessAllowedAce, CreateWellKnownSid, GetLengthSid, GetTokenInformation, InitializeAcl,
+        InitializeSecurityDescriptor, SetSecurityDescriptorDacl, TokenUser,
+        WinBuiltinAdministratorsSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACL, ACL_REVISION,
+        SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SECURITY_MAX_SID_SIZE, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::{
         ReadFile, WriteFile, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED,
         PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND,
     };
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+        ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
+        PIPE_TYPE_BYTE, PIPE_WAIT,
     };
-    use windows_sys::Win32::System::Threading::{CreateEventW, ResetEvent, WaitForSingleObject};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, GetCurrentProcess, OpenProcessToken, ResetEvent, WaitForSingleObject,
+    };
     use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 
     fn create_manual_event() -> Result<OwnedHandle, String> {
@@ -55,18 +92,122 @@ mod win_pipe {
         Ok(unsafe { OwnedHandle::from_raw_handle(ev as _) })
     }
 
-    pub fn create_inbound_pipe(pipe_path: &str) -> Result<OwnedHandle, String> {
+    fn create_hardened_pipe(pipe_path: &str, open_mode: u32) -> Result<OwnedHandle, String> {
         let w = to_wide_null(pipe_path);
         let h = unsafe {
+            let mut token = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return Err(format!(
+                    "OpenProcessToken failed for pipe DACL (err {})",
+                    GetLastError()
+                ));
+            }
+            let mut token_len = 0u32;
+            let _ = GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut token_len);
+            let mut user_buf = vec![0u8; token_len.max(64) as usize];
+            let got_user = GetTokenInformation(
+                token,
+                TokenUser,
+                user_buf.as_mut_ptr().cast(),
+                user_buf.len() as u32,
+                &mut token_len,
+            );
+            CloseHandle(token);
+            if got_user == 0 {
+                return Err(format!(
+                    "GetTokenInformation(TokenUser) failed (err {})",
+                    GetLastError()
+                ));
+            }
+            let owner_sid = (*(user_buf.as_ptr().cast::<TOKEN_USER>())).User.Sid;
+
+            let mut admin_sid = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
+            let mut admin_len = admin_sid.len() as u32;
+            if CreateWellKnownSid(
+                WinBuiltinAdministratorsSid,
+                std::ptr::null_mut(),
+                admin_sid.as_mut_ptr().cast(),
+                &mut admin_len,
+            ) == 0
+            {
+                return Err(format!(
+                    "CreateWellKnownSid(Administrators) failed (err {})",
+                    GetLastError()
+                ));
+            }
+
+            let mut system_sid = vec![0u8; SECURITY_MAX_SID_SIZE as usize];
+            let mut system_len = system_sid.len() as u32;
+            if CreateWellKnownSid(
+                WinLocalSystemSid,
+                std::ptr::null_mut(),
+                system_sid.as_mut_ptr().cast(),
+                &mut system_len,
+            ) == 0
+            {
+                return Err(format!(
+                    "CreateWellKnownSid(SYSTEM) failed (err {})",
+                    GetLastError()
+                ));
+            }
+
+            let ace_overhead =
+                std::mem::size_of::<ACCESS_ALLOWED_ACE>() - std::mem::size_of::<u32>();
+            let raw_acl_size = std::mem::size_of::<ACL>()
+                + 3 * ace_overhead
+                + GetLengthSid(owner_sid) as usize
+                + GetLengthSid(admin_sid.as_mut_ptr().cast()) as usize
+                + GetLengthSid(system_sid.as_mut_ptr().cast()) as usize;
+            let acl_size = (raw_acl_size + 3) & !3;
+            let mut acl_buf = vec![0u8; acl_size];
+            let acl_ptr = acl_buf.as_mut_ptr().cast::<ACL>();
+            if InitializeAcl(acl_ptr, acl_size as u32, ACL_REVISION) == 0 {
+                return Err(format!("InitializeAcl failed (err {})", GetLastError()));
+            }
+            let access = GENERIC_READ | GENERIC_WRITE;
+            for sid in [
+                owner_sid,
+                admin_sid.as_mut_ptr().cast(),
+                system_sid.as_mut_ptr().cast(),
+            ] {
+                if AddAccessAllowedAce(acl_ptr, ACL_REVISION, access, sid) == 0 {
+                    return Err(format!(
+                        "AddAccessAllowedAce failed (err {})",
+                        GetLastError()
+                    ));
+                }
+            }
+
+            let mut sd_buf = vec![0u8; std::mem::size_of::<SECURITY_DESCRIPTOR>().max(64)];
+            let sd_ptr = sd_buf.as_mut_ptr().cast::<SECURITY_DESCRIPTOR>();
+            if InitializeSecurityDescriptor(sd_ptr.cast(), 1) == 0 {
+                return Err(format!(
+                    "InitializeSecurityDescriptor failed (err {})",
+                    GetLastError()
+                ));
+            }
+            if SetSecurityDescriptorDacl(sd_ptr.cast(), 1, acl_ptr, 0) == 0 {
+                return Err(format!(
+                    "SetSecurityDescriptorDacl failed (err {})",
+                    GetLastError()
+                ));
+            }
+
+            let sa = SECURITY_ATTRIBUTES {
+                nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+                lpSecurityDescriptor: sd_ptr.cast(),
+                bInheritHandle: 0,
+            };
+
             CreateNamedPipeW(
                 w.as_ptr(),
-                PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+                open_mode | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                 1,
                 65536,
                 65536,
                 0,
-                std::ptr::null(),
+                &sa,
             )
         };
         if h == INVALID_HANDLE_VALUE || h.is_null() {
@@ -78,27 +219,12 @@ mod win_pipe {
         Ok(unsafe { OwnedHandle::from_raw_handle(h as _) })
     }
 
+    pub fn create_inbound_pipe(pipe_path: &str) -> Result<OwnedHandle, String> {
+        create_hardened_pipe(pipe_path, PIPE_ACCESS_INBOUND)
+    }
+
     pub fn create_outbound_pipe(pipe_path: &str) -> Result<OwnedHandle, String> {
-        let w = to_wide_null(pipe_path);
-        let h = unsafe {
-            CreateNamedPipeW(
-                w.as_ptr(),
-                PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
-                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
-                1,
-                65536,
-                65536,
-                0,
-                std::ptr::null(),
-            )
-        };
-        if h == INVALID_HANDLE_VALUE || h.is_null() {
-            let err = unsafe { GetLastError() };
-            return Err(format!(
-                "CreateNamedPipeW failed for {pipe_path} (err {err})"
-            ));
-        }
-        Ok(unsafe { OwnedHandle::from_raw_handle(h as _) })
+        create_hardened_pipe(pipe_path, PIPE_ACCESS_OUTBOUND)
     }
 
     pub fn wait_for_client_timeout(
@@ -269,7 +395,6 @@ pub struct PipeServer {
     ev_pipe: Option<std::os::windows::io::OwnedHandle>,
     ctl_pipe_init: Option<std::os::windows::io::OwnedHandle>,
     ctl_pipe_connected: Arc<Mutex<Option<std::os::windows::io::OwnedHandle>>>,
-    base_name: String,
     closed: Arc<AtomicBool>,
     pending_cancel: Arc<AtomicBool>,
     abort_waiting: Arc<AtomicBool>,
@@ -288,15 +413,10 @@ impl PipeServer {
             ev_pipe: Some(ev_pipe),
             ctl_pipe_init: Some(ctl_pipe_init),
             ctl_pipe_connected: Arc::new(Mutex::new(None)),
-            base_name: base_name.to_string(),
             closed: Arc::new(AtomicBool::new(false)),
             pending_cancel: Arc::new(AtomicBool::new(false)),
             abort_waiting: Arc::new(AtomicBool::new(false)),
         })
-    }
-
-    pub fn base_name(&self) -> &str {
-        &self.base_name
     }
 
     pub fn cancel_sender(&self) -> PipeCancelSender {
@@ -382,9 +502,8 @@ pub struct PipeCancelSender {
 
 #[cfg(windows)]
 impl PipeCancelSender {
-    pub fn abort_waiting(&self) {
-        self.pending_cancel.store(true, Ordering::Release);
-        self.abort_waiting.store(true, Ordering::Release);
+    pub fn was_cancel_requested(&self) -> bool {
+        self.pending_cancel.load(Ordering::Acquire)
     }
 
     pub fn send_cancel(&self) -> Result<bool, String> {
@@ -420,7 +539,17 @@ impl WorkerPipeClient {
         let mut last_ev_err = String::new();
         let mut ev_file = None;
         for attempt in 1..=10 {
-            match std::fs::OpenOptions::new().write(true).open(&ev_path) {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::{
+                    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+                };
+                opts.security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION);
+            }
+            match opts.open(&ev_path) {
                 Ok(f) => {
                     ev_file = Some(f);
                     break;
@@ -439,7 +568,17 @@ impl WorkerPipeClient {
         let mut last_ctl_err = String::new();
         let mut ctl_file = None;
         for attempt in 1..=10 {
-            match std::fs::OpenOptions::new().read(true).open(&ctl_path) {
+            let mut opts = std::fs::OpenOptions::new();
+            opts.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::{
+                    SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+                };
+                opts.security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION);
+            }
+            match opts.open(&ctl_path) {
                 Ok(f) => {
                     ctl_file = Some(f);
                     break;
@@ -611,5 +750,32 @@ mod tests {
         let _server = PipeServer::bind(&base).unwrap();
         let dup = PipeServer::bind(&base);
         assert!(dup.is_err(), "FILE_FLAG_FIRST_PIPE_INSTANCE must block duplicate pipe creation");
+    }
+
+    #[test]
+    fn control_pipe_eof_without_cancel_leaves_cancel_flag_false() {
+        let base = format!("windsys-ipc-test-{}-eof", std::process::id());
+        let server = PipeServer::bind(&base).unwrap();
+        let worker_cancel = Arc::new(AtomicBool::new(false));
+        let wc_clone = Arc::clone(&worker_cancel);
+        let base_c = base.clone();
+
+        let client_thread = std::thread::spawn(move || {
+            let client = WorkerPipeClient::connect(&base_c, wc_clone.clone()).unwrap();
+            client.send(&BuildEvent::Done {
+                code: 0,
+                ok: true,
+                outputs: Vec::new(),
+                error: None,
+            });
+            // Keep worker alive briefly after server closes ctl_pipe (EOF)
+            std::thread::sleep(Duration::from_millis(120));
+            wc_clone.load(Ordering::Relaxed)
+        });
+
+        server.accept_and_read(|_| {}).unwrap();
+
+        let cancelled = client_thread.join().unwrap();
+        assert!(!cancelled, "EOF on control pipe must NOT cancel the build");
     }
 }

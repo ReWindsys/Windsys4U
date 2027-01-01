@@ -82,8 +82,11 @@ pub struct TaskDoneEvent {
     pub cancelled: bool,
 }
 
-pub fn ps_quote(val: &str) -> String {
-    format!("'{}'", val.replace('\'', "''"))
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskUpdateEvent {
+    pub task_id: String,
+    pub event: windsys_core::pack_manager::UpdateEvent,
 }
 
 pub fn reveal_path_in_explorer(raw_path: &str) -> Result<(), String> {
@@ -109,27 +112,64 @@ pub fn send_windows_toast(title: &str, body: &str) {
     let t = title.to_string();
     let b = body.to_string();
     std::thread::spawn(move || {
-        let script = format!(
-            "$t = {}; $b = {}; \
-             try {{ \
-               [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
-               [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; \
-               $escT = [System.Security.SecurityElement]::Escape($t); \
-               $escB = [System.Security.SecurityElement]::Escape($b); \
-               $xml = New-Object Windows.Data.Xml.Dom.XmlDocument; \
-               $xml.LoadXml(\"<toast><visual><binding template='ToastGeneric'><text>$escT</text><text>$escB</text></binding></visual></toast>\"); \
-               $toast = New-Object Windows.UI.Notifications.ToastNotification $xml; \
-               $appId = '{{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
-               [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast); \
-             }} catch {{ }}",
-            ps_quote(&t),
-            ps_quote(&b)
+        let script = concat!(
+            "$t = [string]$env:WS_TOAST_TITLE; $b = [string]$env:WS_TOAST_BODY; ",
+            "try { ",
+            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; ",
+            "[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null; ",
+            "$escT = [System.Security.SecurityElement]::Escape($t); ",
+            "$escB = [System.Security.SecurityElement]::Escape($b); ",
+            "$xml = New-Object Windows.Data.Xml.Dom.XmlDocument; ",
+            "$xml.LoadXml(\"<toast><visual><binding template='ToastGeneric'><text>$escT</text><text>$escB</text></binding></visual></toast>\"); ",
+            "$toast = New-Object Windows.UI.Notifications.ToastNotification $xml; ",
+            "$appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; ",
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast); ",
+            "} catch { }"
         );
-        let _ = Command::new("powershell.exe")
+        let _ = Command::new(windsys_core::tools::system32_powershell())
             .creation_flags(CREATE_NO_WINDOW)
-            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .env("WS_TOAST_TITLE", &t)
+            .env("WS_TOAST_BODY", &b)
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .status();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_registry_insert_cancel_remove_and_missing() {
+        let reg = TaskRegistry::new();
+        assert_eq!(reg.cancel("missing").unwrap(), false);
+
+        let flag = Arc::new(AtomicBool::new(false));
+        reg.insert("t1".into(), TaskCancelHandle::AtomicToken(Arc::clone(&flag)));
+        assert_eq!(reg.cancel("t1").unwrap(), true);
+        assert!(flag.load(Ordering::Acquire));
+
+        reg.remove("t1");
+        assert_eq!(reg.cancel("t1").unwrap(), false);
+    }
+
+    #[test]
+    fn task_update_event_serializes_camel_case_envelope() {
+        let ev = TaskUpdateEvent {
+            task_id: "update_packs-1".into(),
+            event: windsys_core::pack_manager::UpdateEvent::UpdateOk {
+                kind: "pack".into(),
+                id: "7zip".into(),
+                detail: "7Zip-2606_X64_Pack.7z".into(),
+            },
+        };
+        let v = serde_json::to_value(&ev).unwrap();
+        assert_eq!(v["taskId"], "update_packs-1");
+        assert_eq!(v["event"]["type"], "update_ok");
+        assert_eq!(v["event"]["kind"], "pack");
+        assert_eq!(v["event"]["id"], "7zip");
+        assert_eq!(v["event"]["detail"], "7Zip-2606_X64_Pack.7z");
+    }
 }

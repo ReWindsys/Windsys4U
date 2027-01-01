@@ -35,6 +35,7 @@ tools:
   category: system
   enabled: true
   sourceType: esd_legacy
+  coreTracked: true
   legacyRelPath: DriveLetterNote.exe
   targetSubDir: ''
   targetExe: DriveLetterNote.exe
@@ -45,6 +46,7 @@ tools:
   category: network
   enabled: true
   sourceType: esd_legacy
+  coreTracked: true
   legacyRelPath: DnsClear.bat
   targetSubDir: ''
   targetExe: DnsClear.bat

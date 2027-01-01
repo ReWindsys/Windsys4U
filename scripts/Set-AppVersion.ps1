@@ -25,6 +25,10 @@ $JsonTargets = @(
     'apps\windsys-studio\package.json'
 )
 $LockTarget = 'apps\windsys-studio\package-lock.json'
+$CargoLockTargets = @(
+    @{ Path = 'Cargo.lock'; Packages = @('windsys-core', 'windsys-cli') },
+    @{ Path = 'apps\windsys-studio\src-tauri\Cargo.lock'; Packages = @('windsys-core', 'windsys-studio') }
+)
 
 function Get-TomlPackageVersion {
     param([Parameter(Mandatory)][string]$Path)
@@ -113,6 +117,67 @@ function Set-LockfileVersions {
     [System.IO.File]::WriteAllText($Path, $next, $Utf8NoBom)
 }
 
+function Get-CargoLockLocalVersions {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string[]]$Packages
+    )
+    $text = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    $blocks = $text -split '(?m)(?=^\[\[package\]\]\s*$)'
+    $result = @{}
+    foreach ($blk in $blocks) {
+        if ($blk -notmatch '(?m)^\[\[package\]\]\s*$') { continue }
+        # Skip registry/git dependencies; only check local workspace/path crates without source = ...
+        if ($blk -match '(?m)^source\s*=') { continue }
+        if ($blk -match '(?m)^name\s*=\s*"([^"]+)"') {
+            $pkgName = $Matches[1]
+            if ($Packages -contains $pkgName -and $blk -match '(?m)^version\s*=\s*"([^"]+)"') {
+                $result[$pkgName] = $Matches[1]
+            }
+        }
+    }
+    foreach ($p in $Packages) {
+        if (-not $result.ContainsKey($p)) {
+            throw "Could not find local [[package]] entry '$p' in $Path"
+        }
+    }
+    return $result
+}
+
+function Set-CargoLockLocalVersions {
+    param(
+        [Parameter(Mandatory)][string]$Path,
+        [Parameter(Mandatory)][string[]]$Packages,
+        [Parameter(Mandatory)][string]$NewVersion
+    )
+    $text = [System.IO.File]::ReadAllText($Path, [System.Text.Encoding]::UTF8)
+    $newline = if ($text.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $blocks = $text -split '(?m)(?=^\[\[package\]\]\s*$)'
+    $updatedCount = 0
+    for ($i = 0; $i -lt $blocks.Count; $i++) {
+        $blk = $blocks[$i]
+        if ($blk -notmatch '(?m)^\[\[package\]\]\s*$') { continue }
+        if ($blk -match '(?m)^source\s*=') { continue }
+        if ($blk -match '(?m)^name\s*=\s*"([^"]+)"') {
+            $pkgName = $Matches[1]
+            if ($Packages -contains $pkgName) {
+                $reVer = New-Object System.Text.RegularExpressions.Regex('(?m)^(version\s*=\s*")([^"]+)(")')
+                if (-not $reVer.IsMatch($blk)) {
+                    throw "Could not update version for local [[package]] '$pkgName' in $Path"
+                }
+                $blocks[$i] = $reVer.Replace($blk, ('${1}' + $NewVersion + '${3}'), 1)
+                $updatedCount++
+            }
+        }
+    }
+    if ($updatedCount -ne $Packages.Count) {
+        throw "Expected to update $($Packages.Count) local packages in $Path, updated $updatedCount"
+    }
+    $joined = $blocks -join ''
+    $joined = ($joined -replace "`r`n", "`n") -replace "`n", $newline
+    [System.IO.File]::WriteAllText($Path, $joined, $Utf8NoBom)
+}
+
 if (-not [string]::IsNullOrWhiteSpace($Version)) {
     $clean = $Version.Trim()
     if ($clean -notmatch $SemVerRegex) {
@@ -121,6 +186,9 @@ if (-not [string]::IsNullOrWhiteSpace($Version)) {
     foreach ($rel in $TomlTargets) { Set-TomlPackageVersion -Path (Join-Path $RepoRoot $rel) -NewVersion $clean }
     foreach ($rel in $JsonTargets) { Set-TopJsonVersion -Path (Join-Path $RepoRoot $rel) -NewVersion $clean }
     Set-LockfileVersions -Path (Join-Path $RepoRoot $LockTarget) -NewVersion $clean
+    foreach ($cl in $CargoLockTargets) {
+        Set-CargoLockLocalVersions -Path (Join-Path $RepoRoot $cl.Path) -Packages $cl.Packages -NewVersion $clean
+    }
 }
 
 $found = New-Object System.Collections.Generic.List[object]
@@ -133,6 +201,12 @@ foreach ($rel in $JsonTargets) {
 $lockVers = Get-LockfileVersions -Path (Join-Path $RepoRoot $LockTarget)
 $found.Add([pscustomobject]@{ File = "$LockTarget (root)"; Version = $lockVers[0] })
 $found.Add([pscustomobject]@{ File = "$LockTarget (packages[''])"; Version = $lockVers[1] })
+foreach ($cl in $CargoLockTargets) {
+    $clVers = Get-CargoLockLocalVersions -Path (Join-Path $RepoRoot $cl.Path) -Packages $cl.Packages
+    foreach ($pkg in $cl.Packages) {
+        $found.Add([pscustomobject]@{ File = "$($cl.Path) ($pkg)"; Version = $clVers[$pkg] })
+    }
+}
 
 $unique = @($found | Select-Object -ExpandProperty Version -Unique)
 if ($unique.Count -ne 1 -or $unique[0] -notmatch $SemVerRegex) {
@@ -140,6 +214,7 @@ if ($unique.Count -ne 1 -or $unique[0] -notmatch $SemVerRegex) {
     foreach ($item in $found) {
         Write-Host ("  {0}: {1}" -f $item.File, $item.Version) -ForegroundColor Red
     }
+    Write-Host 'Hint: Run .\scripts\Set-AppVersion.ps1 -Version <X.Y.Z> (or refresh Cargo.lock via cargo metadata --no-deps).' -ForegroundColor Yellow
     exit 1
 }
 

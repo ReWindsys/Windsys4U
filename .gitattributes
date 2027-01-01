@@ -1,0 +1,30 @@
+# Default: normalize text files to LF across Windows/Linux/macOS contributors & CI runners
+* text=auto eol=lf
+
+# Windows batch & command scripts require CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary artifacts & UTF-16 LE Windows files (never normalize line endings)
+*.exe binary
+*.dll binary
+*.sys binary
+*.cat binary
+*.7z binary
+*.zip binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.webp binary
+*.reg binary
+*.inf binary
+*.esd binary
+*.wim binary
+*.swm binary
+*.iso binary
+*.vhd binary
+*.vhdx binary
+*.vmdk binary
+*.vdi binary
+*.qcow2 binary

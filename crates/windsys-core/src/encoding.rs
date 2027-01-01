@@ -5,6 +5,73 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub fn sanitize_ini_value(raw: &str) -> String {
+    raw.chars()
+        .filter_map(|c| match c {
+            '\0' => None,
+            '\r' | '\n' => Some(' '),
+            other => Some(other),
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+pub fn sanitize_wtdr_task_field(raw: &str) -> String {
+    raw.chars()
+        .filter_map(|c| match c {
+            '\0' | '|' => None,
+            '\r' | '\n' => Some(' '),
+            other => Some(other),
+        })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+pub fn sanitize_safe_filename(raw: &str) -> Result<String, String> {
+    let s = raw.trim();
+    if s.is_empty() || s == "." || s == ".." || s.ends_with('.') {
+        return Err(format!("非法文件名: '{raw}'"));
+    }
+    if s.chars()
+        .any(|c| c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err(format!("文件名包含非法字符: '{raw}'"));
+    }
+    Ok(s.to_string())
+}
+
+pub fn sanitize_safe_rel_path(raw: &str) -> Result<String, String> {
+    let norm = raw.trim().replace('/', "\\");
+    if norm.is_empty() {
+        return Err("相对路径不能为空".into());
+    }
+    if norm
+        .chars()
+        .any(|c| c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+    {
+        return Err(format!("相对路径包含非法字符: '{raw}'"));
+    }
+    if norm.starts_with('\\') {
+        return Err(format!("相对路径不能为绝对路径: '{raw}'"));
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in norm.split('\\') {
+        if seg.is_empty() || seg == "." {
+            continue;
+        }
+        if seg == ".." {
+            return Err(format!("相对路径不允许包含 '..': '{raw}'"));
+        }
+        parts.push(seg);
+    }
+    if parts.is_empty() {
+        return Err(format!("非法相对路径: '{raw}'"));
+    }
+    Ok(parts.join("\\"))
+}
+
 pub fn strip_win_verbatim_prefix(path: &Path) -> String {
     let s = path.to_string_lossy().to_string();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
@@ -39,12 +106,8 @@ pub fn resolve_normalized_dir_path(raw: &str, base_dir: Option<&Path>) -> String
     let resolved = if !has_root {
         if let Some(base) = base_dir {
             let mut rel = clean;
-            loop {
-                if let Some(r) = rel.strip_prefix(r".\").or_else(|| rel.strip_prefix("./")) {
-                    rel = r;
-                } else {
-                    break;
-                }
+            while let Some(r) = rel.strip_prefix(r".\").or_else(|| rel.strip_prefix("./")) {
+                rel = r;
             }
             let rel = rel.trim_start_matches(['\\', '/']);
             let joined = if rel.is_empty() || rel == "." {
@@ -214,15 +277,15 @@ pub fn decode_text_auto(bytes: &[u8]) -> String {
     }
     if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
         let mut units = Vec::with_capacity((bytes.len() - 2) / 2);
-        for chunk in bytes[2..].chunks_exact(2) {
-            units.push(u16::from_le_bytes([chunk[0], chunk[1]]));
+        for chunk in bytes[2..].as_chunks::<2>().0 {
+            units.push(u16::from_le_bytes(*chunk));
         }
         return String::from_utf16_lossy(&units);
     }
     if bytes.len() >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF {
         let mut units = Vec::with_capacity((bytes.len() - 2) / 2);
-        for chunk in bytes[2..].chunks_exact(2) {
-            units.push(u16::from_be_bytes([chunk[0], chunk[1]]));
+        for chunk in bytes[2..].as_chunks::<2>().0 {
+            units.push(u16::from_be_bytes(*chunk));
         }
         return String::from_utf16_lossy(&units);
     }
@@ -499,5 +562,23 @@ mod tests {
         assert!(!unmap_ok);
         let (_, unmap_emoji) = encode_gbk_checked("测试 🚀 Emoji");
         assert!(unmap_emoji);
+    }
+
+    #[test]
+    fn sanitizes_ini_task_filename_and_rel_paths() {
+        assert_eq!(sanitize_ini_value("a\r\nb\0c"), "a  bc");
+        assert!(!sanitize_ini_value("Foo\r\nAdminUser=1\0").contains(['\r', '\n', '\0']));
+        assert_eq!(sanitize_wtdr_task_field("arg|1\r\n\0"), "arg1");
+        assert_eq!(sanitize_safe_filename("Win11_Pro-26H2.iso").unwrap(), "Win11_Pro-26H2.iso");
+        assert!(sanitize_safe_filename("").is_err());
+        assert!(sanitize_safe_filename("..").is_err());
+        assert!(sanitize_safe_filename("a/b.exe").is_err());
+        assert!(sanitize_safe_filename("a\\b.exe").is_err());
+        assert!(sanitize_safe_filename("C:evil.exe").is_err());
+        assert_eq!(sanitize_safe_rel_path("Custom/my_tool/app.exe").unwrap(), r"Custom\my_tool\app.exe");
+        assert!(sanitize_safe_rel_path(r"..\secret").is_err());
+        assert!(sanitize_safe_rel_path(r"a\..\b").is_err());
+        assert!(sanitize_safe_rel_path(r"C:\Windows\System32").is_err());
+        assert!(sanitize_safe_rel_path(r"\\server\share").is_err());
     }
 }

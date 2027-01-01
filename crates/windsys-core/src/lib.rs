@@ -9,6 +9,7 @@ pub mod profiles;
 pub mod progress;
 pub mod proxy;
 pub mod scanner;
+pub mod schema;
 pub mod template;
 pub mod toolbox_builder;
 pub mod tools;

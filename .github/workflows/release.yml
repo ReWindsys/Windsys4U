@@ -4,13 +4,28 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Build, test, and package artifacts without publishing a GitHub Release'
+        type: boolean
+        default: true
+      tag_override:
+        description: 'Optional label for dry-run zip naming (e.g. v26.12.5-rc1)'
+        type: string
+        default: ''
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       # MSVC static CRT (+crt-static, also configured in .cargo/config.toml) + WebView2LoaderStatic.lib
       # eliminates both VCRUNTIME140.dll and WebView2Loader.dll dependencies for OOBE/portable execution.
@@ -20,9 +35,50 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            apps/wshub/package-lock.json
+            apps/windsys-studio/package-lock.json
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            apps/wshub/src-tauri -> target
+            apps/windsys-studio/src-tauri -> target
 
-      - name: Verify Studio & CLI SemVer consistency
+      - name: Validate release mode and immutable CalVer tag format
+        shell: pwsh
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG_OVERRIDE: ${{ inputs.tag_override }}
+        run: |
+          $isDryRun = ($env:EVENT_NAME -eq 'workflow_dispatch' -and $env:INPUT_DRY_RUN -ne 'false')
+          if ($isDryRun) {
+              $shortSha = (git rev-parse --short HEAD).Trim()
+              $tag = if (-not [string]::IsNullOrWhiteSpace($env:INPUT_TAG_OVERRIDE)) {
+                  $env:INPUT_TAG_OVERRIDE.Trim()
+              } else {
+                  "v-dryrun-$shortSha"
+              }
+              if ($tag -notmatch '^[A-Za-z0-9._-]+$') {
+                  throw "Invalid dry-run tag_override '$tag'. Use only letters, digits, '.', '_', or '-'."
+              }
+          } else {
+              $tag = $env:REF_NAME
+              if ($tag -notmatch '^v\d{2}\.\d{1,2}\.\d+(\.\d+)?$') {
+                  throw "Invalid immutable CalVer tag '$tag'. Expected vYY.MM.N or hotfix vYY.MM.N.P (e.g. v26.12.5 or v26.12.4.1)."
+              }
+          }
+          "IS_DRY_RUN=$($isDryRun.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Release mode: dry_run=$isDryRun, tag=$tag"
+
+      - name: Verify Studio, CLI, Core & Cargo.lock SemVer consistency
         shell: pwsh
         run: |
           $appVer = (& .\scripts\Set-AppVersion.ps1 -Check | Select-Object -Last 1).Trim()
@@ -30,32 +86,62 @@ jobs:
               throw "SemVer consistency check failed."
           }
           "APP_VER=$appVer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Verified Studio & CLI SemVer: v$appVer"
+          Write-Host "Verified Studio, CLI, Core & Cargo.lock SemVer: v$appVer"
 
-      - name: Build windsys-cli (Rust Core)
-        run: cargo build --release -p windsys-cli
-
-      - name: Build WindsysTakeover (Win32 deploy guard)
+      - name: Lint, test & build windsys-cli and WindsysTakeover
         shell: pwsh
         run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release -p windsys-cli
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo build --release -p windsys-deploy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path runtime/wtdr -Force | Out-Null
           Copy-Item target/release/windsys-takeover.exe runtime/wtdr/WindsysTakeover.exe -Force
 
       - name: Bundle portable wimlib for out-of-the-box release
         shell: pwsh
-        run: .\target\release\windsys-cli.exe update --target tools --only wimlib
-
-      - name: Build WSHub (Tauri v2)
-        working-directory: apps/wshub
         run: |
-          npm ci
-          npm run build
-          npx tauri build --no-bundle
+          .\target\release\windsys-cli.exe update --target tools --only wimlib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $wimlibExe = 'tools\wimlib\wimlib-imagex.exe'
+          if (-not (Test-Path -LiteralPath $wimlibExe)) {
+              throw "Expected bundled wimlib binary missing: $wimlibExe"
+          }
+          $wimlibVer = (& $wimlibExe --version | Select-Object -First 1)
+          if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($wimlibVer)) {
+              throw "wimlib --version verification failed."
+          }
+          $wimlibHash = (Get-FileHash -LiteralPath $wimlibExe -Algorithm SHA256).Hash
+          Write-Host "Bundled wimlib verified: $wimlibVer (SHA256=$wimlibHash)"
 
-      - name: Copy WSHub.exe (and WebView2Loader.dll if GNU build) to runtime/wshub
+      - name: Lint, test & build WSHub (Tauri v2)
         shell: pwsh
         run: |
+          Push-Location apps/wshub/src-tauri
+          try {
+              cargo clippy --lib --no-default-features -- -D warnings
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              cargo test --lib --no-default-features
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+              Pop-Location
+          }
+          Push-Location apps/wshub
+          try {
+              npm ci
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npm run build
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npx tauri build --no-bundle
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+              Pop-Location
+          }
+          New-Item -ItemType Directory -Path runtime/wshub -Force | Out-Null
           Copy-Item apps/wshub/src-tauri/target/release/wshub.exe runtime/wshub/WSHub.exe -Force
           if (Test-Path -LiteralPath 'apps/wshub/src-tauri/target/release/WebView2Loader.dll') {
               Copy-Item apps/wshub/src-tauri/target/release/WebView2Loader.dll runtime/wshub/WebView2Loader.dll -Force
@@ -64,16 +150,50 @@ jobs:
               Remove-Item -LiteralPath 'runtime/wshub/WebView2Loader.dll' -Force
           }
 
-      - name: Build Windsys Studio (Tauri v2)
-        working-directory: apps/windsys-studio
-        run: |
-          npm ci
-          npm run build
-          npx tauri build --no-bundle
-
-      - name: Assemble out-of-the-box portable release package
+      - name: Lint, test & build Windsys Studio (Tauri v2)
         shell: pwsh
         run: |
+          Push-Location apps/windsys-studio/src-tauri
+          try {
+              cargo clippy --lib --no-default-features -- -D warnings
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              cargo test --lib --no-default-features
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+              Pop-Location
+          }
+          Push-Location apps/windsys-studio
+          try {
+              npm ci
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npm test
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npm run build
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              npx tauri build --no-bundle
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+              Pop-Location
+          }
+
+      - name: Pre-release dual-engine workflow gate (tests freshly built CLI, Takeover & WSHub)
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1 -SkipCargoTests -SkipNodeTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1 -SkipCargoTests -SkipNodeTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Assemble core zip, reuse WindsysTools+.zip & generate checksums/notes
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = $env:RELEASE_TAG
+          $appVer = $env:APP_VER
+          $isDryRun = ($env:IS_DRY_RUN -eq 'true')
+          $repo = '${{ github.repository }}'
+
           $stage = Join-Path $PWD 'release_stage\Windsys-For-You'
           if (Test-Path -LiteralPath 'release_stage') { Remove-Item -Recurse -Force 'release_stage' }
           New-Item -ItemType Directory -Path $stage -Force | Out-Null
@@ -88,7 +208,7 @@ jobs:
               Copy-Item $f (Join-Path $stage $f) -Force
           }
 
-          # Core workflow directories (includes runtime/wshub/WSHub.exe)
+          # Core workflow directories (includes freshly built runtime/wshub/WSHub.exe & runtime/wtdr/WindsysTakeover.exe)
           foreach ($d in @('catalog', 'deploy', 'runtime')) {
               Copy-Item $d (Join-Path $stage $d) -Recurse -Force
           }
@@ -117,54 +237,117 @@ jobs:
           # Strip developer-only AGENTS.md files from end-user release package
           Get-ChildItem -LiteralPath $stage -Recurse -Filter 'AGENTS.md' -File | Remove-Item -Force
 
-          $zipName = "Windsys-For-You-${{ github.ref_name }}-win-x64.zip"
-          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipName -Force
+          $zipName = "Windsys-For-You-$tag-win-x64.zip"
+          $zipPath = Join-Path $PWD $zipName
+          if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
+          $sevenZip = Get-Command '7z.exe' -ErrorAction SilentlyContinue
+          if ($sevenZip) {
+              Push-Location -LiteralPath $stage
+              try {
+                  & $sevenZip.Source a -tzip -mcu=on -mx=5 -mmt=on $zipPath '*'
+                  if ($LASTEXITCODE -ne 0) { throw "7z packaging failed (exit $LASTEXITCODE)" }
+              } finally {
+                  Pop-Location
+              }
+          } else {
+              Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -Force
+          }
+
           $zipInfo = Get-Item -LiteralPath $zipName
+          $zipSizeMb = "{0:N2} MB" -f ($zipInfo.Length / 1MB)
           $zipHash = (Get-FileHash -LiteralPath $zipName -Algorithm SHA256).Hash
-          Write-Host ("Packaged {0} ({1:N2} MB, {2} bytes)" -f $zipName, ($zipInfo.Length / 1MB), $zipInfo.Length)
-          Write-Host "SHA256=$zipHash"
+          Write-Host "Packaged $zipName ($zipSizeMb, $($zipInfo.Length) bytes, SHA256=$zipHash)"
+
+          $sumLines = New-Object System.Collections.Generic.List[string]
+          $sumLines.Add("$zipHash  $zipName")
+          $tableRows = New-Object System.Collections.Generic.List[string]
+          $tableRows.Add("| $zipName | $zipSizeMb | ``$zipHash`` |")
+
+          $hasToolsPlus = $false
+          if (-not $isDryRun) {
+              $releases = (gh api "repos/$repo/releases") | ConvertFrom-Json
+              $prevUrl = $null
+              foreach ($rel in @($releases)) {
+                  if ($rel.tag_name -eq $tag) { continue }
+                  $hit = @($rel.assets) | Where-Object { $_.name -eq 'WindsysToolsPlus.zip' } | Select-Object -First 1
+                  if ($hit) {
+                      $prevUrl = $hit.browser_download_url
+                      break
+                  }
+              }
+              if (-not [string]::IsNullOrWhiteSpace($prevUrl)) {
+                  Write-Host "Reusing WindsysTools+.zip from previous release: $prevUrl"
+                  curl.exe -fsSL --retry 3 -o 'WindsysToolsPlus.zip' $prevUrl
+                  if ($LASTEXITCODE -ne 0) { throw "Failed downloading WindsysToolsPlus.zip (exit $LASTEXITCODE)" }
+                  $tpInfo = Get-Item -LiteralPath 'WindsysToolsPlus.zip'
+                  if ($tpInfo.Length -le 0) { throw "Downloaded WindsysToolsPlus.zip is empty." }
+                  $tpSizeMb = "{0:N2} MB" -f ($tpInfo.Length / 1MB)
+                  $tpHash = (Get-FileHash -LiteralPath 'WindsysToolsPlus.zip' -Algorithm SHA256).Hash
+                  $sumLines.Add("$tpHash  WindsysToolsPlus.zip")
+                  $tableRows.Add("| WindsysTools+.zip | $tpSizeMb | ``$tpHash`` |")
+                  $hasToolsPlus = $true
+              } else {
+                  Write-Host 'No previous WindsysToolsPlus.zip asset found; upload manually for initial release.'
+              }
+          } else {
+              Write-Host 'Dry-run mode: skipping WindsysToolsPlus.zip download.'
+          }
+
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'SHA256SUMS.txt'), (($sumLines -join "`n") + "`n"), $utf8NoBom)
+
+          $bodyLines = @(
+              "<!-- windsys-app-version: $appVer -->",
+              "**Windsys For You $tag** — Windows 11 离线定制镜像工作流（开箱即用双压缩包版）",
+              "",
+              "内置组件版本：``Windsys Studio v$appVer`` · ``windsys-cli v$appVer``",
+              "",
+              "### 使用方式（双压缩包根目录层级完全一致）",
+              "1. 下载并解压完整核心包 ``$zipName`` 至任意目录，该目录即为工作流根目录。",
+              "2. （可选）下载离线补充包 ``WindsysTools+.zip``（无版本号，跨版本复用；含 ``DirectX 9.0c``、``Win32Calc`` 以及无法自动在线获取的离线工具 / Legacy 工具包），**直接解压到核心包根目录**即可无冲突自动补全 ``assets/``。",
+              "3. 双击根目录 **``Windsys Studio.exe``** 即可开始（采用 MSVC 静态 CRT 与静态 WebView2Loader 编译，零外部 ``WebView2Loader.dll`` / ``VCRUNTIME140.dll`` 依赖；同目录附带 ``windsys-cli.exe``，``runtime/wshub/`` 内置 ``WSHub.exe``，``tools/wimlib/`` 预置便携版 ``wimlib``）。",
+              "",
+              "### 校验信息",
+              "| 文件 | 大小 | SHA-256 |",
+              "| --- | --- | --- |"
+          ) + $tableRows.ToArray()
+          [System.IO.File]::WriteAllText((Join-Path $PWD 'release_body.md'), (($bodyLines -join "`n") + "`n"), $utf8NoBom)
+
+          "CORE_ZIP_NAME=$zipName" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "HAS_TOOLS_PLUS=$($hasToolsPlus.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
           Write-Host "Top-level stage entries:"
           Get-ChildItem -LiteralPath $stage -Force | Select-Object -ExpandProperty Name | Sort-Object | ForEach-Object { Write-Host "  $_" }
 
+      - name: Upload dry-run release artifacts
+        if: env.IS_DRY_RUN == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dryrun-${{ env.RELEASE_TAG }}
+          retention-days: 7
+          path: |
+            ${{ env.CORE_ZIP_NAME }}
+            SHA256SUMS.txt
+            release_body.md
+
       - name: Publish GitHub Release
+        if: env.IS_DRY_RUN != 'true'
         uses: softprops/action-gh-release@v2
         with:
-          name: 'Windsys For You ${{ github.ref_name }}'
-          body: |
-            <!-- windsys-app-version: ${{ env.APP_VER }} -->
-            **Windsys For You ${{ github.ref_name }}** — Windows 11 离线定制镜像工作流（开箱即用双压缩包版）
-
-            内置组件版本：`Windsys Studio v${{ env.APP_VER }}` · `windsys-cli v${{ env.APP_VER }}`
-
-            ### 使用方式（双压缩包根目录层级完全一致）
-            1. 下载并解压完整核心包 `Windsys-For-You-${{ github.ref_name }}-win-x64.zip` 至任意目录，该目录即为工作流根目录。
-            2. （可选）下载离线补充包 `WindsysTools+.zip`（无版本号，跨版本复用；含 `DirectX 9.0c`、`Win32Calc` 以及无法自动在线获取的离线工具 / Legacy 工具包），**直接解压到核心包根目录**即可无冲突自动补全 `assets/`。
-            3. 双击根目录 **`Windsys Studio.exe`** 即可开始（采用 MSVC 静态 CRT 与静态 WebView2Loader 编译，零外部 `WebView2Loader.dll` / `VCRUNTIME140.dll` 依赖；同目录附带 `windsys-cli.exe`，`runtime/wshub/` 内置 `WSHub.exe`，`tools/wimlib/` 预置便携版 `wimlib`）。
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: 'Windsys For You ${{ env.RELEASE_TAG }}'
+          body_path: release_body.md
           files: |
-            Windsys-For-You-${{ github.ref_name }}-win-x64.zip
+            ${{ env.CORE_ZIP_NAME }}
+            SHA256SUMS.txt
 
-      - name: Reuse WindsysTools+.zip from previous release (if available)
+      - name: Upload reused WindsysTools+.zip to Release
+        if: env.IS_DRY_RUN != 'true' && env.HAS_TOOLS_PLUS == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = '${{ github.ref_name }}'
+          $tag = $env:RELEASE_TAG
           $repo = '${{ github.repository }}'
-          $releases = (gh api "repos/$repo/releases") | ConvertFrom-Json
-          $prevUrl = $null
-          foreach ($rel in @($releases)) {
-              if ($rel.tag_name -eq $tag) { continue }
-              $hit = @($rel.assets) | Where-Object { $_.name -eq 'WindsysToolsPlus.zip' } | Select-Object -First 1
-              if ($hit) {
-                  $prevUrl = $hit.browser_download_url
-                  break
-              }
-          }
-          if (-not [string]::IsNullOrWhiteSpace($prevUrl)) {
-              Write-Host "Reusing WindsysTools+.zip from previous release: $prevUrl"
-              curl.exe -fsSL --retry 3 -o 'WindsysToolsPlus.zip' $prevUrl
-              if ($LASTEXITCODE -ne 0) { throw "Failed downloading WindsysToolsPlus.zip (exit $LASTEXITCODE)" }
-              gh release upload $tag 'WindsysToolsPlus.zip#WindsysTools+.zip' -R $repo --clobber
-          } else {
-              Write-Host 'No previous WindsysToolsPlus.zip asset found; upload manually for initial release.'
-          }
+          gh release upload $tag 'WindsysToolsPlus.zip#WindsysTools+.zip' -R $repo --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed uploading WindsysToolsPlus.zip (exit $LASTEXITCODE)" }

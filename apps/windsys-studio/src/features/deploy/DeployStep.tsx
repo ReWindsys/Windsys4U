@@ -2,12 +2,19 @@ import * as React from 'react';
 import { AlertCircle, Eye, Plus, Trash2 } from 'lucide-react';
 import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
-import { expandDateTemplate, normalizeOutDateConfig, validateHostname } from '../../lib/validation';
+import {
+  expandDateTemplate,
+  normalizeOutDateConfig,
+  resolveSourceTemplateVars,
+  validateHostname,
+} from '../../lib/validation';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import {
+  AlertBanner,
   Badge,
   Button,
   Checkbox,
+  CollapsibleGroup,
   FormField,
   HelpTip,
   Input,
@@ -43,11 +50,16 @@ export function DeployStep() {
 
   const h = (id: string) => s.helpFor(id);
   const outDate = normalizeOutDateConfig(p.deployUi.outDate);
+  const templateVars = resolveSourceTemplateVars(s.sourceScanResult, p);
   const hostVal = validateHostname(
     p.deployUi.hostname.enabled,
     p.deployUi.hostname.mode || 3,
-    p.deployUi.hostname.name || ''
+    p.deployUi.hostname.name || '',
+    templateVars
   );
+  const previewImageName = expandDateTemplate(p.output.imageName || '', templateVars);
+  const previewIsoLabel = expandDateTemplate(p.output.isoLabel || '', templateVars);
+  const hostUsesToken = (p.deployUi.hostname.name || '').includes('${');
 
   const updateOutDate = (patch: Partial<typeof outDate>) =>
     s.mutateProfile((d) => {
@@ -77,8 +89,13 @@ export function DeployStep() {
   };
 
   const pickWallpaper = async () => {
-    const f = await studioApi.pickFile('选择部署壁纸', ['jpg', 'jpeg', 'bmp']);
+    const f = await studioApi.pickFile('选择自定义桌面壁纸', ['jpg', 'jpeg', 'bmp']);
     if (f) s.mutateProfile((d) => { d.deployUi.wallpaper = f; });
+  };
+
+  const pickLockScreenWallpaper = async () => {
+    const f = await studioApi.pickFile('选择自定义锁屏壁纸', ['jpg', 'jpeg']);
+    if (f) s.mutateProfile((d) => { d.deployUi.lockScreenWallpaper = f; });
   };
 
   const pickDriversDir = async () => {
@@ -136,6 +153,60 @@ export function DeployStep() {
                   />
                 </FormField>
               </div>
+              <CollapsibleGroup
+                title="高级应答文件信息 (unattend.xml)"
+                defaultOpen={false}
+                className="mt-4 overflow-hidden rounded-[6px] border border-border"
+              >
+                <div className="grid grid-cols-1 gap-3 bg-surface p-3.5 sm:grid-cols-3">
+                  <FormField label="注册所有者 (meta.registeredOwner)" htmlFor="metaOwner" help={h('metaRegisteredOwner')}>
+                    <Input
+                      id="metaOwner"
+                      value={p.meta.registeredOwner || ''}
+                      placeholder="WindowsUser"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(e) => s.mutateProfile((d) => { d.meta.registeredOwner = e.target.value.trim(); })}
+                    />
+                  </FormField>
+                  <FormField label="默认时区 (meta.timeZone)" htmlFor="metaTimeZone" help={h('metaTimeZone')}>
+                    <Input
+                      id="metaTimeZone"
+                      list="winTimeZones"
+                      value={p.meta.timeZone || ''}
+                      placeholder="China Standard Time"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(e) => s.mutateProfile((d) => { d.meta.timeZone = e.target.value.trim(); })}
+                    />
+                    <datalist id="winTimeZones">
+                      <option value="China Standard Time" />
+                      <option value="UTC" />
+                      <option value="Taipei Standard Time" />
+                      <option value="Singapore Standard Time" />
+                      <option value="Tokyo Standard Time" />
+                      <option value="Korea Standard Time" />
+                      <option value="Pacific Standard Time" />
+                      <option value="Eastern Standard Time" />
+                      <option value="GMT Standard Time" />
+                      <option value="W. Europe Standard Time" />
+                    </datalist>
+                  </FormField>
+                  <FormField label="默认工作组 (meta.workgroup)" htmlFor="metaWorkgroup" help={h('metaWorkgroup')}>
+                    <Input
+                      id="metaWorkgroup"
+                      value={p.meta.workgroup || ''}
+                      placeholder="WORKGROUP"
+                      autoCorrect="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      onChange={(e) => s.mutateProfile((d) => { d.meta.workgroup = e.target.value.trim(); })}
+                    />
+                  </FormField>
+                </div>
+              </CollapsibleGroup>
             </section>
 
             <section className="rounded-[8px] border border-border bg-surface overflow-hidden">
@@ -243,8 +314,12 @@ export function DeployStep() {
                             className="h-7 text-[12px]"
                             onChange={(e) =>
                               s.mutateProfile((d) => {
+                                const prevName = d.volumes[idx].nameTemplate;
+                                const prevDesc = d.volumes[idx].descTemplate;
                                 d.volumes[idx].nameTemplate = e.target.value;
-                                d.volumes[idx].descTemplate = e.target.value;
+                                if (!prevDesc || prevDesc === prevName) {
+                                  d.volumes[idx].descTemplate = e.target.value;
+                                }
                               })
                             }
                           />
@@ -270,6 +345,16 @@ export function DeployStep() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="border-t border-border bg-subtle/40 px-4 py-2 text-[11.5px] text-fg-muted">
+                支持动态变量：<code>{'${os}'}</code>（Win10/Win11）、<code>{'${osShort}'}</code>（W10/W11）、
+                <code>{'${arch}'}</code>、<code>{'${editionShort}'}</code>、<code>{'${code}'}</code>、
+                <code>{'${buildver}'}</code>、<code>{'${date(YYMMDD)}'}</code>
+                {p.volumes[0] && (
+                  <div className="mt-1 truncate font-mono text-[11px] text-fg-secondary" title={expandDateTemplate(p.volumes[0].nameTemplate || '', templateVars)}>
+                    卷 1 展开预览：{expandDateTemplate(p.volumes[0].nameTemplate || '', templateVars)}
+                  </div>
+                )}
               </div>
             </section>
           </TabsContent>
@@ -479,7 +564,7 @@ export function DeployStep() {
                     id="hostName"
                     value={p.deployUi.hostname.name || ''}
                     disabled={!p.deployUi.hostname.enabled || p.deployUi.hostname.mode === 2}
-                    maxLength={p.deployUi.hostname.mode === 1 ? 15 : 7}
+                    maxLength={32}
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
@@ -491,13 +576,18 @@ export function DeployStep() {
                   <div id="hostNameHelp" className="mt-1 flex flex-col gap-0.5 text-[11px]" role="status" aria-live="polite">
                     {!hostVal.valid ? (
                       <span className="flex items-center gap-1 text-danger">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
                         <span>{hostVal.error}</span>
                       </span>
                     ) : (
                       <span className="text-fg-muted">
-                        仅允许 <code>A-Z a-z 0-9 -</code>（禁空格/中文/下划线/首尾 <code>-</code>）。示例：
-                        <code className="text-fg-secondary">{hostVal.preview}</code>
+                        支持 <code>{'${osShort}'}</code>；仅允许 <code>A-Z a-z 0-9 -</code>。
+                        {hostUsesToken && hostVal.resolvedName && (
+                          <>
+                            当前展开：<code className="text-fg-secondary">{hostVal.resolvedName}</code> ·{' '}
+                          </>
+                        )}
+                        示例：<code className="text-fg-secondary">{hostVal.preview}</code>
                       </span>
                     )}
                   </div>
@@ -529,14 +619,51 @@ export function DeployStep() {
                     </SelectContent>
                   </Select>
                 </FormField>
-                <FormField label="部署壁纸路径" htmlFor="uiWallpaper">
+                <FormField label="自定义桌面壁纸（.jpg / .bmp）" htmlFor="uiWallpaper" help={h('desktopWallpaper')}>
                   <PathInput
                     id="uiWallpaper"
                     value={p.deployUi.wallpaper || ''}
+                    placeholder="留空保持系统默认壁纸"
                     onChange={(v) => s.mutateProfile((d) => { d.deployUi.wallpaper = v; })}
                     onBrowse={pickWallpaper}
+                    extra={
+                      p.deployUi.wallpaper ? (
+                        <Button
+                          size="md"
+                          variant="ghost"
+                          onClick={() => s.mutateProfile((d) => { d.deployUi.wallpaper = ''; })}
+                        >
+                          清空
+                        </Button>
+                      ) : undefined
+                    }
                   />
                 </FormField>
+                <FormField label="自定义锁屏壁纸（.jpg）" htmlFor="uiLockScreenWallpaper" help={h('lockScreenWallpaper')}>
+                  <PathInput
+                    id="uiLockScreenWallpaper"
+                    value={p.deployUi.lockScreenWallpaper || ''}
+                    placeholder="留空保持系统默认锁屏"
+                    onChange={(v) => s.mutateProfile((d) => { d.deployUi.lockScreenWallpaper = v; })}
+                    onBrowse={pickLockScreenWallpaper}
+                    extra={
+                      p.deployUi.lockScreenWallpaper ? (
+                        <Button
+                          size="md"
+                          variant="ghost"
+                          onClick={() => s.mutateProfile((d) => { d.deployUi.lockScreenWallpaper = ''; })}
+                        >
+                          清空
+                        </Button>
+                      ) : undefined
+                    }
+                  />
+                </FormField>
+                {p.deployUi.uacLevel === 1 && Boolean(p.securityAndTweaks.filterAdminToken ?? true) && (
+                  <AlertBanner tone="info" title="跨页关联提示：" className="sm:col-span-2">
+                    当前 UAC 等级设为 <code>1（关闭 / EnableLUA=0）</code>，这会使第 3 步中「为内置 Administrator 启用管理员批准模式 (<code>filterAdminToken=1</code>)」失效，部分现代应用与商店可能无法在内置 Administrator 下启动。
+                  </AlertBanner>
+                )}
               </div>
             </section>
           </TabsContent>
@@ -553,6 +680,9 @@ export function DeployStep() {
                     className="font-mono text-[12px]"
                     onChange={(e) => s.mutateProfile((d) => { d.output.imageName = e.target.value.trim(); })}
                   />
+                  <div className="mt-1 truncate font-mono text-[11px] text-fg-muted" title={previewImageName}>
+                    展开预览：{previewImageName || '—'}
+                  </div>
                 </FormField>
                 <FormField label="ESD 压缩等级">
                   <Select
@@ -574,6 +704,9 @@ export function DeployStep() {
                     className="font-mono text-[12px]"
                     onChange={(e) => s.mutateProfile((d) => { d.output.isoLabel = e.target.value.trim(); })}
                   />
+                  <div className="mt-1 truncate font-mono text-[11px] text-fg-muted" title={previewIsoLabel}>
+                    展开预览：{previewIsoLabel || '—'}（{previewIsoLabel.length}/32）
+                  </div>
                 </FormField>
                 <FormField label="压缩线程数" help={h('outputThreads')}>
                   <div className="flex items-center gap-1.5">
@@ -644,6 +777,22 @@ export function DeployStep() {
                   />
                   输出独立 WIM 镜像
                 </label>
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-4 rounded-[6px] border border-border bg-subtle/50 px-3.5 py-2.5">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[12.5px] font-medium text-fg">
+                    <span>优化重压缩 WIM 镜像 (output.optimizeWim)</span>
+                    <HelpTip help={h('optimizeWim')} />
+                  </div>
+                  <div className="text-[11.5px] text-fg-secondary">
+                    输出 .wim 或 ISO 内置 WIM 时执行 wimlib optimize --recompress；仅输出 ESD 时构建引擎自动跳过。
+                  </div>
+                </div>
+                <Switch
+                  checked={Boolean(p.output.optimizeWim)}
+                  aria-label="优化重压缩 WIM 镜像"
+                  onCheckedChange={(v) => s.mutateProfile((d) => { d.output.optimizeWim = v; })}
+                />
               </div>
             </section>
 

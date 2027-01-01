@@ -478,4 +478,63 @@ mod tests {
         assert!(is_safe_profile_name("pro-standard-261225.yaml"));
         assert_eq!(normalize_profile_name("中文"), "中文");
     }
+
+    #[test]
+    fn profile_yaml_roundtrip_preserves_hidden_and_unknown_fields() {
+        let root = make_temp_root("roundtrip");
+        let yaml_in = r#"
+meta:
+  code: Custom
+  registeredOwner: HiddenOwner
+  timeZone: Tokyo Standard Time
+  workgroup: LABGROUP
+  futureMetaKey: metaVal
+appx:
+  strict: true
+  keepList:
+    - Microsoft.WindowsStore
+deployUi:
+  wtdrTakeover: false
+  outDate:
+    mode: days_after_build
+    customOutDateExtra: 42
+volumes:
+  - key: Admin
+    inherit: false
+    enableAdminUser: true
+    skipOobe: true
+    customUser: OpsUser
+    adminGroup: true
+    nameTemplate: "Win11 Name"
+    descTemplate: "Custom Description Kept"
+    unknownVolumeKey: keep-me
+output:
+  optimizeWim: false
+futureRootSection:
+  enabled: true
+  note: preserved
+"#;
+        let parsed = parse_yaml_str_as_json(yaml_in).unwrap();
+        let (_, path, _, _) =
+            write_profile_yaml_guarded(&root, "compat-test", &parsed, Some("pro-standard"))
+                .unwrap();
+        let reloaded = read_yaml_as_json(&path).unwrap();
+
+        assert_eq!(reloaded["meta"]["registeredOwner"], "HiddenOwner");
+        assert_eq!(reloaded["meta"]["timeZone"], "Tokyo Standard Time");
+        assert_eq!(reloaded["meta"]["workgroup"], "LABGROUP");
+        assert_eq!(reloaded["meta"]["futureMetaKey"], "metaVal");
+        assert_eq!(reloaded["appx"]["strict"], true);
+        assert_eq!(reloaded["deployUi"]["wtdrTakeover"], false);
+        assert_eq!(reloaded["deployUi"]["outDate"]["customOutDateExtra"], 42);
+        assert_eq!(reloaded["volumes"][0]["customUser"], "OpsUser");
+        assert_eq!(reloaded["volumes"][0]["adminGroup"], true);
+        assert_eq!(reloaded["volumes"][0]["descTemplate"], "Custom Description Kept");
+        assert_eq!(reloaded["volumes"][0]["unknownVolumeKey"], "keep-me");
+        assert_eq!(reloaded["output"]["optimizeWim"], false);
+        assert_eq!(reloaded["futureRootSection"]["enabled"], true);
+        assert_eq!(reloaded["futureRootSection"]["note"], "preserved");
+
+        let _ = fs::remove_dir_all(&root);
+    }
 }

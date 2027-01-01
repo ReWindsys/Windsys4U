@@ -2,6 +2,10 @@ node_modules/
 dist/
 src-tauri/target/
 src-tauri/gen/schemas/
+.vite/
+*.tsbuildinfo
+.env
+.env.*
 *.log
 *.pdb
 .DS_Store

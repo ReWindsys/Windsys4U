@@ -35,7 +35,7 @@ export function CollapsibleGroup({
   return (
     <Collapsible open={open} onOpenChange={setOpen} className={cn('min-w-0 shrink-0', className)}>
       <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-subtle border-y border-border first:border-t-0">
-        <CollapsibleTrigger className="flex items-center gap-1.5 text-[11.5px] font-semibold uppercase tracking-[0.03em] text-fg-secondary hover:text-fg cursor-pointer">
+        <CollapsibleTrigger className="flex items-center gap-1.5 text-[11.5px] font-semibold tracking-[0.02em] text-fg-secondary hover:text-fg cursor-pointer">
           <ChevronRight
             className={cn(
               'h-3.5 w-3.5 shrink-0 text-fg-muted transition-transform duration-160 ease-[cubic-bezier(0.2,0,0,1)]',

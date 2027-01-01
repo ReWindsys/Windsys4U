@@ -135,7 +135,7 @@ fn read_wim_xml_direct(image_path: &Path) -> Option<String> {
     let offset = u64::from_le_bytes(hdr[80..88].try_into().ok()?);
 
     // Must be uncompressed (bit 0x04 = compressed) and within sane bounds
-    if (flags & 0x04) != 0 || size < 16 || size > 32 * 1024 * 1024 {
+    if (flags & 0x04) != 0 || !(16..=32 * 1024 * 1024).contains(&size) {
         return None;
     }
     if offset.checked_add(size)? > file_len {
@@ -147,8 +147,10 @@ fn read_wim_xml_direct(image_path: &Path) -> Option<String> {
     f.read_exact(&mut xml_bytes).ok()?;
 
     let units: Vec<u16> = xml_bytes
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
         .collect();
     let xml = String::from_utf16_lossy(&units)
         .trim_start_matches('\u{feff}')

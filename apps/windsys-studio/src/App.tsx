@@ -8,16 +8,16 @@ import type { NavView } from './types';
 import { Sidebar } from './components/shell/Sidebar';
 import { StepFooter } from './components/shell/StepFooter';
 import { StatusBar } from './components/shell/StatusBar';
-import { TempLogDrawer } from './components/shared/TempLogDrawer';
-import { SaveAsDialog } from './components/shared/SaveAsDialog';
-import { RenameBranchDialog, DeleteBranchDialog } from './components/shared/BranchDialogs';
-import { UnsavedDialog } from './components/shared/UnsavedDialog';
-import { SnapshotDialog } from './components/shared/SnapshotDialog';
-import { ImportModal } from './components/shared/ImportModal';
-import { ReplaceSoftwareDialog } from './components/shared/ReplaceSoftwareDialog';
-import { SoftwareUpdateDialog } from './components/shared/SoftwareUpdateDialog';
-import { AppUpdateDialog } from './components/shared/AppUpdateDialog';
-import { DragDropOverlay, type DragKind } from './components/shared/DragDropOverlay';
+import { TempLogDrawer } from './components/shell/TempLogDrawer';
+import { DragDropOverlay, type DragKind } from './components/shell/DragDropOverlay';
+import { SaveAsDialog } from './components/dialogs/profile/SaveAsDialog';
+import { RenameBranchDialog, DeleteBranchDialog } from './components/dialogs/profile/BranchDialogs';
+import { UnsavedDialog } from './components/dialogs/profile/UnsavedDialog';
+import { SnapshotDialog } from './components/dialogs/profile/SnapshotDialog';
+import { ImportModal } from './components/dialogs/software/ImportModal';
+import { ReplaceSoftwareDialog } from './components/dialogs/software/ReplaceSoftwareDialog';
+import { SoftwareUpdateDialog } from './components/dialogs/software/SoftwareUpdateDialog';
+import { AppUpdateDialog } from './components/dialogs/AppUpdateDialog';
 import { SourceStep } from './features/source/SourceStep';
 import { DeployStep } from './features/deploy/DeployStep';
 import { TweaksStep } from './features/tweaks/TweaksStep';
@@ -34,11 +34,21 @@ function classifyDroppedPath(pathStr: string): DragKind {
   if (/\.ya?ml$/i.test(pathStr)) return 'profile';
   if (
     /\.(exe|msi|zip|7z|pack|cmd|bat|ps1|reg|msix|appx|appxbundle|vbs)$/i.test(pathStr) ||
-    !/\.[a-z0-9]{1,10}$/i.test(getPathLeaf(pathStr))
+    !/\.[a-z][a-z0-9]{0,9}$/i.test(getPathLeaf(pathStr))
   ) {
     return 'software';
   }
   return 'unknown';
+}
+
+function isValidDropForReplace(kind: 'pack' | 'toolbox', pathStr: string): boolean {
+  if (!pathStr) return false;
+  if (kind === 'pack') {
+    return /\.(exe|msi|zip|7z|pack)$/i.test(pathStr);
+  }
+  // Toolbox replacement accepts files and arbitrary folders (including dotted names like Dism++10.1.1002.2);
+  // only exclude clearly unrelated image/profile extensions up front.
+  return !/\.(iso|wim|esd|ya?ml)$/i.test(pathStr);
 }
 
 class StudioErrorBoundary extends React.Component<
@@ -102,7 +112,11 @@ function StudioInner() {
   const s = useStudio();
   const studioRef = React.useRef(s);
   studioRef.current = s;
-  const [dragState, setDragState] = React.useState<{ kind: DragKind; leaf?: string }>({ kind: 'none' });
+  const [dragState, setDragState] = React.useState<{
+    kind: DragKind;
+    leaf?: string;
+    targetName?: string;
+  }>({ kind: 'none' });
 
   // Global keyboard shortcuts (registered once via ref to avoid churn)
   React.useEffect(() => {
@@ -159,7 +173,21 @@ function StudioInner() {
         if (p.type === 'enter' || p.type === 'over') {
           const first = 'paths' in p && p.paths?.length ? p.paths[0] : '';
           if (first) {
-            setDragState({ kind: classifyDroppedPath(first), leaf: getPathLeaf(first) });
+            const rep = cur.replaceTarget;
+            if (rep) {
+              const targetName =
+                rep.kind === 'pack'
+                  ? cur.catalog?.packs.packs.find((pk) => pk.id === rep.id)?.name || rep.id
+                  : cur.catalog?.toolbox.tools.find((t) => t.id === rep.id)?.name || rep.id;
+              const ok = isValidDropForReplace(rep.kind, first);
+              setDragState({
+                kind: ok ? (rep.kind === 'pack' ? 'replace_pack' : 'replace_toolbox') : 'unknown',
+                leaf: getPathLeaf(first),
+                targetName,
+              });
+            } else {
+              setDragState({ kind: classifyDroppedPath(first), leaf: getPathLeaf(first) });
+            }
           }
         } else if (p.type === 'leave') {
           setDragState({ kind: 'none' });
@@ -167,6 +195,20 @@ function StudioInner() {
           setDragState({ kind: 'none' });
           const first = p.paths?.[0];
           if (!first) return;
+          const rep = cur.replaceTarget;
+          if (rep) {
+            if (isValidDropForReplace(rep.kind, first)) {
+              cur.setReplaceTarget({ ...rep, initialPath: first, dropNonce: Date.now() });
+            } else {
+              cur.notify(
+                rep.kind === 'pack'
+                  ? '核心包替换仅支持 .exe / .msi / .zip / .pack / WTDR .7z 文件'
+                  : '不支持将该镜像或配置文件拖入工具箱替换窗口',
+                'warning'
+              );
+            }
+            return;
+          }
           const kind = classifyDroppedPath(first);
           if (kind === 'image') {
             cur.setSourceImagePath(first);
@@ -273,7 +315,11 @@ function StudioInner() {
       </div>
 
       {/* Global Overlays & Dialogs */}
-      <DragDropOverlay kind={dragState.kind} leafName={dragState.leaf} />
+      <DragDropOverlay
+        kind={dragState.kind}
+        leafName={dragState.leaf}
+        targetName={dragState.targetName}
+      />
       <SaveAsDialog />
       <RenameBranchDialog />
       <DeleteBranchDialog />

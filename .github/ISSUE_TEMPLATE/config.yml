@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全漏洞私密上报（GitHub Security Advisories）
+    url: https://github.com/ReWindsys/Windsys4U/security/advisories/new
+    about: 请勿在公开 Issue 中披露漏洞利用细节；请通过私密安全公告渠道反馈。

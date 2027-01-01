@@ -5,25 +5,101 @@ export interface HostnameValidationResult {
   error?: string;
   maxLength: number;
   length: number;
+  resolvedName: string;
   preview: string;
+}
+
+export function resolveEditionShort(editionId?: string | null): string {
+  const trimmed = String(editionId || '').trim();
+  if (!trimmed) return 'Pro';
+  switch (trimmed.toLowerCase()) {
+    case 'professional':
+      return 'Pro';
+    case 'professionalworkstation':
+      return 'ProWS';
+    case 'professionaleducation':
+      return 'ProEdu';
+    case 'core':
+      return 'Home';
+    case 'coresinglelanguage':
+      return 'HomeSL';
+    case 'corecountryspecific':
+      return 'HomeCN';
+    case 'enterprise':
+      return 'Ent';
+    case 'enterprises':
+      return 'LTSC';
+    case 'iotenterprise':
+      return 'IoTEnt';
+    case 'iotenterprises':
+      return 'IoTLTSC';
+    case 'education':
+      return 'Edu';
+    default:
+      return trimmed;
+  }
+}
+
+export function resolveSourceTemplateVars(
+  scan?: { buildVer?: string | null; arch?: string | null; selectedEdition?: string | null } | null,
+  profile?: Partial<ProfileData> | null
+): Record<string, string> {
+  const buildVer = String(scan?.buildVer || '').trim();
+  const isWin10 = isWindows10Build(buildVer);
+  const archRaw = String(scan?.arch || '').trim().toUpperCase();
+  const editionRaw = String(scan?.selectedEdition || profile?.source?.editionName || '').trim();
+  const arch = archRaw || 'X64';
+  const edition = editionRaw || 'Professional';
+  const editionShort = resolveEditionShort(edition);
+  const rawCode = String(profile?.meta?.code || 'Standard');
+  const rawVersion = String(profile?.meta?.version || '${date(YYMMDD)}');
+  const code = expandDateTemplate(rawCode);
+  const version = expandDateTemplate(rawVersion, { code });
+  return {
+    os: isWin10 ? 'Win10' : 'Win11',
+    osShort: isWin10 ? 'W10' : 'W11',
+    arch,
+    edition,
+    editionShort,
+    code,
+    version,
+    buildver: buildVer || '<buildver>',
+  };
 }
 
 export function validateHostname(
   enabled: boolean,
   mode: number,
-  rawName: string
+  rawName: string,
+  templateVars?: Record<string, string>
 ): HostnameValidationResult {
-  const trimmed = (rawName || '').trim();
+  const fallbackVars: Record<string, string> = {
+    os: 'Win11',
+    osShort: 'W11',
+    arch: 'X64',
+    edition: 'Professional',
+    editionShort: 'Pro',
+    ...templateVars,
+  };
+  const expanded = expandDateTemplate(rawName || '', fallbackVars);
+  const trimmed = expanded.trim();
   const maxLength = mode === 1 ? 15 : mode === 3 ? 7 : 0;
 
   if (!enabled) {
-    return { valid: true, maxLength, length: trimmed.length, preview: '保持系统默认随机名称' };
+    return {
+      valid: true,
+      maxLength,
+      length: trimmed.length,
+      resolvedName: trimmed,
+      preview: '保持系统默认随机名称',
+    };
   }
   if (mode === 2) {
     return {
       valid: true,
       maxLength: 0,
       length: 0,
+      resolvedName: '',
       preview: `${getCompactDate()}123456789（由 WTDR 自动生成）`,
     };
   }
@@ -33,6 +109,7 @@ export function validateHostname(
       error: mode === 1 ? '请输入固定主机名（1–15 字符）。' : '请输入主机名前缀（1–7 字符）。',
       maxLength,
       length: 0,
+      resolvedName: '',
       preview: '',
     };
   }
@@ -43,6 +120,7 @@ export function validateHostname(
       error: `含不允许的字符：${badChars || '非 ASCII'}。仅支持英文字母 (A-Z/a-z)、数字 (0-9) 与连字符 (-)。`,
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: '',
     };
   }
@@ -52,6 +130,7 @@ export function validateHostname(
       error: '主机名或前缀不能以连字符 (-) 开头或结尾。',
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: '',
     };
   }
@@ -62,6 +141,7 @@ export function validateHostname(
         error: `模式 1 最多允许 15 个字符（当前 ${trimmed.length} 个）。`,
         maxLength,
         length: trimmed.length,
+        resolvedName: trimmed,
         preview: '',
       };
     }
@@ -71,6 +151,7 @@ export function validateHostname(
         error: 'Windows NetBIOS 主机名不能为纯数字，请至少包含一个字母或连字符。',
         maxLength,
         length: trimmed.length,
+        resolvedName: trimmed,
         preview: '',
       };
     }
@@ -78,6 +159,7 @@ export function validateHostname(
       valid: true,
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: trimmed,
     };
   }
@@ -89,6 +171,7 @@ export function validateHostname(
       error: `模式 3 前缀最多 7 个字符（当前 ${trimmed.length} 个），以保证加上 -YYMMDD 与随机数后不超过 15 位。`,
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: '',
     };
   }
@@ -100,6 +183,7 @@ export function validateHostname(
     valid: true,
     maxLength,
     length: trimmed.length,
+    resolvedName: trimmed,
     preview: `${base}${randSample}`,
   };
 }
@@ -148,7 +232,9 @@ export const DEFAULT_OUTDATE_CONFIG: OutDateConfig = {
 };
 
 export function normalizeOutDateConfig(raw?: Partial<OutDateConfig> | null): OutDateConfig {
+  const extra: Record<string, unknown> = isRecord(raw) ? { ...raw } : {};
   return {
+    ...extra,
     mode: raw?.mode === 'fixed_date' ? 'fixed_date' : 'days_after_build',
     expireDays: typeof raw?.expireDays === 'number' && Number.isFinite(raw.expireDays) ? raw.expireDays : DEFAULT_OUTDATE_CONFIG.expireDays,
     fixedDate: typeof raw?.fixedDate === 'string' ? raw.fixedDate : '',
@@ -157,7 +243,7 @@ export function normalizeOutDateConfig(raw?: Partial<OutDateConfig> | null): Out
     actionUrl: typeof raw?.actionUrl === 'string' ? raw.actionUrl : '',
     actionButtonText: typeof raw?.actionButtonText === 'string' && raw.actionButtonText.trim() ? raw.actionButtonText : DEFAULT_OUTDATE_CONFIG.actionButtonText,
     countdownSeconds: typeof raw?.countdownSeconds === 'number' && Number.isFinite(raw.countdownSeconds) ? Math.max(0, raw.countdownSeconds) : 0,
-  };
+  } as OutDateConfig;
 }
 
 export function expandDateTemplate(
@@ -222,8 +308,8 @@ const DEFAULT_VOLUME: VolumeItem = {
   skipOobe: false,
   customUser: '',
   adminGroup: false,
-  nameTemplate: 'Windows 11 Pro (${code}_${buildver})',
-  descTemplate: 'Windows 11 Pro (${code}_${buildver})',
+  nameTemplate: '${os} ${editionShort} (${code}_${buildver})',
+  descTemplate: '${os} ${editionShort} (${code}_${buildver})',
 };
 
 export interface EeaCountryMeta {
@@ -269,6 +355,16 @@ export const EEA_COUNTRIES: readonly EeaCountryMeta[] = [
   { code: 'NO', geoId: 177, zhName: '挪威', enName: 'Norway', group: 'efta' },
 ];
 
+export type EeaRegionMode = 'off' | 'edge_only' | 'eea';
+
+export function resolveEeaMode(eea?: Partial<ProfileData['eeaRegion']> | null): EeaRegionMode {
+  const raw = String(eea?.mode || '').trim().toLowerCase();
+  if (raw === 'off' || raw === 'edge_only' || raw === 'eea') {
+    return raw;
+  }
+  return eea?.enabled ? 'eea' : 'off';
+}
+
 export const EEA_COUNTRY_CODES: ReadonlySet<string> = new Set(EEA_COUNTRIES.map((c) => c.code));
 
 export const EEA_LINKED_TWEAK_IDS = [
@@ -282,12 +378,16 @@ export const EEA_LINKED_TWEAK_IDS = [
 
 export const EEA_LINKED_TWEAK_ID_SET: ReadonlySet<string> = new Set(EEA_LINKED_TWEAK_IDS);
 
-export function formatEeaCountryLabel(code: string): string {
+export function formatEeaCountryLabel(
+  code: string,
+  countries?: readonly EeaCountryMeta[]
+): string {
+  const list = countries && countries.length > 0 ? countries : EEA_COUNTRIES;
   const norm = String(code || '').trim().toUpperCase();
   const entry =
-    EEA_COUNTRIES.find((c) => c.code === norm) ??
-    EEA_COUNTRIES.find((c) => c.code === 'IE') ??
-    EEA_COUNTRIES[0];
+    list.find((c) => c.code === norm) ??
+    list.find((c) => c.code === 'IE') ??
+    list[0];
   return `${entry.zhName} ${entry.enName} · ${entry.code} (GeoID ${entry.geoId})`;
 }
 
@@ -296,8 +396,8 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     code: 'Standard',
     version: '${date(YYMMDD)}',
     website: '',
-    registeredOrganization: 'Windsys For You',
-    registeredOwner: 'User',
+    registeredOrganization: 'Windsys',
+    registeredOwner: 'WindowsUser',
     timeZone: 'China Standard Time',
     workgroup: 'WORKGROUP',
   },
@@ -316,6 +416,7 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     builtinSudoMode: 'inline',
   },
   eeaRegion: {
+    mode: 'off',
     enabled: false,
     country: 'IE',
     syncUserGeo: false,
@@ -337,8 +438,9 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     outDateWarning: false,
     outDate: { ...DEFAULT_OUTDATE_CONFIG },
     oobeBlackTheme: true,
-    wallpaper: '',
-    hostname: { enabled: false, mode: 3, name: 'WIN' },
+    wallpaper: 'runtime/wtdr/Wallpaper.jpg',
+    lockScreenWallpaper: '',
+    hostname: { enabled: true, mode: 3, name: '${osShort}' },
     uacLevel: 2,
     driveLetterRestore: true,
     osUpdateHook: true,
@@ -349,20 +451,20 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     customPacks: [],
   },
   drivers: {
-    injectToInstallWim: false,
-    injectToBootWim: false,
-    copyToIso: false,
-    path: '',
+    injectToInstallWim: true,
+    injectToBootWim: true,
+    copyToIso: true,
+    path: 'assets/drivers',
   },
   volumes: [{ ...DEFAULT_VOLUME }],
   output: {
-    imageName: 'Win11_${code}_${buildver}_${date(YYMMDD)}',
+    imageName: 'Windsys_${os}_${arch}_${editionShort}_${code}_${buildver}_${date(YYMMDD)}',
     iso: true,
-    esd: false,
+    esd: true,
     wim: false,
     compress: 'max',
     threads: 'auto',
-    isoLabel: 'WIN11_${code}_${date(YYMMDD)}',
+    isoLabel: '${osShort}_${arch}_${buildver}_${code}',
     optimizeWim: true,
   },
 };
@@ -371,13 +473,19 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
+export interface MergeProfileOptions {
+  eeaCountries?: readonly EeaCountryMeta[];
+  eeaLinkedTweakIds?: readonly string[];
+}
+
 /**
  * Safely merges a partial or legacy YAML snapshot into a complete ProfileData object,
  * preventing undefined nested property crashes across Studio steps.
  */
 export function mergeProfileWithDefaults(
   incoming: Partial<ProfileData> | null | undefined,
-  fallback?: ProfileData | null
+  fallback?: ProfileData | null,
+  opts?: MergeProfileOptions
 ): ProfileData {
   const base: ProfileData = JSON.parse(JSON.stringify(fallback || DEFAULT_PROFILE_DATA));
   const raw: Record<string, unknown> = isRecord(incoming) ? incoming : {};
@@ -397,6 +505,7 @@ export function mergeProfileWithDefaults(
   const safeVolumes: VolumeItem[] = rawVolumes.map((v, i) => {
     const obj: Record<string, unknown> = isRecord(v) ? v : {};
     return {
+      ...obj,
       key: typeof obj.key === 'string' && obj.key.trim() ? obj.key : `Vol${i + 1}`,
       inherit: typeof obj.inherit === 'boolean' ? obj.inherit : i > 0,
       enableAdminUser: Boolean(obj.enableAdminUser),
@@ -413,7 +522,7 @@ export function mergeProfileWithDefaults(
           : typeof obj.nameTemplate === 'string'
           ? obj.nameTemplate
           : DEFAULT_VOLUME.descTemplate,
-    };
+    } as VolumeItem;
   });
 
   const packsPatch: Record<string, unknown> = isRecord(raw.packs) ? raw.packs : {};
@@ -421,23 +530,29 @@ export function mergeProfileWithDefaults(
   if (!Array.isArray(mergedPacks.customPacks)) {
     mergedPacks.customPacks = [];
   }
-  if (Array.isArray(packsPatch.packOrder)) {
-    mergedPacks.packOrder = packsPatch.packOrder
-      .map((x) => String(x || '').trim())
-      .filter(Boolean);
-  } else {
-    delete mergedPacks.packOrder;
+  if ('packOrder' in packsPatch) {
+    if (Array.isArray(packsPatch.packOrder)) {
+      mergedPacks.packOrder = packsPatch.packOrder
+        .map((x) => String(x || '').trim())
+        .filter(Boolean);
+    } else if (packsPatch.packOrder === undefined || packsPatch.packOrder === null) {
+      delete mergedPacks.packOrder;
+    }
   }
   const sanitizeOrderCustomize = (val: unknown): '' | 'BeforeTask' | 'AfterTask' => {
     const s = typeof val === 'string' ? val.trim() : '';
     return s === 'BeforeTask' || s === 'AfterTask' ? s : '';
   };
-  const depOrd = sanitizeOrderCustomize(packsPatch.deployOrderCustomize);
-  const deskOrd = sanitizeOrderCustomize(packsPatch.desktopOrderCustomize);
-  if (depOrd) mergedPacks.deployOrderCustomize = depOrd;
-  else delete mergedPacks.deployOrderCustomize;
-  if (deskOrd) mergedPacks.desktopOrderCustomize = deskOrd;
-  else delete mergedPacks.desktopOrderCustomize;
+  if ('deployOrderCustomize' in packsPatch) {
+    const depOrd = sanitizeOrderCustomize(packsPatch.deployOrderCustomize);
+    if (depOrd) mergedPacks.deployOrderCustomize = depOrd;
+    else delete mergedPacks.deployOrderCustomize;
+  }
+  if ('desktopOrderCustomize' in packsPatch) {
+    const deskOrd = sanitizeOrderCustomize(packsPatch.desktopOrderCustomize);
+    if (deskOrd) mergedPacks.desktopOrderCustomize = deskOrd;
+    else delete mergedPacks.desktopOrderCustomize;
+  }
 
   const appxPatch: Record<string, unknown> = isRecord(raw.appx) ? raw.appx : {};
   const mergedAppx: ProfileData['appx'] = {
@@ -467,30 +582,43 @@ export function mergeProfileWithDefaults(
       ? 'disableInput'
       : 'inline';
 
+  const activeEeaCodes =
+    opts?.eeaCountries && opts.eeaCountries.length > 0
+      ? new Set(opts.eeaCountries.map((c) => c.code.toUpperCase()))
+      : EEA_COUNTRY_CODES;
+  const incomingEea = isRecord(raw.eeaRegion)
+    ? (raw.eeaRegion as Partial<ProfileData['eeaRegion']>)
+    : null;
   const rawEea = pickObj(base.eeaRegion, raw.eeaRegion);
+  const normalizedEeaMode =
+    incomingEea && ('mode' in incomingEea || 'enabled' in incomingEea)
+      ? resolveEeaMode(incomingEea)
+      : resolveEeaMode(rawEea);
   const countryUpper = String(rawEea.country || 'IE').trim().toUpperCase();
-  const normalizedCountry = EEA_COUNTRY_CODES.has(countryUpper) ? countryUpper : 'IE';
+  const normalizedCountry = activeEeaCodes.has(countryUpper) ? countryUpper : 'IE';
   const mergedTweaks = pickObj(
     base.securityAndTweaks as Record<string, boolean | string>,
     raw.securityAndTweaks
   );
-  if (rawEea.enabled) {
-    for (const id of EEA_LINKED_TWEAK_IDS) {
-      mergedTweaks[id] = true;
-    }
-  }
 
   return {
+    ...(raw as Record<string, unknown>),
     meta: pickObj(base.meta, raw.meta),
     source: pickObj(base.source, raw.source),
     bypass: pickObj(base.bypass, raw.bypass),
     features: { ...rawFeatures, builtinSudoMode: normalizedSudo },
-    eeaRegion: { ...rawEea, country: normalizedCountry },
+    eeaRegion: {
+      ...rawEea,
+      mode: normalizedEeaMode,
+      enabled: normalizedEeaMode === 'eea',
+      country: normalizedCountry,
+    },
     likeLtsc: pickObj(base.likeLtsc, raw.likeLtsc),
     appx: mergedAppx,
     deployUi: {
       ...pickObj(base.deployUi, deployPatch),
       hostname: {
+        ...hostnamePatch,
         enabled:
           typeof hostnamePatch.enabled === 'boolean'
             ? hostnamePatch.enabled
@@ -511,7 +639,7 @@ export function mergeProfileWithDefaults(
     drivers: pickObj(base.drivers, raw.drivers),
     volumes: safeVolumes.length > 0 ? safeVolumes : [{ ...DEFAULT_VOLUME }],
     output: pickObj(base.output, raw.output),
-  };
+  } as ProfileData;
 }
 
 function formatYamlScalar(val: unknown): string {
@@ -610,4 +738,28 @@ export function serializeProfileYamlPreview(
 ): string {
   const header = baseProfile ? `# Windsys-Base-Profile: ${baseProfile}\n` : '';
   return header + serializeYamlValue(data, 0).join('\n') + '\n';
+}
+
+export function parseWindowsBuildNumber(buildVer?: string | null): number | null {
+  const raw = String(buildVer || '').trim();
+  if (!raw) return null;
+  const m = raw.match(/^(\d{4,6})(?:\.\d+)?$/);
+  if (!m) return null;
+  const num = parseInt(m[1], 10);
+  return Number.isFinite(num) && num >= 10000 ? num : null;
+}
+
+export function isWindows10Build(buildVer?: string | null): boolean {
+  const num = parseWindowsBuildNumber(buildVer);
+  return num !== null && num >= 10240 && num < 22000;
+}
+
+export function isTweakSupportedForBuild(
+  minBuild: number | undefined,
+  buildVer?: string | null
+): boolean {
+  if (!minBuild || minBuild <= 0) return true;
+  const num = parseWindowsBuildNumber(buildVer);
+  if (num === null) return true;
+  return num >= minBuild;
 }

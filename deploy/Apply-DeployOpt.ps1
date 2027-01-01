@@ -23,75 +23,9 @@ function Write-OptLog {
     } catch { }
 }
 
-function Set-RegValue {
-    param(
-        [Parameter(Mandatory)][string]$Path,
-        [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][ValidateSet('DWord', 'String', 'ExpandString', 'MultiString', 'Binary')][string]$Type,
-        [Parameter(Mandatory)]$Value
-    )
-    try {
-        if ($Type -ne 'Binary' -and (Test-Path -LiteralPath $Path)) {
-            $existing = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
-            if ($null -ne $existing -and $null -ne $existing.PSObject.Properties[$Name]) {
-                $curVal = $existing.$Name
-                if ($Type -eq 'DWord' -and [int]$curVal -eq [int]$Value) {
-                    return
-                } elseif (($Type -eq 'String' -or $Type -eq 'ExpandString') -and ([string]$curVal -ceq [string]$Value)) {
-                    return
-                }
-            }
-        }
-        if (-not (Test-Path -LiteralPath $Path)) {
-            New-Item -Path $Path -Force -ErrorAction Stop | Out-Null
-        }
-        New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
-    } catch [System.UnauthorizedAccessException] {
-        Write-OptLog "INFO: $Path\$Name protected online by Windows UCPD (already pre-applied offline)."
-    } catch {
-        Write-OptLog "WARN: Failed to set $Path\$Name -> $($_.Exception.Message)"
-    }
-}
-
-function Get-EeaGeoInfo {
-    param([string]$CountryCode)
-    $geoMap = @{
-        # EU 27
-        'AT' = @{ Id = 14; Name = 'AT' }
-        'BE' = @{ Id = 21; Name = 'BE' }
-        'BG' = @{ Id = 35; Name = 'BG' }
-        'CY' = @{ Id = 59; Name = 'CY' }
-        'CZ' = @{ Id = 75; Name = 'CZ' }
-        'DE' = @{ Id = 94; Name = 'DE' }
-        'DK' = @{ Id = 61; Name = 'DK' }
-        'EE' = @{ Id = 70; Name = 'EE' }
-        'ES' = @{ Id = 217; Name = 'ES' }
-        'FI' = @{ Id = 77; Name = 'FI' }
-        'FR' = @{ Id = 84; Name = 'FR' }
-        'GR' = @{ Id = 98; Name = 'GR' }
-        'HR' = @{ Id = 108; Name = 'HR' }
-        'HU' = @{ Id = 109; Name = 'HU' }
-        'IE' = @{ Id = 68; Name = 'IE' }
-        'IT' = @{ Id = 118; Name = 'IT' }
-        'LT' = @{ Id = 141; Name = 'LT' }
-        'LU' = @{ Id = 147; Name = 'LU' }
-        'LV' = @{ Id = 140; Name = 'LV' }
-        'MT' = @{ Id = 163; Name = 'MT' }
-        'NL' = @{ Id = 176; Name = 'NL' }
-        'PL' = @{ Id = 191; Name = 'PL' }
-        'PT' = @{ Id = 193; Name = 'PT' }
-        'RO' = @{ Id = 200; Name = 'RO' }
-        'SE' = @{ Id = 221; Name = 'SE' }
-        'SI' = @{ Id = 212; Name = 'SI' }
-        'SK' = @{ Id = 143; Name = 'SK' }
-        # EFTA-EEA 3
-        'IS' = @{ Id = 110; Name = 'IS' }
-        'LI' = @{ Id = 145; Name = 'LI' }
-        'NO' = @{ Id = 177; Name = 'NO' }
-    }
-    $c = ([string]$CountryCode).Trim().ToUpper()
-    if (-not $geoMap.ContainsKey($c)) { $c = 'IE' }
-    return $geoMap[$c]
+$commonLib = Join-Path $PSScriptRoot 'Common-OptLib.ps1'
+if (Test-Path -LiteralPath $commonLib) {
+    . $commonLib
 }
 
 function Invoke-OOSU10 {
@@ -111,14 +45,20 @@ function Invoke-OOSU10 {
 }
 
 function Apply-EeaDeviceRegion {
-    if (-not ($cfg.eeaRegion -and $cfg.eeaRegion.enabled)) { return }
-    $geo = Get-EeaGeoInfo -CountryCode ([string]$cfg.eeaRegion.country)
-    Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion' -Name 'DeviceRegion' -Type DWord -Value $geo.Id
-    Write-OptLog "Set EEA DeviceRegion = $($geo.Id) ($($geo.Name))"
+    $eeaMode = Get-EeaMode -Config $cfg
+    if ($eeaMode -ne 'eea') { return }
+    $cfgGeoId = if ($null -ne $cfg.eeaRegion.PSObject.Properties['geoId']) { [int]$cfg.eeaRegion.geoId } else { 0 }
+    $geo = Get-EeaGeoInfo -CountryCode ([string]$cfg.eeaRegion.country) -ConfiguredGeoId $cfgGeoId
+    $drOk = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion' -Name 'DeviceRegion' -Type DWord -Value $geo.Id
+    if ($drOk) {
+        Write-OptLog "Set EEA DeviceRegion = $($geo.Id) ($($geo.Name))"
+    } else {
+        Write-OptLog "INFO: EEA DeviceRegion target $($geo.Id) ($($geo.Name)) was not applied online (see UCPD/WARN line above)."
+    }
     if ($cfg.eeaRegion.syncUserGeo) {
         $defGeo = 'Registry::HKEY_USERS\.DEFAULT\Control Panel\International\Geo'
-        Set-RegValue -Path $defGeo -Name 'Nation' -Type String -Value ([string]$geo.Id)
-        Set-RegValue -Path $defGeo -Name 'Name' -Type String -Value $geo.Name
+        $null = Set-RegValue -Path $defGeo -Name 'Nation' -Type String -Value ([string]$geo.Id)
+        $null = Set-RegValue -Path $defGeo -Name 'Name' -Type String -Value $geo.Name
         Write-OptLog "Synced .DEFAULT Geo = $($geo.Name) ($($geo.Id))"
 
         if ($Phase -eq 'Deploy') {
@@ -182,129 +122,35 @@ function Apply-EeaDeviceRegion {
 }
 
 function Apply-EdgeUninstall {
-    if (-not ($cfg.eeaRegion -and $cfg.eeaRegion.enabled -and $cfg.eeaRegion.uninstallEdge)) { return }
-    $edgeAppDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application'
-    if (Test-Path -LiteralPath $edgeAppDir) {
-        Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
-        $setupCandidates = Get-ChildItem -Path $edgeAppDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
-            Where-Object { $_.Directory.Name -eq 'Installer' -and $_.FullName -notmatch 'EdgeWebView' } |
-            Sort-Object LastWriteTime -Descending
-        if ($setupCandidates -and $setupCandidates.Count -gt 0) {
-            $edgeSetup = $setupCandidates[0].FullName
-            Write-OptLog "Attempting SYSTEM-level EEA Edge uninstall via: $edgeSetup"
-            try {
-                $proc = Start-Process -FilePath $edgeSetup -ArgumentList '--uninstall --msedge --system-level --verbose-logging --force-uninstall' -Wait -PassThru -WindowStyle Hidden
-                $stillPresent = Test-Path -LiteralPath (Join-Path $edgeAppDir 'msedge.exe')
-                Write-OptLog "Edge uninstall exited with code: $($proc.ExitCode); msedge.exe still present: $stillPresent"
-            } catch {
-                Write-OptLog "WARN: Edge uninstall failed: $($_.Exception.Message)"
-            }
+    $eeaMode = Get-EeaMode -Config $cfg
+    $shouldUninstall = ($eeaMode -eq 'edge_only') -or ($eeaMode -eq 'eea' -and $cfg.eeaRegion.uninstallEdge)
+    if (-not $shouldUninstall) { return }
+    $edgeBin = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+    if ($eeaMode -eq 'edge_only' -and $Phase -eq 'FirstLogon') {
+        if (Test-Path -LiteralPath $edgeBin) {
+            Invoke-EeaEdgeUninstall -ContextLabel 'SYSTEM-level (edge_only retry)'
         } else {
-            Write-OptLog 'INFO: Edge installer setup.exe not found; skipped.'
+            Write-OptLog 'INFO: edge_only FirstLogon check — msedge.exe already absent.'
         }
-    } else {
-        Write-OptLog 'INFO: Microsoft Edge application directory not present.'
+        $null = Invoke-RevertTempEeaDeviceRegion
+        return
+    }
+    Invoke-EeaEdgeUninstall -ContextLabel $(if ($eeaMode -eq 'edge_only') { 'SYSTEM-level (edge_only)' } else { 'SYSTEM-level' })
+    if ($eeaMode -eq 'edge_only' -and $Phase -eq 'Deploy') {
+        $null = Invoke-RevertTempEeaDeviceRegion
     }
 }
 
 function Apply-PowerPlan {
     $powerMode = [string]$cfg.tweaks.powerPlan
-    if ([string]::IsNullOrWhiteSpace($powerMode)) { $powerMode = 'auto' }
-    $ultimateGuid = 'e9a42b02-d5df-448d-aa00-03f14749eb61'
-    $balancedGuid = '381b4222-f694-41f0-9685-ff5bb260df2e'
-
-    $applyUltimate = $false
-    if ($powerMode -eq 'ultimate') {
-        $applyUltimate = $true
-        Write-OptLog 'PowerPlan=ultimate (forced by user config).'
-    } elseif ($powerMode -eq 'balanced') {
-        $applyUltimate = $false
-        Write-OptLog 'PowerPlan=balanced (forced by user config).'
-    } else {
-        $reason = @()
-        try {
-            $pwrLines = @(& powercfg.exe /a 2>&1 | ForEach-Object { [string]$_ })
-            $availLines = New-Object 'System.Collections.Generic.List[string]'
-            $inFirstBlock = $false
-            foreach ($ln in $pwrLines) {
-                if ([string]::IsNullOrWhiteSpace($ln)) {
-                    if ($inFirstBlock) { break }
-                    continue
-                }
-                if (-not $inFirstBlock) {
-                    $inFirstBlock = $true
-                    continue
-                }
-                $availLines.Add($ln)
-            }
-            $availBlock = $availLines -join "`n"
-            if ($availBlock -match '(?i)(?<![A-Z0-9])S0(?![A-Z0-9])') {
-                $reason += 'ModernStandby(S0ix)'
-            }
-        } catch { }
-        try {
-            $bats = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue
-            if ($bats) {
-                $reason += 'BatteryPresent'
-            }
-        } catch { }
-        try {
-            $cpus = Get-CimInstance -ClassName Win32_Processor -ErrorAction SilentlyContinue
-            foreach ($cpu in $cpus) {
-                if ($cpu.Name -match '(7900|7950|9900|9950)X3D') {
-                    $reason += "DualCcdX3D($($cpu.Name.Trim()))"
-                }
-            }
-        } catch { }
-
-        if ($reason.Count -eq 0) {
-            $applyUltimate = $true
-            Write-OptLog 'PowerPlan=auto -> Standard S3 desktop detected, activating Ultimate Performance.'
-        } else {
-            $applyUltimate = $false
-            Write-OptLog ("PowerPlan=auto -> Keeping Balanced due to: " + ($reason -join ', '))
-        }
-    }
-
-    try {
-        if ($applyUltimate) {
-            $targetGuid = $null
-            $listLines = @(& powercfg.exe /list 2>&1 | ForEach-Object { [string]$_ })
-            foreach ($ln in $listLines) {
-                if ($ln -match [regex]::Escape($ultimateGuid)) {
-                    $targetGuid = $ultimateGuid
-                    break
-                }
-            }
-            if (-not $targetGuid) {
-                foreach ($ln in $listLines) {
-                    if ($ln -match '(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}).*\((?:Ultimate Performance|卓越性能)\)') {
-                        $targetGuid = $Matches[1]
-                        break
-                    }
-                }
-            }
-            if (-not $targetGuid) {
-                $dupOut = (& powercfg.exe -duplicatescheme $ultimateGuid 2>&1) -join ' '
-                $m = [regex]::Match($dupOut, '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})')
-                $targetGuid = if ($m.Success) { $m.Groups[1].Value } else { $ultimateGuid }
-            }
-            & powercfg.exe -setactive $targetGuid | Out-Null
-            Write-OptLog "Activated Ultimate Performance scheme: $targetGuid (exit=$LASTEXITCODE)"
-        } else {
-            & powercfg.exe -setactive $balancedGuid | Out-Null
-            Write-OptLog "Activated Balanced scheme: $balancedGuid (exit=$LASTEXITCODE)"
-        }
-    } catch {
-        Write-OptLog "WARN: Power scheme switch failed: $($_.Exception.Message)"
-    }
+    Invoke-SmartPowerPlan -PowerMode $powerMode
 }
 
 function Apply-ReservedStorage {
     if (-not $cfg.tweaks.disableReservedStorage) { return }
     $rmPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\ReserveManager'
-    Set-RegValue -Path $rmPath -Name 'ShippedWithReserves' -Type DWord -Value 0
-    Set-RegValue -Path $rmPath -Name 'PassedPolicy' -Type DWord -Value 0
+    $null = Set-RegValue -Path $rmPath -Name 'ShippedWithReserves' -Type DWord -Value 0
+    $null = Set-RegValue -Path $rmPath -Name 'PassedPolicy' -Type DWord -Value 0
 
     $setupInProgress = 0
     try {
@@ -352,32 +198,37 @@ function Apply-Hibernate {
 }
 
 function Apply-MachinePolicies {
-    # 1. Re-enforce critical Win11 24H2-26H2 bypass & BitLocker protection
-    if ($cfg.bypass.oobeBypassNro) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE' -Name 'BypassNRO' -Type DWord -Value 1
+    $osBuild = Get-CurrentOsBuild
+    $isWin11 = ($osBuild -ge 22000)
+
+    # 1. Re-enforce critical bypass & BitLocker protection (Win11-only items gated by build >= 22000)
+    if ($isWin11 -and $cfg.bypass.oobeBypassNro) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE' -Name 'BypassNRO' -Type DWord -Value 1
         Write-OptLog 'Enforced OOBE\BypassNRO = 1'
     }
     if ($cfg.bypass.preventBitLockerAutoEncrypt) {
-        Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' -Name 'PreventDeviceEncryption' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\BitLocker' -Name 'PreventDeviceEncryption' -Type DWord -Value 1
         Write-OptLog 'Enforced BitLocker\PreventDeviceEncryption = 1'
     }
-    if ($cfg.bypass.hideUnsupportedHardwareWatermark) {
-        Set-RegValue -Path 'Registry::HKEY_USERS\.DEFAULT\Control Panel\UnsupportedHardwareNotificationCache' -Name 'SV2' -Type DWord -Value 0
+    if ($isWin11 -and $cfg.bypass.hideUnsupportedHardwareWatermark) {
+        $null = Set-RegValue -Path 'Registry::HKEY_USERS\.DEFAULT\Control Panel\UnsupportedHardwareNotificationCache' -Name 'SV2' -Type DWord -Value 0
         Write-OptLog 'Hidden unsupported hardware watermark for .DEFAULT profile (SV2 = 0)'
     }
 
     # 2. Native Windows 11 sudo mode (0=disabled, 1=forceNewWindow, 2=disableInput, 3=normal/inline)
-    $sudoMap = @{
-        'off'          = 0
-        'newwindow'    = 1
-        'disableinput' = 2
-        'inline'       = 3
-    }
-    $sudoKey = ([string]$cfg.features.builtinSudoMode).Trim().ToLower()
-    if ($sudoMap.ContainsKey($sudoKey)) {
-        $sudoVal = $sudoMap[$sudoKey]
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name 'Enabled' -Type DWord -Value $sudoVal
-        Write-OptLog "Set native sudo Enabled = $sudoVal ($sudoKey)"
+    if ($isWin11) {
+        $sudoMap = @{
+            'off'          = 0
+            'newwindow'    = 1
+            'disableinput' = 2
+            'inline'       = 3
+        }
+        $sudoKey = ([string]$cfg.features.builtinSudoMode).Trim().ToLower()
+        if ($sudoMap.ContainsKey($sudoKey)) {
+            $sudoVal = $sudoMap[$sudoKey]
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo' -Name 'Enabled' -Type DWord -Value $sudoVal
+            Write-OptLog "Set native sudo Enabled = $sudoVal ($sudoKey)"
+        }
     }
 
     # 3. EEA / EU DMA Region (pure safe registry, NEVER touches IntegratedServicesRegionPolicySet.json)
@@ -391,7 +242,7 @@ function Apply-MachinePolicies {
             Start-Service -Name 'mpssvc' -ErrorAction SilentlyContinue
         } catch { }
         foreach ($prof in @('DomainProfile', 'StandardProfile', 'PublicProfile')) {
-            Set-RegValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$prof" -Name 'EnableFirewall' -Type DWord -Value 0
+            $null = Set-RegValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$prof" -Name 'EnableFirewall' -Type DWord -Value 0
         }
         try {
             & netsh.exe advfirewall set allprofiles state off | Out-Null
@@ -399,7 +250,7 @@ function Apply-MachinePolicies {
         Write-OptLog 'Disabled Firewall profiles (mpssvc service kept running)'
     } elseif ($fwMode -eq 'enabled') {
         foreach ($prof in @('DomainProfile', 'StandardProfile', 'PublicProfile')) {
-            Set-RegValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$prof" -Name 'EnableFirewall' -Type DWord -Value 1
+            $null = Set-RegValue -Path "HKLM:\SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\$prof" -Name 'EnableFirewall' -Type DWord -Value 1
         }
         try {
             & netsh.exe advfirewall set allprofiles state on | Out-Null
@@ -407,49 +258,59 @@ function Apply-MachinePolicies {
         Write-OptLog 'Enabled Firewall profiles'
     }
 
-    # 5. SmartScreen
+    # 5. SmartScreen (Explorer/Edge only; intentionally no Windows\System\EnableSmartScreen GPO lock)
     $ssMode = [string]$cfg.tweaks.smartScreen
     if ($ssMode -eq 'disabled') {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Name 'EnableSmartScreen' -Type DWord -Value 0
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -Name 'SmartScreenEnabled' -Type String -Value 'Off'
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'SmartScreenEnabled' -Type DWord -Value 0
-        Write-OptLog 'Disabled SmartScreen policies'
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -Name 'SmartScreenEnabled' -Type String -Value 'Off'
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'SmartScreenEnabled' -Type DWord -Value 0
+        Write-OptLog 'Disabled SmartScreen (Explorer=Off, Edge policy=0; no Windows\System GPO lock)'
     } elseif ($ssMode -eq 'enabled') {
         Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System' -Name 'EnableSmartScreen' -ErrorAction SilentlyContinue
         Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name 'SmartScreenEnabled' -ErrorAction SilentlyContinue
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -Name 'SmartScreenEnabled' -Type String -Value 'Warn'
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer' -Name 'SmartScreenEnabled' -Type String -Value 'Warn'
         Write-OptLog 'Enabled SmartScreen (removed disable policies, SmartScreenEnabled=Warn)'
     }
 
-    # 6. Windows Defender notification hygiene
-    if ([string]$cfg.tweaks.defender -eq 'enabled') {
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender' -Name 'DisableAntiSpyware' -ErrorAction SilentlyContinue
-        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -ErrorAction SilentlyContinue
-        Write-OptLog 'Ensured Windows Defender remains enabled (removed disable policies)'
-    } elseif ([string]$cfg.tweaks.defender -eq 'disabled') {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender' -Name 'DisableAntiSpyware' -Type DWord -Value 1
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -Type DWord -Value 1
-        Write-OptLog 'Applied Defender disable policy (note: Tamper Protection may restrict runtime override)'
+    # 6. Windows Defender is intentionally left untouched (legacy securityAndTweaks.defender ignored as no-op).
+
+    # 6a. Built-in Administrator approval mode (required for Store/modern apps under Admin)
+    if ($cfg.tweaks.filterAdminToken) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'FilterAdministratorToken' -Type DWord -Value 1
+        Write-OptLog 'Enforced FilterAdministratorToken = 1'
     }
 
-    # 6b. AutoRun / AutoPlay machine policy (CurrentVersion\Policies\Explorer + non-volume MTP/PTP)
+    # 6b. RemoteRegistry hardening
+    if ($cfg.tweaks.disableRemoteRegistry) {
+        $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurePipeServers\winreg' -Name 'RemoteRegAccess' -Type DWord -Value 1
+        try {
+            Stop-Service -Name 'RemoteRegistry' -Force -ErrorAction SilentlyContinue
+            Set-Service -Name 'RemoteRegistry' -StartupType Disabled -ErrorAction SilentlyContinue
+        } catch { }
+        $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\RemoteRegistry' -Name 'Start' -Type DWord -Value 4
+        Write-OptLog 'Disabled RemoteRegistry service and restricted winreg access'
+    }
+
+    # 6c. AutoRun / AutoPlay machine policy (CurrentVersion\Policies\Explorer + non-volume MTP/PTP)
     if ($cfg.tweaks.disableAutoRun) {
         $polExp = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'
-        Set-RegValue -Path $polExp -Name 'NoDriveTypeAutoRun' -Type DWord -Value 255
-        Set-RegValue -Path $polExp -Name 'NoAutorun' -Type DWord -Value 1
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Name 'NoAutoplayfornonVolume' -Type DWord -Value 1
+        $null = Set-RegValue -Path $polExp -Name 'NoDriveTypeAutoRun' -Type DWord -Value 255
+        $null = Set-RegValue -Path $polExp -Name 'NoAutorun' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Name 'NoAutoplayfornonVolume' -Type DWord -Value 1
         Write-OptLog 'Disabled AutoRun via CurrentVersion\Policies\Explorer and non-volume AutoPlay policy'
     }
 
-    # 6c. Search box web suggestions machine policy
+    # 6d. Search box web suggestions machine policy
     if ($cfg.tweaks.disableSearchBoxSuggestions) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Name 'DisableSearchBoxSuggestions' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Name 'DisableSearchBoxSuggestions' -Type DWord -Value 1
         Write-OptLog 'Disabled search box suggestions via HKLM policy'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Name 'DisableSearchBoxSuggestions' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored SearchBoxSuggestions policy after OOSU10++ (disabled in profile)'
     }
 
     # 6d. NumLock default on login screen (.DEFAULT hive)
     if ($cfg.tweaks.numLockOnLogin) {
-        Set-RegValue -Path 'Registry::HKEY_USERS\.DEFAULT\Control Panel\Keyboard' -Name 'InitialKeyboardIndicators' -Type String -Value '2147483650'
+        $null = Set-RegValue -Path 'Registry::HKEY_USERS\.DEFAULT\Control Panel\Keyboard' -Name 'InitialKeyboardIndicators' -Type String -Value '2147483650'
         Write-OptLog 'Set .DEFAULT InitialKeyboardIndicators = 2147483650'
     }
 
@@ -470,7 +331,7 @@ function Apply-MachinePolicies {
             @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent'; N = 'DisableWindowsConsumerFeatures'; T = 'DWord'; V = 1 }
         )
         foreach ($item in $regItems) {
-            Set-RegValue -Path $item.P -Name $item.N -Type $item.T -Value $item.V
+            $null = Set-RegValue -Path $item.P -Name $item.N -Type $item.T -Value $item.V
         }
 
         try {
@@ -496,96 +357,177 @@ function Apply-MachinePolicies {
             } catch { }
         }
         Write-OptLog 'Applied modern telemetry & privacy settings (SSD TRIM & BootExecute preserved)'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        $toRemove = @(
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'AllowTelemetry' },
+            @{ P = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection'; R = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection'; N = 'AllowTelemetry' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'DoNotShowFeedbackNotifications' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'DisableOneSettingsDownloads' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection'; N = 'LimitDiagnosticLogCollection' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; N = 'AITEnable' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AppCompat'; N = 'DisableInventory' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\TabletPC'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\TabletPC'; N = 'PreventHandwritingDataSharing' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\HandwritingErrorReports'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\HandwritingErrorReports'; N = 'PreventHandwritingErrorReports' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\SQMClient\Windows'; R = 'HKLM\SOFTWARE\Policies\Microsoft\SQMClient\Windows'; N = 'CEIPEnable' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\AdvertisingInfo'; N = 'DisabledByGroupPolicy' },
+            @{ P = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent'; R = 'HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent'; N = 'DisableWindowsConsumerFeatures' }
+        )
+        foreach ($rm in $toRemove) {
+            Remove-ItemProperty -LiteralPath $rm.P -Name $rm.N -ErrorAction SilentlyContinue
+            if (Test-Path -LiteralPath $rm.P) {
+                $chk = Get-ItemProperty -LiteralPath $rm.P -Name $rm.N -ErrorAction SilentlyContinue
+                if ($null -ne $chk -and $null -ne $chk.PSObject.Properties[$rm.N]) {
+                    $prevEap = $ErrorActionPreference
+                    $ErrorActionPreference = 'Continue'
+                    & reg.exe delete $rm.R /v $rm.N /f 2>&1 | Out-Null
+                    $drc = $LASTEXITCODE
+                    $ErrorActionPreference = $prevEap
+                    $chk2 = Get-ItemProperty -LiteralPath $rm.P -Name $rm.N -ErrorAction SilentlyContinue
+                    if ($null -ne $chk2 -and $null -ne $chk2.PSObject.Properties[$rm.N]) {
+                        if ($rm.R -eq 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' -and $rm.N -eq 'AllowTelemetry') {
+                            Write-OptLog 'INFO: HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection\AllowTelemetry retained online by active DiagTrack (authoritative Policies\...\DataCollection removed).'
+                        } else {
+                            Write-OptLog "WARN: Failed to remove $($rm.R)\$($rm.N) after OOSU10++ (reg exit=$drc)"
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            Set-Service -Name 'DiagTrack' -StartupType Automatic -ErrorAction SilentlyContinue
+        } catch { }
+        Write-OptLog 'Restored telemetry policies after OOSU10++ (disableTelemetry=false in profile)'
     }
 
     # 7b. Windows Error Reporting (independently controlled by disableWer, decoupled from disableTelemetry)
     if ($cfg.tweaks.disableWer) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting' -Name 'Disabled' -Type DWord -Value 1
+        $werPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting'
+        $null = Set-RegValue -Path $werPol -Name 'Disabled' -Type DWord -Value 1
+        $null = Set-RegValue -Path $werPol -Name 'LoggingDisabled' -Type DWord -Value 1
         Write-OptLog 'Disabled Windows Error Reporting via policy'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        $werPol = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting'
+        Remove-ItemProperty -Path $werPol -Name 'Disabled' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $werPol -Name 'LoggingDisabled' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored Windows Error Reporting policy after OOSU10++ (disableWer=false in profile)'
     }
 
     # 7c. Machine-wide startup delay & SIUF feedback rules
     if ($cfg.tweaks.disableStartupDelay) {
         $ser = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Serialize'
-        Set-RegValue -Path $ser -Name 'StartupDelayInMSec' -Type DWord -Value 0
-        Set-RegValue -Path $ser -Name 'WaitForIdleState' -Type DWord -Value 0
+        $null = Set-RegValue -Path $ser -Name 'StartupDelayInMSec' -Type DWord -Value 0
+        $null = Set-RegValue -Path $ser -Name 'WaitForIdleState' -Type DWord -Value 0
         Write-OptLog 'Set HKLM Explorer\Serialize StartupDelayInMSec=0 & WaitForIdleState=0'
     }
     if ($cfg.tweaks.disableSiufFeedback) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Siuf\Rules' -Name 'NumberOfSIUFInPeriod' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Siuf\Rules' -Name 'NumberOfSIUFInPeriod' -Type DWord -Value 0
         Write-OptLog 'Set HKLM Siuf\Rules\NumberOfSIUFInPeriod = 0'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Siuf\Rules' -Name 'NumberOfSIUFInPeriod' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored HKLM SIUF feedback policy after OOSU10++ (disableSiufFeedback=false in profile)'
     }
 
     # 8. Privacy experience suppression
     if ($cfg.tweaks.disablePrivacyExperience) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name 'DisablePrivacyExperience' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' -Name 'DisablePrivacyExperience' -Type DWord -Value 1
+        if (-not $isWin11) {
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' -Name 'AllowCortana' -Type DWord -Value 0
+        }
         Write-OptLog 'Disabled OOBE privacy experience prompt'
     }
 
-    # 9. Copilot, Recall & Widgets Policies (Win11 24H2-26H2)
+    # 9. Copilot, Recall & Widgets Policies
     if ($cfg.tweaks.disableCopilot) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' -Name 'TurnOffWindowsCopilot' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' -Name 'TurnOffWindowsCopilot' -Type DWord -Value 1
         Write-OptLog 'Disabled Windows Copilot via policy'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot' -Name 'TurnOffWindowsCopilot' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored Windows Copilot policy after OOSU10++ (disableCopilot=false in profile)'
     }
-    if ($cfg.tweaks.disableRecall) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'DisableAIDataAnalysis' -Type DWord -Value 1
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'AllowRecallEnablement' -Type DWord -Value 0
-        Write-OptLog 'Disabled Windows Recall / AI Data Analysis via policy'
+    if ($isWin11) {
+        if ($cfg.tweaks.disableRecall) {
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'DisableAIDataAnalysis' -Type DWord -Value 1
+            $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'AllowRecallEnablement' -Type DWord -Value 0
+            Write-OptLog 'Disabled Windows Recall / AI Data Analysis via policy'
+        } elseif ($cfg.tweaks.runOOSU10) {
+            Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'DisableAIDataAnalysis' -ErrorAction SilentlyContinue
+            Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI' -Name 'AllowRecallEnablement' -ErrorAction SilentlyContinue
+            Write-OptLog 'Restored Windows Recall policy after OOSU10++ (disableRecall=false in profile)'
+        }
     }
     if ($cfg.tweaks.disableWidgetsPolicy) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests' -Type DWord -Value 0
-        Write-OptLog 'Disabled Widgets / NewsAndInterests via policy'
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' -Name 'EnableFeeds' -Type DWord -Value 0
+        Write-OptLog 'Disabled Widgets / Win10 News & Interests via policy'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'AllowNewsAndInterests' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' -Name 'EnableFeeds' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored Widgets / Feeds policies after OOSU10++ (disableWidgetsPolicy=false in profile)'
+    }
+    if ($cfg.tweaks.disablePca) {
+        # Safe Group Policy only: suppresses PCA prompts without stopping PcaSvc service
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat' -Name 'DisablePCA' -Type DWord -Value 1
+        Write-OptLog 'Disabled Program Compatibility Assistant via policy (DisablePCA=1, PcaSvc kept intact)'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppCompat' -Name 'DisablePCA' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored PCA policy after OOSU10++ (disablePca=false in profile)'
     }
 
     # 10. KB5028723 Personal Data Export Notice suppression
     if ($cfg.tweaks.disablePersonalDataExportNotice) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' -Name 'PersonalDataExportedNoticeShown' -Type DWord -Value 1
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE' -Name 'DisableVoice' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection' -Name 'PersonalDataExportedNoticeShown' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE' -Name 'DisableVoice' -Type DWord -Value 1
     }
 
     # 11. CrashControl sane defaults (keep dump & auto-reboot on BSOD; NEVER touch BootExecute!)
-    Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name 'LogEvent' -Type DWord -Value 1
-    Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name 'AutoReboot' -Type DWord -Value 1
+    $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name 'LogEvent' -Type DWord -Value 1
+    $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name 'AutoReboot' -Type DWord -Value 1
+    # Winlogon reads AutoRestartShell from HKLM (NOT HKCU)
+    $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
 
-    # 12. Like LTSC Feature Update lock (re-enforce)
+    # 12. Like LTSC Feature Update lock (re-enforce; auto-detect Windows 10 vs Windows 11 ProductVersion)
     if ($cfg.likeLtsc -and $cfg.likeLtsc.pauseFeatureUpdates -and -not [string]::IsNullOrWhiteSpace([string]$cfg.likeLtsc.targetReleaseVersion)) {
         $trv = ([string]$cfg.likeLtsc.targetReleaseVersion).Trim().ToUpper()
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersion' -Type DWord -Value 1
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ProductVersion' -Type String -Value 'Windows 11'
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersionInfo' -Type String -Value $trv
-        Write-OptLog "Enforced Like LTSC TargetReleaseVersionInfo = $trv"
+        $productVer = if ($isWin11) { 'Windows 11' } else { 'Windows 10' }
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersion' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ProductVersion' -Type String -Value $productVer
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'TargetReleaseVersionInfo' -Type String -Value $trv
+        Write-OptLog "Enforced Like LTSC ProductVersion=$productVer TargetReleaseVersionInfo=$trv (build=$osBuild)"
     }
 
-    # 13. Extended safe Win11 24H2-26H2 machine policies
-    if ($cfg.tweaks.disableAppAiFeatures) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\WindowsNotepad' -Name 'DisableAIFeatures' -Type DWord -Value 1
+    # 13. Extended safe machine policies (Win11-only items gated by build >= 22000)
+    if ($isWin11 -and $cfg.tweaks.disableAppAiFeatures) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\WindowsNotepad' -Name 'DisableAIFeatures' -Type DWord -Value 1
         $paintKey = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint'
         foreach ($v in @('DisableCocreator', 'DisableGenerativeFill', 'DisableImageCreator', 'DisableGenerativeErase', 'DisableRemoveBackground')) {
-            Set-RegValue -Path $paintKey -Name $v -Type DWord -Value 1
+            $null = Set-RegValue -Path $paintKey -Name $v -Type DWord -Value 1
         }
         Write-OptLog 'Disabled Notepad & Paint AI features via policy'
     }
-    if ($cfg.tweaks.disableSettingsHomeAndAds) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' -Name 'DisableConsumerAccountStateContent' -Type DWord -Value 1
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name 'SettingsPageVisibility' -Type String -Value 'hide:home'
+    if ($isWin11 -and $cfg.tweaks.disableSettingsHomeAndAds) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent' -Name 'DisableConsumerAccountStateContent' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name 'SettingsPageVisibility' -Type String -Value 'hide:home'
         Write-OptLog 'Hid Settings Home page & consumer account banners'
     }
     if ($cfg.tweaks.disableGameDvr) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -Type DWord -Value 0
         Write-OptLog 'Disabled Game DVR policy (HKLM)'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR' -Name 'AllowGameDVR' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored HKLM GameDVR policy after OOSU10++ (disableGameDvr=false in profile)'
     }
     if ($cfg.tweaks.disableFastStartup) {
-        Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power' -Name 'HiberbootEnabled' -Type DWord -Value 0
         Write-OptLog 'Disabled Fast Startup (HiberbootEnabled = 0)'
     }
     if ($cfg.tweaks.disableModernStandbyNet) {
         $pwrKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Power\PowerSettings\f15576e8-98b7-4186-b944-eafa664402d9'
-        Set-RegValue -Path $pwrKey -Name 'ACSettingIndex' -Type DWord -Value 0
-        Set-RegValue -Path $pwrKey -Name 'DCSettingIndex' -Type DWord -Value 0
+        $null = Set-RegValue -Path $pwrKey -Name 'ACSettingIndex' -Type DWord -Value 0
+        $null = Set-RegValue -Path $pwrKey -Name 'DCSettingIndex' -Type DWord -Value 0
         Write-OptLog 'Disabled Modern Standby (S0ix) networking on AC/DC'
     }
     if ($cfg.tweaks.enableLongPaths) {
-        Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -Type DWord -Value 1
         Write-OptLog 'Enabled NTFS LongPathsEnabled = 1'
     }
     if ($cfg.tweaks.hideDuplicateRemovableDrives) {
@@ -601,26 +543,92 @@ function Apply-MachinePolicies {
     }
     if ($cfg.tweaks.disableDeliveryOptimization) {
         # HTTP-only Delivery Optimization; NEVER disable DoSvc service (required by Store/WinGet)
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' -Name 'DODownloadMode' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' -Name 'DODownloadMode' -Type DWord -Value 0
         Write-OptLog 'Set Delivery Optimization DODownloadMode = 0 (HTTP only, DoSvc kept intact)'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization' -Name 'DODownloadMode' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored Delivery Optimization policy after OOSU10++ (disableDeliveryOptimization=false in profile)'
     }
     if ($cfg.tweaks.excludeDriverUpdates) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -Type DWord -Value 1
         Write-OptLog 'Excluded driver updates from Windows quality updates'
+    } elseif ($cfg.tweaks.runOOSU10) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate' -Name 'ExcludeWUDriversInQualityUpdate' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored WU driver update policy after OOSU10++ (excludeDriverUpdates=false in profile)'
     }
-    if ($cfg.tweaks.disableLockScreenWidgets) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'DisableWidgetsOnLockScreen' -Type DWord -Value 1
+    if ($isWin11 -and $cfg.tweaks.disableLockScreenWidgets) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Dsh' -Name 'DisableWidgetsOnLockScreen' -Type DWord -Value 1
         Write-OptLog 'Disabled lock screen widgets via policy'
     }
     if ($cfg.tweaks.disableSearchHighlights) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' -Name 'EnableDynamicContentInWSB' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' -Name 'EnableDynamicContentInWSB' -Type DWord -Value 0
         Write-OptLog 'Disabled taskbar Search Highlights via policy'
+    } elseif ($cfg.tweaks.runOOSU10 -and ((Get-EeaMode -Config $cfg) -ne 'eea')) {
+        Remove-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Search' -Name 'EnableDynamicContentInWSB' -ErrorAction SilentlyContinue
+        Write-OptLog 'Restored Search Highlights policy after OOSU10++ (disableSearchHighlights=false in profile)'
     }
     if ($cfg.tweaks.disableWindowsBackup) {
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync' -Name 'EnableWindowsBackup' -Type DWord -Value 0
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsBackupAndRestore\NodeValues' -Name 'EnableWindowsRestore' -Type DWord -Value 0
-        Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\OneDrive' -Name 'KFMBlockOptIn' -Type DWord -Value 1
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\SettingSync' -Name 'EnableWindowsBackup' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsBackupAndRestore\NodeValues' -Name 'EnableWindowsRestore' -Type DWord -Value 0
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\OneDrive' -Name 'KFMBlockOptIn' -Type DWord -Value 1
         Write-OptLog 'Disabled Windows Backup/Restore and OneDrive KFM opt-in'
+    }
+
+    # 14. Native machine-level system, shell & Windows Update policies (migrated from TIS)
+    if ($cfg.tweaks.disableBandwidthLimit) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched' -Name 'NonBestEffortLimit' -Type DWord -Value 0
+        Write-OptLog 'Disabled QoS NonBestEffortLimit (0%)'
+    }
+    if ($cfg.tweaks.showThisPCIcon) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel' -Name '{20D04FE0-3AEA-1069-A2D8-08002B30309D}' -Type DWord -Value 0
+    }
+    if ($cfg.tweaks.showUserFolderIcon) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\HideDesktopIcons\NewStartPanel' -Name '{59031a47-3f72-44a7-89c5-5595fe6b30ee}' -Type DWord -Value 0
+    }
+    if ($cfg.tweaks.removeShortcutArrow) {
+        Ensure-BlankShortcutIcon
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Shell Icons' -Name '29' -Type ExpandString -Value '%SystemRoot%\Blank.ico,0'
+        Write-OptLog 'Applied transparent shortcut arrow overlay via Shell Icons\29'
+    }
+    if ($cfg.tweaks.disableStartMenuNewAppHighlight) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Explorer' -Name 'HideRecentlyAddedApps' -Type DWord -Value 1
+    }
+    if ($cfg.tweaks.enablePhotoViewer) {
+        $pvAssoc = 'HKLM:\SOFTWARE\Microsoft\Windows Photo Viewer\Capabilities\FileAssociations'
+        foreach ($ext in @('.bmp', '.dib', '.gif', '.jfif', '.jpe', '.jpeg', '.jpg', '.jxr', '.png', '.tif')) {
+            $null = Set-RegValue -Path $pvAssoc -Name $ext -Type String -Value 'PhotoViewer.FileAssoc.Tiff'
+        }
+        Write-OptLog 'Registered classic Windows Photo Viewer file associations'
+    }
+    if ($cfg.tweaks.enableDeveloperMode) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock' -Name 'AllowDevelopmentWithoutDevLicense' -Type DWord -Value 1
+        Write-OptLog 'Enabled Windows Developer Mode policy'
+    }
+    if ($cfg.tweaks.disableOfflineFilesMenu) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked' -Name '{474C98EE-CF3D-41f5-80E3-4AAB0AB04301}' -Type String -Value ''
+    }
+    if ($cfg.tweaks.disableSharingMenu) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked' -Name '{f81e9010-6ea4-11ce-a7ff-00aa003ca9f6}' -Type String -Value ''
+    }
+    if ($cfg.tweaks.wuAutoInstallMinor) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name 'AutoInstallMinorUpdates' -Type DWord -Value 1
+    }
+    if ($cfg.tweaks.wuNoAutoRebootLoggedOn) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' -Name 'NoAutoRebootWithLoggedOnUsers' -Type DWord -Value 1
+    }
+    if ($cfg.tweaks.wuSkipMsrt) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Policies\Microsoft\MRT' -Name 'DontOfferThroughWUAU' -Type DWord -Value 1
+    }
+    if ($cfg.tweaks.disableOneDriveAutoInstall) {
+        foreach ($odLnk in @(
+            (Join-Path $env:SystemDrive 'Users\Default\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\OneDrive.lnk'),
+            (Join-Path $env:PUBLIC 'Desktop\OneDrive.lnk'),
+            (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs\OneDrive.lnk')
+        )) {
+            if (Test-Path -LiteralPath $odLnk) {
+                Remove-Item -LiteralPath $odLnk -Force -ErrorAction SilentlyContinue
+            }
+        }
     }
 }
 
@@ -647,15 +655,51 @@ switch ($Phase) {
         Apply-Hibernate
     }
     'FirstLogon' {
-        # Post-OOBE enforcement (SystemSetupInProgress=0, defeats Chinese ISO OOBE region reset)
-        Apply-EeaDeviceRegion
-        Apply-ReservedStorage
-        Apply-PowerPlan
-        Apply-Hibernate
-        Apply-EdgeUninstall
+        # Idempotent cross-process guard: runs once whether invoked by WTDR -FirstLogon or Apply-DesktopOpt fallback
+        $doneMarker = Join-Path $env:SystemRoot 'Temp\WindsysModernOpt_FirstLogon.done'
+        $mutex = $null
+        $acquired = $false
+        try {
+            $mutex = New-Object System.Threading.Mutex($false, 'Global\WindsysModernOptFirstLogon')
+            try {
+                $acquired = $mutex.WaitOne(60000)
+            } catch [System.Threading.AbandonedMutexException] {
+                $acquired = $true
+                Write-OptLog 'INFO: Acquired abandoned FirstLogon mutex; continuing safely.'
+            }
+            if (-not $acquired) {
+                Write-OptLog 'WARN: Timed out waiting for Global\WindsysModernOptFirstLogon mutex (60s).'
+            } elseif (Test-Path -LiteralPath $doneMarker) {
+                Write-OptLog 'INFO: FirstLogon phase already completed; skipping duplicate invocation.'
+            } else {
+                # Post-OOBE enforcement (SystemSetupInProgress=0, defeats Chinese ISO OOBE region reset)
+                Apply-EeaDeviceRegion
+                Apply-ReservedStorage
+                Apply-PowerPlan
+                Apply-Hibernate
+                Apply-EdgeUninstall
+                try {
+                    $markerDir = Split-Path -Parent $doneMarker
+                    if (-not (Test-Path -LiteralPath $markerDir)) {
+                        New-Item -ItemType Directory -Path $markerDir -Force | Out-Null
+                    }
+                    Set-Content -LiteralPath $doneMarker -Value (Get-Date).ToString('o') -Encoding UTF8 -ErrorAction Stop
+                    Write-OptLog "Wrote FirstLogon completion marker: $doneMarker"
+                } catch {
+                    Write-OptLog "WARN: Failed writing FirstLogon completion marker: $($_.Exception.Message)"
+                }
+            }
+        } finally {
+            if ($acquired -and $null -ne $mutex) {
+                try { $mutex.ReleaseMutex() } catch { }
+            }
+            if ($null -ne $mutex) {
+                try { $mutex.Dispose() } catch { }
+            }
+        }
     }
     'ReassertPolicies' {
-        # Re-assert HKLM policies after elevated desktop PreTis OOSU10++ run
+        # Re-assert HKLM policies after elevated desktop OOSU10++ run
         Apply-MachinePolicies
     }
 }

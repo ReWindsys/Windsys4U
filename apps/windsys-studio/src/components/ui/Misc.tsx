@@ -161,6 +161,7 @@ export function CodeBlock({
 
 export function FormField({
   label,
+  labelExtra,
   htmlFor,
   help,
   description,
@@ -169,6 +170,7 @@ export function FormField({
   className,
 }: {
   label: string;
+  labelExtra?: React.ReactNode;
   htmlFor?: string;
   help?: Partial<OptionHelpItem>;
   description?: string;
@@ -182,6 +184,7 @@ export function FormField({
         <label htmlFor={htmlFor} className="text-[12px] font-medium text-fg-secondary">
           {label}
         </label>
+        {labelExtra}
         <HelpTip help={help} />
       </div>
       {children}

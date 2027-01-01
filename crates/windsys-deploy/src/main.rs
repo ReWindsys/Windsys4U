@@ -5,13 +5,13 @@ mod policy;
 #[cfg(windows)]
 mod win {
     use crate::policy::{SystemSnapshot, WatcherAction, WatcherConfig, WatcherState};
-    use std::ffi::c_void;
     use std::fs::{create_dir_all, OpenOptions};
     use std::io::Write;
     use std::path::PathBuf;
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, GetLastError, FALSE, HANDLE, LUID, SYSTEMTIME, TRUE,
+        CloseHandle, GetLastError, BOOL, FALSE, HANDLE, HWND, LPARAM, LUID, SYSTEMTIME, TRUE,
+        WAIT_OBJECT_0,
     };
     use windows_sys::Win32::Security::{
         AdjustTokenPrivileges, LookupPrivilegeValueW, LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED,
@@ -36,6 +36,9 @@ mod win {
         CreateEventW, CreateProcessW, GetCurrentProcess, GetCurrentProcessId, GetExitCodeProcess,
         OpenProcess, OpenProcessToken, TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW,
         DETACHED_PROCESS, INFINITE, PROCESS_INFORMATION, PROCESS_TERMINATE, STARTUPINFOW,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
     };
 
     const ERROR_SUCCESS: u32 = 0;
@@ -98,7 +101,7 @@ mod win {
         unsafe {
             let hmod = GetModuleHandleW(ntdll.as_ptr());
             if !hmod.is_null() {
-                if let Some(proc_ptr) = GetProcAddress(hmod, b"RtlGetVersion\0".as_ptr()) {
+                if let Some(proc_ptr) = GetProcAddress(hmod, c"RtlGetVersion".as_ptr().cast()) {
                     let rtl_get_version: unsafe extern "system" fn(*mut RtlOsVersionInfoW) -> i32 =
                         std::mem::transmute_copy(&proc_ptr);
                     let mut info: RtlOsVersionInfoW = std::mem::zeroed();
@@ -151,7 +154,7 @@ mod win {
                     None
                 };
             }
-            let mut buf = vec![0u16; (buf_bytes as usize + 1) / 2];
+            let mut buf = vec![0u16; (buf_bytes as usize).div_ceil(2)];
             let rc2 = RegQueryValueExW(
                 hkey,
                 val_w.as_ptr(),
@@ -242,6 +245,8 @@ mod win {
                 r"SYSTEM\Setup",
                 "SetupShutdownRequired",
             ),
+            oobe_in_progress: read_hklm_reg_dword(r"SYSTEM\Setup", "OOBEInProgress"),
+            setup_type: read_hklm_reg_dword(r"SYSTEM\Setup", "SetupType"),
             child_setup_complete: read_hklm_reg_dword(
                 r"SYSTEM\Setup\Status\ChildCompletion",
                 "setup.exe",
@@ -256,29 +261,101 @@ mod win {
         }
     }
 
-    fn terminate_processes_by_name(target_lower: &str) -> usize {
+    struct CloseWindowCtx {
+        pids: *const u32,
+        len: usize,
+        posted: usize,
+    }
+
+    unsafe extern "system" fn enum_close_windows(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam as *mut CloseWindowCtx);
+        let mut win_pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut win_pid);
+        let slice = std::slice::from_raw_parts(ctx.pids, ctx.len);
+        if slice.contains(&win_pid) && PostMessageW(hwnd, WM_CLOSE, 0, 0) != 0 {
+            ctx.posted += 1;
+        }
+        TRUE
+    }
+
+    fn collect_wtdr_target_pids(target_wtdr_pid: Option<u32>) -> Vec<u32> {
         let self_pid = unsafe { GetCurrentProcessId() };
-        let mut killed = 0usize;
-        for (pid, name) in list_running_processes() {
-            if pid == 0 || pid == self_pid || !name.eq_ignore_ascii_case(target_lower) {
-                continue;
+        let procs = list_running_processes();
+        let mut targets = Vec::new();
+        if let Some(preferred) = target_wtdr_pid {
+            if preferred != 0
+                && preferred != self_pid
+                && procs
+                    .iter()
+                    .any(|(pid, name)| *pid == preferred && name.eq_ignore_ascii_case("wtdr.exe"))
+            {
+                targets.push(preferred);
             }
+        }
+        for (pid, name) in procs {
+            if pid != 0
+                && pid != self_pid
+                && name.eq_ignore_ascii_case("wtdr.exe")
+                && !targets.contains(&pid)
+            {
+                targets.push(pid);
+            }
+        }
+        targets
+    }
+
+    fn terminate_hung_wtdr(target_wtdr_pid: Option<u32>) -> usize {
+        let targets = collect_wtdr_target_pids(target_wtdr_pid);
+        if targets.is_empty() {
+            return 0;
+        }
+
+        // Step 1: Attempt graceful WM_CLOSE first before falling back to TerminateProcess.
+        let mut ctx = CloseWindowCtx {
+            pids: targets.as_ptr(),
+            len: targets.len(),
+            posted: 0,
+        };
+        unsafe {
+            EnumWindows(Some(enum_close_windows), (&mut ctx as *mut CloseWindowCtx) as LPARAM);
+        }
+        if ctx.posted > 0 {
+            log_line(&format!(
+                "Posted WM_CLOSE to {} WTDR window(s) for PID(s) {targets:?}; waiting up to 3s for clean exit.",
+                ctx.posted
+            ));
+            let wait_start = unsafe { GetTickCount64() };
+            while unsafe { GetTickCount64() }.saturating_sub(wait_start) < 3_000 {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                if collect_wtdr_target_pids(target_wtdr_pid).is_empty() {
+                    log_line(&format!(
+                        "WTDR.exe PID(s) {targets:?} exited gracefully after WM_CLOSE."
+                    ));
+                    return targets.len();
+                }
+            }
+        }
+
+        // Step 2: Force-terminate any remaining WTDR.exe PID(s).
+        let remaining = collect_wtdr_target_pids(target_wtdr_pid);
+        let mut killed = 0usize;
+        for pid in remaining {
             unsafe {
                 let hproc = OpenProcess(PROCESS_TERMINATE, FALSE, pid);
                 if !hproc.is_null() {
                     if TerminateProcess(hproc, 0) != 0 {
                         killed += 1;
-                        log_line(&format!("Terminated hung {name} (PID {pid})."));
+                        log_line(&format!("Terminated hung wtdr.exe (PID {pid})."));
                     } else {
                         log_line(&format!(
-                            "WARN: TerminateProcess failed for {name} (PID {pid}), GLE={}.",
+                            "WARN: TerminateProcess failed for wtdr.exe (PID {pid}), GLE={}.",
                             GetLastError()
                         ));
                     }
                     CloseHandle(hproc);
                 } else {
                     log_line(&format!(
-                        "WARN: OpenProcess(PROCESS_TERMINATE) failed for {name} (PID {pid}), GLE={}.",
+                        "WARN: OpenProcess(PROCESS_TERMINATE) failed for wtdr.exe (PID {pid}), GLE={}.",
                         GetLastError()
                     ));
                 }
@@ -366,7 +443,7 @@ mod win {
         let shutdown_exe = sys_root.join("System32").join("shutdown.exe");
         let cmd_line = format!("\"{}\" /r /f /t 0", shutdown_exe.display());
         match spawn_process(&cmd_line, CREATE_NO_WINDOW) {
-            Ok((hproc, hthread)) => {
+            Ok((hproc, hthread, _pid)) => {
                 unsafe {
                     CloseHandle(hthread);
                     CloseHandle(hproc);
@@ -381,7 +458,7 @@ mod win {
         }
     }
 
-    fn spawn_process(cmd_line: &str, creation_flags: u32) -> Result<(HANDLE, HANDLE), String> {
+    fn spawn_process(cmd_line: &str, creation_flags: u32) -> Result<(HANDLE, HANDLE, u32), String> {
         let mut cmd_w = to_wide_null(cmd_line);
         unsafe {
             let mut si: STARTUPINFOW = std::mem::zeroed();
@@ -394,7 +471,7 @@ mod win {
                 null(),
                 FALSE,
                 creation_flags,
-                null() as *const c_void,
+                null(),
                 null(),
                 &si,
                 &mut pi,
@@ -402,14 +479,14 @@ mod win {
             if ok == 0 {
                 return Err(format!("CreateProcessW failed GLE={}", GetLastError()));
             }
-            Ok((pi.hProcess, pi.hThread))
+            Ok((pi.hProcess, pi.hThread, pi.dwProcessId))
         }
     }
 
-    pub fn spawn_detached_watcher() -> Result<(), String> {
+    pub fn spawn_detached_watcher(wtdr_pid: u32) -> Result<(), String> {
         let exe = std::env::current_exe().map_err(|e| format!("current_exe failed: {e}"))?;
-        let cmd = format!("\"{}\" --watch-cmdline", exe.display());
-        let (hproc, hthread) = spawn_process(&cmd, CREATE_NO_WINDOW | DETACHED_PROCESS)?;
+        let cmd = format!("\"{}\" --watch-cmdline --wtdr-pid {wtdr_pid}", exe.display());
+        let (hproc, hthread, _pid) = spawn_process(&cmd, CREATE_NO_WINDOW | DETACHED_PROCESS)?;
         unsafe {
             CloseHandle(hthread);
             CloseHandle(hproc);
@@ -417,11 +494,17 @@ mod win {
         Ok(())
     }
 
-    pub fn run_wtdr_sync(wtdr_path: &std::path::Path) -> Result<u32, String> {
+    pub fn spawn_wtdr(wtdr_path: &std::path::Path) -> Result<(HANDLE, u32), String> {
         let cmd = format!("\"{}\" -Deploy", wtdr_path.display());
-        let (hproc, hthread) = spawn_process(&cmd, 0)?;
+        let (hproc, hthread, pid) = spawn_process(&cmd, 0)?;
         unsafe {
             CloseHandle(hthread);
+        }
+        Ok((hproc, pid))
+    }
+
+    pub fn wait_process_exit(hproc: HANDLE) -> Result<u32, String> {
+        unsafe {
             WaitForSingleObject(hproc, INFINITE);
             let mut code = 0u32;
             let got = GetExitCodeProcess(hproc, &mut code);
@@ -433,31 +516,30 @@ mod win {
         }
     }
 
-    fn wait_event_or_sleep(hevent: HANDLE, ms: u32) {
+    fn wait_event_or_sleep(hevent: HANDLE, ms: u32) -> bool {
         if !hevent.is_null() {
-            unsafe {
-                WaitForSingleObject(hevent, ms);
-            }
+            unsafe { WaitForSingleObject(hevent, ms) == WAIT_OBJECT_0 }
         } else {
             std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+            false
         }
     }
 
-    pub fn run_watcher_loop() -> i32 {
+    pub fn run_watcher_loop(target_wtdr_pid: Option<u32>) -> i32 {
         let os_ver = get_os_version();
-        log_line(&format!(
-            "CmdLine watcher started (v{}, OS={os_ver}).",
-            env!("CARGO_PKG_VERSION")
-        ));
-
         let cfg = WatcherConfig::default();
         let mut state = WatcherState::default();
         let start_tick = unsafe { GetTickCount64() };
 
         // Fast-exit check before waiting or holding registry notification handles.
         let initial = collect_system_snapshot();
+        log_line(&format!(
+            "CmdLine watcher started (v{}, OS={os_ver}, targetWtdrPid={target_wtdr_pid:?}). [snap: {}]",
+            env!("CARGO_PKG_VERSION"),
+            initial.summary_fields()
+        ));
         if let WatcherAction::Stop(reason) = state.evaluate_tick(&initial, 0, &cfg) {
-            log_line(&reason);
+            log_line(&format!("{reason} [snap: {}]", initial.summary_fields()));
             return 0;
         }
 
@@ -480,16 +562,20 @@ mod win {
             }
         }
 
+        let mut notify_armed = false;
         let exit_code = loop {
-            if !hkey.is_null() && !hevent.is_null() {
+            if !notify_armed && !hkey.is_null() && !hevent.is_null() {
                 unsafe {
-                    let _ = RegNotifyChangeKeyValue(
+                    if RegNotifyChangeKeyValue(
                         hkey,
                         FALSE,
                         REG_NOTIFY_CHANGE_LAST_SET,
                         hevent,
                         TRUE,
-                    );
+                    ) == ERROR_SUCCESS
+                    {
+                        notify_armed = true;
+                    }
                 }
             }
 
@@ -497,42 +583,54 @@ mod win {
             let snap = collect_system_snapshot();
             match state.evaluate_tick(&snap, now_ms, &cfg) {
                 WatcherAction::Stop(reason) => {
-                    log_line(&reason);
+                    log_line(&format!("{reason} [snap: {}]", snap.summary_fields()));
                     break 0;
                 }
                 WatcherAction::Wait(opt_msg) => {
                     if let Some(m) = opt_msg {
-                        log_line(&m);
+                        log_line(&format!("{m} [snap: {}]", snap.summary_fields()));
                     }
-                    wait_event_or_sleep(hevent, POLL_WAIT_MS);
+                    if wait_event_or_sleep(hevent, POLL_WAIT_MS) {
+                        notify_armed = false;
+                    }
                 }
                 WatcherAction::TerminateHungWtdr(reason) => {
-                    log_line(&reason);
-                    let killed = terminate_processes_by_name("wtdr.exe");
+                    log_line(&format!("{reason} [snap: {}]", snap.summary_fields()));
+                    let killed = terminate_hung_wtdr(target_wtdr_pid);
                     if killed == 0 {
                         log_line("INFO: No active WTDR.exe process found during handoff.");
                     }
-                    wait_event_or_sleep(hevent, POLL_WAIT_MS);
+                    if wait_event_or_sleep(hevent, POLL_WAIT_MS) {
+                        notify_armed = false;
+                    }
                 }
                 WatcherAction::TriggerReboot(reason) => {
                     // Re-check once right before initiating reboot to prevent races.
                     let recheck = collect_system_snapshot();
                     if let Some(stop_reason) = recheck.setup_completed_or_oobe_active() {
                         log_line(&format!(
-                            "Aborting fallback reboot: {stop_reason}."
+                            "Aborting fallback reboot: {stop_reason}. [snap: {}]",
+                            recheck.summary_fields()
                         ));
                         break 0;
                     }
                     if !recheck.cmdline_targets_windeploy()
-                        || recheck.has_process("wtdr.pack.exe")
-                        || recheck.has_process("tis.exe")
+                        || (!state.is_pack_cap_logged() && recheck.has_process("wtdr.pack.exe"))
+                        || (!state.is_ps_cap_logged()
+                            && (recheck.has_process("powershell.exe")
+                                || recheck.has_process("pwsh.exe")))
                     {
-                        log_line("Aborting fallback reboot: state changed back to active.");
-                        wait_event_or_sleep(hevent, POLL_WAIT_MS);
+                        log_line(&format!(
+                            "Aborting fallback reboot: state changed back to active. [snap: {}]",
+                            recheck.summary_fields()
+                        ));
+                        if wait_event_or_sleep(hevent, POLL_WAIT_MS) {
+                            notify_armed = false;
+                        }
                         continue;
                     }
 
-                    log_line(&reason);
+                    log_line(&format!("{reason} [snap: {}]", recheck.summary_fields()));
                     let mut ok = false;
                     for attempt in 1..=MAX_REBOOT_ATTEMPTS {
                         log_line(&format!(
@@ -589,17 +687,27 @@ mod win {
             .map(|r| format!("\"{}\"", json_escape(r)))
             .unwrap_or_else(|| "null".into());
         format!(
-            "{{\"name\":\"WindsysTakeover\",\"osVersion\":\"{}\",\"shouldStop\":{should_stop},\"stopReason\":{reason_json},\"systemSetupInProgress\":{},\"auditBoot\":{},\"setupShutdownRequired\":{},\"childSetupComplete\":{},\"imageState\":\"{}\",\"cmdLine\":\"{}\",\"targetsWindeploy\":{}}}",
+            "{{\"name\":\"WindsysTakeover\",\"osVersion\":\"{}\",\"shouldStop\":{should_stop},\"stopReason\":{reason_json},\"systemSetupInProgress\":{},\"auditBoot\":{},\"setupShutdownRequired\":{},\"oobeInProgress\":{},\"setupType\":{},\"childSetupComplete\":{},\"imageState\":\"{}\",\"cmdLine\":\"{}\",\"targetsWindeploy\":{}}}",
             json_escape(&snap.os_version),
             opt_u32(snap.system_setup_in_progress),
             opt_u32(snap.audit_boot),
             opt_u32(snap.setup_shutdown_required),
+            opt_u32(snap.oobe_in_progress),
+            opt_u32(snap.setup_type),
             opt_u32(snap.child_setup_complete),
             json_escape(&snap.image_state),
             json_escape(&snap.cmd_line),
             snap.cmdline_targets_windeploy(),
         )
     }
+}
+
+#[cfg(windows)]
+fn parse_wtdr_pid(args: &[String]) -> Option<u32> {
+    args.windows(2)
+        .find(|pair| pair[0].eq_ignore_ascii_case("--wtdr-pid"))
+        .and_then(|pair| pair[1].parse::<u32>().ok())
+        .filter(|&pid| pid != 0)
 }
 
 #[cfg(windows)]
@@ -615,7 +723,8 @@ fn main() {
         .iter()
         .any(|a| a.eq_ignore_ascii_case("--watch-cmdline"))
     {
-        std::process::exit(win::run_watcher_loop());
+        let target_wtdr_pid = parse_wtdr_pid(&args);
+        std::process::exit(win::run_watcher_loop(target_wtdr_pid));
     }
 
     let os_ver = win::get_os_version();
@@ -634,18 +743,27 @@ fn main() {
         std::process::exit(1);
     }
 
-    if let Err(e) = win::spawn_detached_watcher() {
+    win::log_line(&format!("Launching {} -Deploy...", wtdr_path.display()));
+    let (hproc, wtdr_pid) = match win::spawn_wtdr(&wtdr_path) {
+        Ok(pair) => pair,
+        Err(e) => {
+            win::log_line(&format!("ERROR: Failed spawning WTDR.exe -Deploy: {e}"));
+            std::process::exit(1);
+        }
+    };
+    win::log_line(&format!("WTDR.exe -Deploy launched (PID {wtdr_pid})."));
+
+    if let Err(e) = win::spawn_detached_watcher(wtdr_pid) {
         win::log_line(&format!("WARN: Failed spawning CmdLine watcher: {e}"));
     }
 
-    win::log_line(&format!("Launching {} -Deploy...", wtdr_path.display()));
-    match win::run_wtdr_sync(&wtdr_path) {
+    match win::wait_process_exit(hproc) {
         Ok(code) => {
             win::log_line(&format!("WTDR.exe -Deploy exited with code {code}."));
             std::process::exit(code as i32);
         }
         Err(e) => {
-            win::log_line(&format!("ERROR: Failed running WTDR.exe -Deploy: {e}"));
+            win::log_line(&format!("ERROR: Failed waiting for WTDR.exe -Deploy: {e}"));
             std::process::exit(1);
         }
     }
@@ -678,7 +796,7 @@ mod tests {
         ));
         let _ = fs::remove_file(&log_path);
         std::env::set_var("WINDSYS_TAKEOVER_LOG", &log_path);
-        let code = win::run_watcher_loop();
+        let code = win::run_watcher_loop(None);
         let text = fs::read_to_string(&log_path).unwrap_or_default();
         let _ = fs::remove_file(&log_path);
         std::env::remove_var("WINDSYS_TAKEOVER_LOG");

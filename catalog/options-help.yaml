@@ -14,9 +14,21 @@ items:
 
   - id: oobeBlackTheme
     title: 部署背景深色风格
-    what: 启用 WTDR 的深色背景进度条界面（BlackTheme=1），视觉更接近现代 Windows 安装体验。
+    what: 启用 WTDR 的深色背景进度条界面（BlackTheme=1），并在 WSHub 部署期创建覆盖全虚拟屏幕的 Per-Monitor V2 纯黑无边框衬底窗口，防止 2K 等高分屏顶部或左侧露出白边。
     recommended: 建议开启。
     notes: 不影响系统安装后的主题与外观。
+
+  - id: desktopWallpaper
+    title: 自定义桌面壁纸
+    what: 构建时将选定图片（.jpg / .bmp）复制至 Windsys_Setup\WTDR\ 并持久化保存到目标系统 Windows\Web\Wallpaper\Windsys\，同时在离线 NTUSER.DAT 与首登桌面期关闭 Windows Spotlight（聚焦）轮播并调用 SystemParametersInfoW 应用（Explorer 重启后复写一次防止首登竞态覆写）。
+    recommended: 留空则保持系统默认壁纸；指定本地图片后 Admin 与新建账户卷均可稳定生效。
+    notes: 属于初始默认设置，装机后用户仍可在系统设置中自由更换。
+
+  - id: lockScreenWallpaper
+    title: 自定义锁屏壁纸（非锁定）
+    what: 构建时将选定图片（.jpg）持久化保存到目标系统 Windows\Web\Screen\Windsys_LockScreen.jpg，写入 WTDR LockScreen= 键、关闭 RotatingLockScreen 聚焦轮播，并在首次进入桌面时于当前用户会话调用 WinRT LockScreen::SetImageFileAsync 应用。
+    recommended: 默认留空（保持系统默认锁屏）；需要定制品牌或个人视觉风格时可选择本地 .jpg。
+    notes: 不写入 PersonalizationCSP 组策略锁定，装机后用户仍可随时在系统设置中自由更改锁屏壁纸。
 
   - id: driveLetterRestore
     title: 盘符自动理顺/恢复
@@ -26,7 +38,7 @@ items:
 
   - id: osUpdateHook
     title: 接管大版本覆盖升级 (OSUpdate)
-    what: 当未来通过 ISO 进行跨版本就地升级（如 24H2 升 25H2）时，自动重新应用 TIS 与 ModernOpt 优化策略及标记了 OSUpdate=1 的软件包。
+    what: 当未来通过 ISO 进行跨版本就地升级（如 24H2 升 25H2）时，自动重新应用 ModernOpt 原生优化策略及标记了 OSUpdate=1 的软件包。
     recommended: 建议开启。
     notes: 不会干扰正常的每月累计安全补丁。
 
@@ -40,7 +52,7 @@ items:
     title: 主机名生成模式与字符规则
     what: 模式 1 使用固定自定义主机名（1–15 字符，不可纯数字）；模式 2 由 WTDR 自动生成“年月日+随机数”（无需填写名称）；模式 3 使用“前缀-年月日+随机数”补满 15 位（前缀 1–7 字符）。
     recommended: 多台设备装机推荐模式 3（避免局域网重名）。
-    notes: 仅允许 ASCII 字母 (A-Z, a-z)、数字 (0-9) 和连字符 (-)，且不能以连字符开头或结尾；禁止空格、中文、下划线及 {|}~[\]^':;<=>?@!"#$%`()+/.*&, 等符号。
+    notes: 仅允许 ASCII 字母 (A-Z, a-z)、数字 (0-9) 和连字符 (-)，且不能以连字符开头或结尾；禁止空格、中文、下划线及 {|}~[\]^':;<=>?@!"#$%`()+/.*&, 等符号。支持 ${osShort}（W10/W11）与 ${os}（Win10/Win11）动态变量，校验与构建前将自动按源镜像展开。
 
   - id: uacLevel
     title: UAC 用户账户控制等级
@@ -66,28 +78,34 @@ items:
     recommended: 建议开启，体积影响很小。
     notes: 不影响系统安装速度。
 
+  - id: eeaMode
+    title: 欧盟 / EEA 区域与 Edge 卸载模式
+    what: 提供三态互斥选择：off=保持系统原生区域且不卸载 Edge；edge_only=仅在构建阶段临时写入爱尔兰 DeviceRegion=68 以便在 Sysprep 部署期卸载 Edge 浏览器本体（严格保留 EdgeWebView2），卸载后自动移除临时属性恢复默认值，不写入 Oobe.xml、不同步用户 Geo、不锁定 6 项 EEA 关联调优；eea=完整欧盟 / EEA 数字市场法合规模式（强制同步 OOBE 预选与默认/当前用户区域为选定 EEA 国家）。
+    recommended: 无欧盟权益需求且只想卸载 Edge 时选 edge_only；需要全部欧盟权益时选 eea；否则保持 off。
+    notes: 绝不修改受数字签名保护的系统文件 IntegratedServicesRegionPolicySet.json。完整 eea 模式下，在首次开机 OOBE 选择国家/地区时请务必保留预选的欧盟国家不变，切勿手动改回中国。
+
   - id: eeaEnabled
     title: 欧盟 / EEA 区域合规模式
     what: 基于欧盟《数字市场法》区域合规政策，在镜像构建阶段通过离线注册表直接写入 DeviceRegion（Admin 卷即刻生效），因为 Win11 24H2–26H2 内核驱动 UCPD 会拦截系统运行期的在线脚本修改；同时配合部署/桌面期幂等校验与卸载 Edge 逻辑。
-    recommended: 默认关闭；有卸载 Edge 或体验 EEA 权益需求时开启。
+    recommended: 默认关闭；仅卸载 Edge 可选 edge_only 模式，有完整 EEA 权益需求时选 eea 模式。
     notes: 绝不修改受数字签名保护的系统文件 IntegratedServicesRegionPolicySet.json，系统更新后依然安全可靠。
 
   - id: eeaCountry
     title: 目标 EEA 国家 / 地区 (GeoID)
-    what: 支持全部 30 个 EEA 成员国（欧盟 27 国 + 冰岛 IS、列支敦士登 LI、挪威 NO），使用 Windows 官方 GeoID 写入 DeviceRegion 与可选的 Oobe.xml / Geo。
+    what: 支持全部 30 个 EEA 成员国（欧盟 27 国 + 冰岛 IS、列支敦士登 LI、挪威 NO），使用 Windows 官方 GeoID 写入 DeviceRegion，并在完整 eea 模式下强制同步至 Oobe.xml 与默认/当前用户 Geo。
     recommended: 默认 IE（爱尔兰，英文友好且标准 EEA）。
-    notes: 仅影响区域合规标识，不会把系统界面改成当地语言。
+    notes: 仅在完整 eea 模式下生效，不影响界面语言与时区；edge_only 模式固定临时使用 IE (GeoID 68)。
 
   - id: eeaSyncGeo
-    title: 同步默认/当前用户区域为欧盟
-    what: 在镜像构建阶段离线预置 DEFAULT、默认用户 NTUSER.DAT 的 Control Panel\International\Geo 与 System32\Oobe\Info\Oobe.xml，并在部署期再次回写 NTUSER.DAT 与 Oobe.xml 以抵消中文 ISO 在 specialize 阶段按 zh-CN 覆写默认用户的行为，使 OOBE 地区默认选中目标 EEA 国家而非中国大陆；进入桌面后同步 HKCU。
-    recommended: 启用 EEA 后建议视情况勾选；系统显示语言仍为中文，时区仍保持东八区。
-    notes: 部分依赖区域判断的国内软件（如天气、视频地区版权）可能受影响。
+    title: 同步默认/当前用户区域为欧盟（完整 EEA 模式下强制开启）
+    what: 在完整 eea 模式下自动且强制生效（无需手动开关）：构建阶段离线预置 DEFAULT、默认用户 NTUSER.DAT 的 Control Panel\International\Geo 与 System32\Oobe\Info\Oobe.xml，并在部署期再次回写以抵消中文 ISO 在 specialize 阶段按 zh-CN 覆写默认用户的行为。
+    recommended: 完整 eea 模式下强制开启（显示语言仍为中文，时区仍保持东八区）；请在首次开机 OOBE 选择国家/地区时务必保留预选的欧盟国家不变，切勿改回中国。
+    notes: 该字段仅在旧版 YAML 兼容层保留；在 mode=eea 时构建引擎恒视为开启，在 mode=off / edge_only 时恒视为关闭。
 
   - id: eeaUninstallEdge
     title: 部署后自动卸载 Edge 本体
-    what: 在 SYSTEM 部署期调用 Edge 官方系统级卸载程序移除浏览器本体，并在首次进入桌面且处于提权状态时执行兜底重试。
-    recommended: 仅在已预装 Chrome 或其他备用浏览器时勾选。
+    what: 在 SYSTEM 部署期调用 Edge 官方系统级卸载程序移除浏览器本体（实测无论是否同步用户 Geo 均可在 Deploy 阶段卸载），并在首次进入桌面且处于提权状态时执行兜底重试。
+    recommended: 仅在已预装 Chrome 或其他备用浏览器时勾选；不需要其他欧盟权益时可直接使用顶部「仅卸载 Edge」模式。
     notes: 严格保留 EdgeWebView2 运行时，不会影响依赖 WebView2 的系统组件、Windsys Studio 与第三方客户端。
 
   - id: builtinSudoMode
@@ -167,3 +185,28 @@ items:
     what: 控制 [5/5] 阶段 wimlib 执行 LZX 优化与 LZMS 固实 ESD 压缩的线程上限。auto 模式下：LZX 直接使用本机全部逻辑 CPU 线程；ESD 固实压缩（64M chunk）按 min(CPU 线程数, floor((实时可用内存GB - 2) / 1.5)) 动态计算，不再设固定 6/8 封顶。
     recommended: 推荐保持 auto（低配防 0xC0000005 内存崩溃，32 GB+ 内存/多核高配机器可自动跑满）。
     notes: 手动填写正整数时会钳制在本机逻辑 CPU 线程数以内；无论自动或手动，一旦 wimlib 异常退出仍会自动降线程重试（--threads=2），最终失败则自动回退原生 DISM。
+  - id: optimizeWim
+    title: 优化重压缩 WIM 镜像 (output.optimizeWim)
+    what: 输出独立 .wim 镜像或 ISO 内置 install.wim 时，调用 wimlib optimize --recompress 执行去重与重压缩以进一步缩小体积。
+    recommended: 建议保持开启；仅输出 ESD 时构建引擎会自动跳过该步骤，避免重复耗时。
+    notes: 本机未安装 wimlib 时自动跳过此优化步骤，不会中断构建。
+  - id: appxStrict
+    title: 严格移除模式 (appx.strict)
+    what: 开启后，若移除清单中的任一目标 UWP 包在当前源镜像中不存在，将立即中止构建并报错。
+    recommended: 跨版本复用同一配置方案时建议保持关闭；仅在排查特定版本包名是否完全匹配时临时开启。
+    notes: 未知新发现组件在默认 keep_selected 模式下依然遵循安全保留原则。
+  - id: metaRegisteredOwner
+    title: 注册所有者 (meta.registeredOwner)
+    what: 写入应答文件 unattend.xml 的 <RegisteredOwner> 节点，用于系统初始注册信息展示。
+    recommended: 可按需修改，默认值为 WindowsUser。
+    notes: 仅影响新装系统的初始元数据，可留空或填写英文/中文名称。
+  - id: metaTimeZone
+    title: 默认时区 (meta.timeZone)
+    what: 写入应答文件 unattend.xml 的 <TimeZone> 节点，必须是 Windows 标准时区 ID（例如 China Standard Time、UTC）。
+    recommended: 建议保持默认 China Standard Time 或从输入建议列表中选择标准时区 ID。
+    notes: 填写非标准时区名称可能导致 Windows OOBE 无法识别并回退默认时区。
+  - id: metaWorkgroup
+    title: 默认工作组 (meta.workgroup)
+    what: 写入应答文件 unattend.xml 的 <JoinWorkgroup> 节点，指定系统首次安装后的默认 NetBIOS 工作组名。
+    recommended: 普通家庭与办公环境建议保持默认 WORKGROUP。
+    notes: 建议使用不超过 15 个 ASCII 大写字母、数字或连字符的合规名称。

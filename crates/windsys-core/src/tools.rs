@@ -44,6 +44,34 @@ pub fn silent_command<S: AsRef<std::ffi::OsStr>>(program: S) -> Command {
     cmd
 }
 
+pub fn system_root_dir() -> PathBuf {
+    std::env::var_os("SystemRoot")
+        .map(PathBuf::from)
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+}
+
+pub fn system32_exe(exe_name: &str) -> PathBuf {
+    system_root_dir().join("System32").join(exe_name)
+}
+
+pub fn system32_powershell() -> PathBuf {
+    system_root_dir()
+        .join("System32")
+        .join("WindowsPowerShell")
+        .join("v1.0")
+        .join("powershell.exe")
+}
+
+pub fn system32_or_path_exe(exe_name: &str) -> Option<PathBuf> {
+    let sys = system32_exe(exe_name);
+    if sys.is_file() {
+        Some(sys)
+    } else {
+        find_in_path(exe_name)
+    }
+}
+
 pub fn find_in_path(exe_name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path_var) {
@@ -156,11 +184,9 @@ pub fn is_wshub_ready(repo_root: &Path) -> bool {
 }
 
 fn first_existing(candidates: &[Option<PathBuf>]) -> Option<PathBuf> {
-    for c in candidates {
-        if let Some(p) = c {
-            if p.is_file() {
-                return Some(p.clone());
-            }
+    for p in candidates.iter().flatten() {
+        if p.is_file() {
+            return Some(p.clone());
         }
     }
     None
@@ -200,13 +226,13 @@ pub fn find_workflow_tools(repo_root: &Path) -> WorkflowTools {
     ]);
 
     let dism = first_existing(&[
-        find_in_path("dism.exe"),
         Some(sys_root.join("System32").join("Dism.exe")),
+        find_in_path("dism.exe"),
     ]);
 
     let curl = first_existing(&[
-        find_in_path("curl.exe"),
         Some(sys_root.join("System32").join("curl.exe")),
+        find_in_path("curl.exe"),
     ]);
 
     let wshub_built = is_wshub_ready(repo_root);

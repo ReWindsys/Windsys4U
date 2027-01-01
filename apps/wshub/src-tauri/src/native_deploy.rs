@@ -1,10 +1,11 @@
 use super::deploy_log;
-use super::sysinfo::{read_deploy_message, read_mem_usage, read_windsys_ini, CpuSampler};
+use super::sysinfo::{
+    read_deploy_message, read_mem_usage, read_oobe_black_theme, read_windsys_ini, CpuSampler,
+};
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 use windows_sys::Win32::Foundation::{
     COLORREF, FreeLibrary, HINSTANCE, HMODULE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
@@ -16,14 +17,18 @@ use windows_sys::Win32::Graphics::Gdi::{
     FW_NORMAL, FW_SEMIBOLD, HDC, LOGPIXELSX, OUT_DEFAULT_PRECIS, PAINTSTRUCT, PS_SOLID, SRCCOPY,
     TRANSPARENT,
 };
-use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW};
+use windows_sys::Win32::System::Power::{
+    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetMessageW,
     GetSystemMetrics, KillTimer, LoadCursorW, PostQuitMessage, RegisterClassW, SetTimer,
     SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST, IDC_ARROW, MSG, SM_CXSCREEN,
-    SM_CYSCREEN, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
-    WM_CLOSE, WM_CREATE, WM_DESTROY, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT, WM_TIMER, WNDCLASSW,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
+    SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_SHOWNOACTIVATE, WM_CLOSE,
+    WM_CREATE, WM_DESTROY, WM_DISPLAYCHANGE, WM_ERASEBKGND, WM_NCHITTEST, WM_PAINT, WM_TIMER,
+    WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
 const LOGICAL_W: i32 = 800;
@@ -33,6 +38,13 @@ const TIMER_ANIM: usize = 1;
 const TIMER_POLL: usize = 2;
 const TIMER_TOPMOST: usize = 3;
 const HTCAPTION: isize = 2;
+const WM_DPICHANGED: u32 = 0x02E0;
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+const DWMWA_BORDER_COLOR: u32 = 34;
+const DWMWCP_DONOTROUND: u32 = 1;
+const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: isize = -4;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -48,6 +60,10 @@ fn rgb_ref(r: u8, g: u8, b: u8) -> COLORREF {
 
 fn argb(a: u8, r: u8, g: u8, b: u8) -> u32 {
     ((a as u32) << 24) | ((r as u32) << 16) | ((g as u32) << 8) | (b as u32)
+}
+
+fn should_show_long_deploy_warning(elapsed_secs: u64) -> bool {
+    elapsed_secs >= 1800
 }
 
 fn format_elapsed(sec: u64) -> String {
@@ -108,6 +124,7 @@ struct GdiPlusApi {
     set_smoothing_mode: unsafe extern "system" fn(GpPtr, i32) -> GpStatus,
     set_text_rendering_hint: unsafe extern "system" fn(GpPtr, i32) -> GpStatus,
     scale_world_transform: unsafe extern "system" fn(GpPtr, f32, f32, i32) -> GpStatus,
+    reset_world_transform: unsafe extern "system" fn(GpPtr) -> GpStatus,
     graphics_clear: unsafe extern "system" fn(GpPtr, u32) -> GpStatus,
     save_graphics: unsafe extern "system" fn(GpPtr, *mut u32) -> GpStatus,
     restore_graphics: unsafe extern "system" fn(GpPtr, u32) -> GpStatus,
@@ -173,8 +190,9 @@ unsafe fn proc_sym<T: Copy>(module: HMODULE, name: &[u8]) -> Option<T> {
 
 impl GdiPlusApi {
     unsafe fn load() -> Option<Self> {
+        const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
         let dll = wide("gdiplus.dll");
-        let module = LoadLibraryW(dll.as_ptr());
+        let module = LoadLibraryExW(dll.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
         if module.is_null() {
             return None;
         }
@@ -228,6 +246,7 @@ impl GdiPlusApi {
         let set_smoothing_mode = sym!(b"GdipSetSmoothingMode\0");
         let set_text_rendering_hint = sym!(b"GdipSetTextRenderingHint\0");
         let scale_world_transform = sym!(b"GdipScaleWorldTransform\0");
+        let reset_world_transform = sym!(b"GdipResetWorldTransform\0");
         let graphics_clear = sym!(b"GdipGraphicsClear\0");
         let save_graphics = sym!(b"GdipSaveGraphics\0");
         let restore_graphics = sym!(b"GdipRestoreGraphics\0");
@@ -333,6 +352,7 @@ impl GdiPlusApi {
             set_smoothing_mode,
             set_text_rendering_hint,
             scale_world_transform,
+            reset_world_transform,
             graphics_clear,
             save_graphics,
             restore_graphics,
@@ -389,6 +409,7 @@ impl GdiPlusApi {
         path
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn fill_round_rect(&self, g: GpPtr, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32) {
         let path = self.make_round_rect_path(x, y, w, h, r);
         if path.is_null() {
@@ -402,6 +423,7 @@ impl GdiPlusApi {
         (self.delete_path)(path);
     }
 
+    #[allow(clippy::too_many_arguments)]
     unsafe fn stroke_round_rect(
         &self,
         g: GpPtr,
@@ -486,7 +508,7 @@ impl GdiPlusApi {
         bounds.width
     }
 
-    unsafe fn render(&self, hdc: HDC, scale: f32, st: &DeployState) {
+    unsafe fn render(&self, hdc: HDC, phys_w: i32, phys_h: i32, scale: f32, st: &DeployState) {
         let mut g: GpPtr = null_mut();
         if (self.create_from_hdc)(hdc, &mut g) != 0 || g.is_null() {
             return;
@@ -624,7 +646,7 @@ impl GdiPlusApi {
         // ================= Right Main Area (x = 268..756, w = 488) =================
         let rx = 268.0_f32;
         let rw = 488.0_f32;
-        let show_warn = st.elapsed_secs >= 1800;
+        let show_warn = should_show_long_deploy_warning(st.elapsed_secs);
         let msg_y = if show_warn { 114.0_f32 } else { 88.0_f32 };
 
         if show_warn {
@@ -808,17 +830,14 @@ impl GdiPlusApi {
             }
         }
 
-        // Outer 1px crisp border (#e2e8f0) so light card stands out cleanly over black OOBE_BG
+        // Outer crisp 1px physical border (#e2e8f0) aligned after resetting world transform
+        // so HiDPI scaling (125%/150%/175%) never creates sub-pixel bright edge seams
+        (self.reset_world_transform)(g);
         let mut border_pen: GpPtr = null_mut();
         if (self.create_pen1)(argb(255, 0xE2, 0xE8, 0xF0), 1.0, UNIT_PIXEL, &mut border_pen) == 0 {
-            (self.draw_rectangle)(
-                g,
-                border_pen,
-                0.5,
-                0.5,
-                LOGICAL_W as f32 - 1.0,
-                LOGICAL_H as f32 - 1.0,
-            );
+            let bw = (phys_w.max(2) - 1) as f32;
+            let bh = (phys_h.max(2) - 1) as f32;
+            (self.draw_rectangle)(g, border_pen, 0.5, 0.5, bw, bh);
             (self.delete_pen)(border_pen);
         }
 
@@ -992,7 +1011,10 @@ struct DeployState {
     sampler: CpuSampler,
     gdip: Option<GdiPlusApi>,
     scale: f32,
-    start_secs: u64,
+    backdrop_hwnd: usize,
+    last_vrect: (i32, i32, i32, i32),
+    last_screen: (i32, i32),
+    start_instant: Instant,
     poll_ticks: u64,
     ver_code: String,
     ver_pill: String,
@@ -1005,18 +1027,186 @@ struct DeployState {
     bar_phase: f32,
 }
 
+unsafe fn enable_per_monitor_dpi_awareness() -> &'static str {
+    let dll = wide("user32.dll");
+    let user32 = LoadLibraryExW(dll.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if !user32.is_null() {
+        let ctx_fn: Option<unsafe extern "system" fn(*mut c_void) -> i32> =
+            proc_sym(user32, b"SetProcessDpiAwarenessContext\0");
+        if let Some(f) = ctx_fn {
+            if f(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 as *mut c_void) != 0 {
+                FreeLibrary(user32);
+                return "per_monitor_v2";
+            }
+        }
+        let legacy_fn: Option<unsafe extern "system" fn() -> i32> =
+            proc_sym(user32, b"SetProcessDPIAware\0");
+        if let Some(f) = legacy_fn {
+            if f() != 0 {
+                FreeLibrary(user32);
+                return "system_aware";
+            }
+        }
+        FreeLibrary(user32);
+    }
+    "unaware"
+}
+
+unsafe fn query_dpi_for_window_or_screen(hwnd: HWND) -> u32 {
+    if !hwnd.is_null() {
+        let dll = wide("user32.dll");
+        let user32 = LoadLibraryExW(dll.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if !user32.is_null() {
+            let get_dpi: Option<unsafe extern "system" fn(HWND) -> u32> =
+                proc_sym(user32, b"GetDpiForWindow\0");
+            let res = get_dpi.map(|f| f(hwnd)).unwrap_or(0);
+            FreeLibrary(user32);
+            if res > 0 {
+                return res;
+            }
+        }
+    }
+    let screen_dc = GetDC(null_mut());
+    if !screen_dc.is_null() {
+        let d = GetDeviceCaps(screen_dc, LOGPIXELSX as i32);
+        ReleaseDC(null_mut(), screen_dc);
+        if d > 0 {
+            return d as u32;
+        }
+    }
+    96
+}
+
+unsafe fn apply_dwm_no_border_no_round(hwnd: HWND) {
+    let dll = wide("dwmapi.dll");
+    let dwm = LoadLibraryExW(dll.as_ptr(), null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if dwm.is_null() {
+        return;
+    }
+    let set_attr: Option<unsafe extern "system" fn(HWND, u32, *const c_void, u32) -> i32> =
+        proc_sym(dwm, b"DwmSetWindowAttribute\0");
+    if let Some(f) = set_attr {
+        let corner = DWMWCP_DONOTROUND;
+        let _ = f(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&corner as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        let border = DWMWA_COLOR_NONE;
+        let _ = f(
+            hwnd,
+            DWMWA_BORDER_COLOR,
+            (&border as *const u32).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+    }
+    FreeLibrary(dwm);
+}
+
+fn current_virtual_rect() -> (i32, i32, i32, i32) {
+    unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(GetSystemMetrics(SM_CXSCREEN));
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(GetSystemMetrics(SM_CYSCREEN));
+        (vx, vy, vw, vh)
+    }
+}
+
+fn current_primary_screen() -> (i32, i32) {
+    unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) }
+}
+
+unsafe fn reposition_deploy_windows(card_hwnd: HWND, reason: &str) {
+    let vrect = current_virtual_rect();
+    let (sx, sy) = current_primary_screen();
+    let dpi = query_dpi_for_window_or_screen(card_hwnd);
+    let scale = (dpi as f32 / 96.0).clamp(1.0, 3.0);
+    let win_w = (LOGICAL_W as f32 * scale).round() as i32;
+    let win_h = (LOGICAL_H as f32 * scale).round() as i32;
+    let x = ((sx - win_w) / 2).max(0);
+    let y = ((sy - win_h) / 2).max(0);
+
+    let backdrop_ptr = STATE.with(|cell| {
+        if let Some(ref mut st) = *cell.borrow_mut() {
+            st.scale = scale;
+            st.last_vrect = vrect;
+            st.last_screen = (sx, sy);
+            st.backdrop_hwnd as HWND
+        } else {
+            null_mut()
+        }
+    });
+
+    if !backdrop_ptr.is_null() {
+        // Overscan by 2px on all sides to prevent sub-pixel or DWM rounding gaps exposing white edges
+        SetWindowPos(
+            backdrop_ptr,
+            HWND_TOPMOST,
+            vrect.0 - 2,
+            vrect.1 - 2,
+            vrect.2 + 4,
+            vrect.3 + 4,
+            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+        );
+    }
+    SetWindowPos(
+        card_hwnd,
+        HWND_TOPMOST,
+        x,
+        y,
+        win_w,
+        win_h,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    );
+    InvalidateRect(card_hwnd, null(), 0);
+    deploy_log(&format!(
+        "Repositioned deploy UI ({reason}): primary={sx}x{sy} virtual=({},{},{},{}) dpi={dpi} card={win_w}x{win_h}@({x},{y})",
+        vrect.0, vrect.1, vrect.2, vrect.3
+    ));
+}
+
+unsafe extern "system" fn backdrop_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    match msg {
+        WM_ERASEBKGND => {
+            let hdc = wparam as HDC;
+            if !hdc.is_null() {
+                let mut rc: RECT = std::mem::zeroed();
+                GetClientRect(hwnd, &mut rc);
+                let brush = CreateSolidBrush(rgb_ref(0, 0, 0));
+                FillRect(hdc, &rc, brush);
+                DeleteObject(brush);
+                return 1;
+            }
+            0
+        }
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = std::mem::zeroed();
+            let hdc = BeginPaint(hwnd, &mut ps);
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            let brush = CreateSolidBrush(rgb_ref(0, 0, 0));
+            FillRect(hdc, &rc, brush);
+            DeleteObject(brush);
+            EndPaint(hwnd, &ps);
+            0
+        }
+        WM_CLOSE => 0,
+        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+    }
+}
+
 thread_local! {
     static STATE: RefCell<Option<DeployState>> = const { RefCell::new(None) };
 }
 
-static START_EPOCH: AtomicU64 = AtomicU64::new(0);
-
 fn poll_deploy_registry(update_sys_stats: bool) {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let start = START_EPOCH.load(Ordering::Relaxed);
     let dm = read_deploy_message();
     let mem = if update_sys_stats {
         Some(read_mem_usage())
@@ -1037,7 +1227,7 @@ fn poll_deploy_registry(update_sys_stats: bool) {
                 st.progress = d.progress.min(100);
             }
             if update_sys_stats {
-                st.elapsed_secs = now.saturating_sub(if start > 0 { start } else { st.start_secs });
+                st.elapsed_secs = st.start_instant.elapsed().as_secs();
                 st.cpu_pct = st.sampler.sample_percent().round() as u32;
                 if let Some(m) = mem {
                     st.mem_pct = m.percent;
@@ -1084,18 +1274,54 @@ unsafe extern "system" fn wnd_proc(
                     InvalidateRect(hwnd, null(), 0);
                 }
                 TIMER_TOPMOST => {
-                    SetWindowPos(
-                        hwnd,
-                        HWND_TOPMOST,
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-                    );
+                    let (changed, backdrop_ptr) = STATE.with(|cell| {
+                        if let Some(ref st) = *cell.borrow() {
+                            let vr = current_virtual_rect();
+                            let sc = current_primary_screen();
+                            (
+                                vr != st.last_vrect || sc != st.last_screen,
+                                st.backdrop_hwnd as HWND,
+                            )
+                        } else {
+                            (false, null_mut())
+                        }
+                    });
+                    if changed {
+                        reposition_deploy_windows(hwnd, "display_metrics_changed");
+                    } else {
+                        if !backdrop_ptr.is_null() {
+                            SetWindowPos(
+                                backdrop_ptr,
+                                HWND_TOPMOST,
+                                0,
+                                0,
+                                0,
+                                0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                            );
+                        }
+                        SetWindowPos(
+                            hwnd,
+                            HWND_TOPMOST,
+                            0,
+                            0,
+                            0,
+                            0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                        );
+                    }
                 }
                 _ => {}
             }
+            0
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            let reason = if msg == WM_DISPLAYCHANGE {
+                "WM_DISPLAYCHANGE"
+            } else {
+                "WM_DPICHANGED"
+            };
+            reposition_deploy_windows(hwnd, reason);
             0
         }
         WM_ERASEBKGND => 1,
@@ -1115,7 +1341,7 @@ unsafe extern "system" fn wnd_proc(
             STATE.with(|cell| {
                 if let Some(ref st) = *cell.borrow() {
                     if let Some(ref gdip) = st.gdip {
-                        gdip.render(mem_dc, st.scale, st);
+                        gdip.render(mem_dc, w, h, st.scale, st);
                     } else {
                         gdi32_fallback_render(mem_dc, w, h, st);
                     }
@@ -1126,18 +1352,30 @@ unsafe extern "system" fn wnd_proc(
             SelectObject(mem_dc, old_bmp);
             DeleteObject(mem_bmp);
             DeleteDC(mem_dc);
-            EndPaint(hwnd, &mut ps);
+            EndPaint(hwnd, &ps);
             0
         }
         WM_CLOSE => {
-            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+            DestroyWindow(hwnd);
             0
         }
         WM_DESTROY => {
             KillTimer(hwnd, TIMER_ANIM);
             KillTimer(hwnd, TIMER_POLL);
             KillTimer(hwnd, TIMER_TOPMOST);
-            deploy_log("Native Win32/GDI+ deploy window destroyed cleanly.");
+            let backdrop_ptr = STATE.with(|cell| {
+                if let Some(ref mut st) = *cell.borrow_mut() {
+                    let b = st.backdrop_hwnd as HWND;
+                    st.backdrop_hwnd = 0;
+                    b
+                } else {
+                    null_mut()
+                }
+            });
+            if !backdrop_ptr.is_null() {
+                DestroyWindow(backdrop_ptr);
+            }
+            deploy_log("Native Win32/GDI+ deploy window and backdrop destroyed cleanly.");
             PostQuitMessage(0);
             0
         }
@@ -1146,11 +1384,7 @@ unsafe extern "system" fn wnd_proc(
 }
 
 pub fn run_native_deploy_ui() {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    START_EPOCH.store(now, Ordering::Relaxed);
+    let start_instant = Instant::now();
 
     let (ver_code, ver_pill) = read_windsys_ini()
         .map(|ini| {
@@ -1165,14 +1399,12 @@ pub fn run_native_deploy_ui() {
         .unwrap_or_else(|| ("未知".to_string(), String::new()));
 
     unsafe {
-        let screen_dc = GetDC(null_mut());
-        let dpi = if !screen_dc.is_null() {
-            let d = GetDeviceCaps(screen_dc, LOGPIXELSX as i32);
-            ReleaseDC(null_mut(), screen_dc);
-            if d > 0 { d } else { 96 }
-        } else {
-            96
-        };
+        // Must run BEFORE any GetDC/GetSystemMetrics/CreateWindowExW so 2K/HiDPI scaling & coordinates are physical
+        let dpi_mode = enable_per_monitor_dpi_awareness();
+        let black_theme = read_oobe_black_theme();
+        let vrect = current_virtual_rect();
+        let (sx, sy) = current_primary_screen();
+        let dpi = query_dpi_for_window_or_screen(null_mut());
         let scale = (dpi as f32 / 96.0).clamp(1.0, 3.0);
         let win_w = (LOGICAL_W as f32 * scale).round() as i32;
         let win_h = (LOGICAL_H as f32 * scale).round() as i32;
@@ -1184,12 +1416,61 @@ pub fn run_native_deploy_ui() {
             "native_gdi32_fallback"
         };
 
+        let mut backdrop_hwnd: HWND = null_mut();
+        if black_theme {
+            let bg_class = wide("WSHubDeployBackdrop");
+            let bg_wc = WNDCLASSW {
+                style: 0,
+                lpfnWndProc: Some(backdrop_wnd_proc),
+                cbClsExtra: 0,
+                cbWndExtra: 0,
+                hInstance: null_mut() as HINSTANCE,
+                hIcon: null_mut(),
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hbrBackground: null_mut(),
+                lpszMenuName: null(),
+                lpszClassName: bg_class.as_ptr(),
+            };
+            RegisterClassW(&bg_wc);
+            let bg_title = wide("WSHubBackdrop");
+            backdrop_hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                bg_class.as_ptr(),
+                bg_title.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                vrect.0 - 2,
+                vrect.1 - 2,
+                vrect.2 + 4,
+                vrect.3 + 4,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            );
+            if !backdrop_hwnd.is_null() {
+                apply_dwm_no_border_no_round(backdrop_hwnd);
+                ShowWindow(backdrop_hwnd, SW_SHOWNOACTIVATE);
+                SetWindowPos(
+                    backdrop_hwnd,
+                    HWND_TOPMOST,
+                    vrect.0 - 2,
+                    vrect.1 - 2,
+                    vrect.2 + 4,
+                    vrect.3 + 4,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                );
+            }
+        }
+
         STATE.with(|cell| {
             *cell.borrow_mut() = Some(DeployState {
                 sampler: CpuSampler::new(),
                 gdip,
                 scale,
-                start_secs: now,
+                backdrop_hwnd: backdrop_hwnd as usize,
+                last_vrect: vrect,
+                last_screen: (sx, sy),
+                start_instant,
                 poll_ticks: 0,
                 ver_code,
                 ver_pill,
@@ -1219,13 +1500,12 @@ pub fn run_native_deploy_ui() {
         };
         RegisterClassW(&wc);
 
-        let sx = GetSystemMetrics(SM_CXSCREEN);
-        let sy = GetSystemMetrics(SM_CYSCREEN);
         let x = ((sx - win_w) / 2).max(0);
         let y = ((sy - win_h) / 2).max(0);
         let title = wide("WSHub");
+        // Set backdrop_hwnd as owner so OS always keeps the card directly above the black backdrop
         let hwnd = CreateWindowExW(
-            WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class_name.as_ptr(),
             title.as_ptr(),
             WS_POPUP | WS_VISIBLE,
@@ -1233,31 +1513,28 @@ pub fn run_native_deploy_ui() {
             y,
             win_w,
             win_h,
-            null_mut(),
+            backdrop_hwnd,
             null_mut(),
             null_mut(),
             null(),
         );
         if hwnd.is_null() {
             deploy_log("ERROR: Native Win32/GDI+ deploy window creation failed.");
+            if !backdrop_hwnd.is_null() {
+                DestroyWindow(backdrop_hwnd);
+            }
             STATE.with(|cell| {
                 *cell.borrow_mut() = None;
             });
             return;
         }
+        apply_dwm_no_border_no_round(hwnd);
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-        );
+        reposition_deploy_windows(hwnd, "initial");
         deploy_log(&format!(
-            "Created deploy window mode={mode_label} dpi={dpi} size={win_w}x{win_h} hwnd={hwnd:?}"
+            "Created deploy window mode={mode_label} dpiMode={dpi_mode} dpi={dpi} blackTheme={black_theme} size={win_w}x{win_h} hwnd={hwnd:?} backdrop={backdrop_hwnd:?}"
         ));
+        SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -1265,9 +1542,30 @@ pub fn run_native_deploy_ui() {
             DispatchMessageW(&msg);
         }
 
+        SetThreadExecutionState(ES_CONTINUOUS);
         // Release GDI+ resources before returning from main
         STATE.with(|cell| {
             *cell.borrow_mut() = None;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn elapsed_formatting_and_warning_threshold_are_consistent() {
+        assert_eq!(format_elapsed(0), "00:00");
+        assert_eq!(format_elapsed(65), "01:05");
+        assert_eq!(format_elapsed(1799), "29:59");
+        assert!(!should_show_long_deploy_warning(1799));
+        assert_eq!(format_elapsed(1800), "30:00");
+        assert!(should_show_long_deploy_warning(1800));
+        assert_eq!(format_elapsed(3661), "01:01:01");
+        let t0 = Instant::now();
+        let t1 = Instant::now();
+        assert!(t1 >= t0);
+        assert!(t0.elapsed().as_secs() < 5);
     }
 }

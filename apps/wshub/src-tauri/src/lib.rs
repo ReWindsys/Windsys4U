@@ -1,4 +1,6 @@
 #[cfg(windows)]
+mod native_about;
+#[cfg(windows)]
 mod native_deploy;
 mod sysinfo;
 
@@ -6,11 +8,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::time::{SystemTime, UNIX_EPOCH};
-use sysinfo::{
-    collect_system_info, read_deploy_message, read_mem_usage, read_windsys_ini, CpuSampler,
-    DeployMessage, MemUsage, SystemInfo, WindsysIni,
-};
-use tauri::{State, WebviewUrl, WebviewWindowBuilder};
+use sysinfo::{collect_system_info, has_webview2_runtime, read_windsys_ini, SystemInfo, WindsysIni};
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 
 const DEPLOY_LOG_PATH: &str = r"C:\Windows\Temp\WSHub_deploy.log";
 
@@ -20,6 +19,16 @@ pub fn is_deploying_mode() -> bool {
             || a.eq_ignore_ascii_case("-deploying")
             || a.eq_ignore_ascii_case("--deploying")
     })
+}
+
+pub fn is_native_about_forced() -> bool {
+    std::env::args().any(|a| {
+        a.eq_ignore_ascii_case("--native-about") || a.eq_ignore_ascii_case("-native-about")
+    })
+}
+
+pub fn should_use_native_about(forced: bool, has_webview2: bool) -> bool {
+    forced || !has_webview2
 }
 
 pub fn resolve_webview_data_dir(is_deploying: bool) -> PathBuf {
@@ -74,33 +83,30 @@ fn get_windsys_ini() -> Option<WindsysIni> {
 }
 
 #[tauri::command]
-fn get_deploy_message() -> Option<DeployMessage> {
-    read_deploy_message()
-}
-
-#[tauri::command]
-fn get_cpu_usage(sampler: State<'_, CpuSampler>) -> f64 {
-    sampler.sample_percent()
-}
-
-#[tauri::command]
-fn get_mem_usage() -> MemUsage {
-    read_mem_usage()
-}
-
-#[tauri::command]
 async fn get_system_info() -> Result<SystemInfo, String> {
     tauri::async_runtime::spawn_blocking(collect_system_info)
         .await
         .map_err(|e| format!("Failed collecting system info: {e}"))
 }
 
+fn validate_external_https_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if !trimmed.starts_with("https://") {
+        return Err("Only https:// URLs are permitted.".into());
+    }
+    if trimmed.len() <= "https://".len()
+        || trimmed
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+    {
+        return Err("Invalid characters in URL.".into());
+    }
+    Ok(trimmed.to_string())
+}
+
 #[tauri::command]
 fn open_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
-    if !trimmed.starts_with("https://") && !trimmed.starts_with("http://") {
-        return Err("Only http/https URLs are permitted.".into());
-    }
+    let trimmed = validate_external_https_url(&url)?;
     #[cfg(windows)]
     unsafe {
         use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -161,14 +167,16 @@ pub fn run() {
         return;
     }
 
+    if should_use_native_about(is_native_about_forced(), has_webview2_runtime()) {
+        #[cfg(windows)]
+        native_about::run_native_about_ui();
+        return;
+    }
+
     let udf_dir = resolve_webview_data_dir(false);
     let builder_res = tauri::Builder::default()
-        .manage(CpuSampler::new())
         .invoke_handler(tauri::generate_handler![
             get_windsys_ini,
-            get_deploy_message,
-            get_cpu_usage,
-            get_mem_usage,
             get_system_info,
             open_url
         ])
@@ -194,5 +202,34 @@ pub fn run() {
         Err(e) => {
             eprintln!("error while running WSHub: {e}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_about_fallback_and_webview2_version_checks() {
+        assert!(should_use_native_about(true, true));
+        assert!(should_use_native_about(false, false));
+        assert!(!should_use_native_about(false, true));
+        assert!(!sysinfo::is_valid_webview2_version(""));
+        assert!(!sysinfo::is_valid_webview2_version("   "));
+        assert!(!sysinfo::is_valid_webview2_version("0.0.0.0"));
+        assert!(sysinfo::is_valid_webview2_version("132.0.2957.115"));
+    }
+
+    #[test]
+    fn open_url_allows_clean_https_only() {
+        assert!(validate_external_https_url("https://github.com/Windsys4U/repo").is_ok());
+        assert!(validate_external_https_url("http://example.com").is_err());
+        assert!(validate_external_https_url("file:///C:/Windows/cmd.exe").is_err());
+        assert!(validate_external_https_url("https://example.com/a b").is_err());
+        assert!(validate_external_https_url("https://example.com/\"x").is_err());
+        assert!(validate_external_https_url("https://example.com/'x").is_err());
+        assert!(validate_external_https_url("https://example.com/<x>").is_err());
+        assert!(validate_external_https_url("https://example.com/\nx").is_err());
+        assert!(validate_external_https_url("https://").is_err());
     }
 }

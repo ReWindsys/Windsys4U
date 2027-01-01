@@ -23,6 +23,7 @@ features:
   builtinSudoMode: inline
 
 eeaRegion:
+  mode: off
   enabled: false
   country: IE
   syncUserGeo: false
@@ -85,17 +86,17 @@ deployUi:
     countdownSeconds: 0
   oobeBlackTheme: true
   wallpaper: "runtime/wtdr/Wallpaper.jpg"
+  lockScreenWallpaper: ""
   hostname:
     enabled: true
     mode: 3
-    name: "W11"
+    name: "${osShort}"
   uacLevel: 2
   driveLetterRestore: true
   osUpdateHook: true
   cleanupSetupDir: true
 
 securityAndTweaks:
-  defender: enabled
   firewall: disabled_profiles
   smartScreen: disabled
   powerPlan: auto
@@ -123,6 +124,7 @@ securityAndTweaks:
   disableGameDvr: false
   disableFastStartup: false
   disableModernStandbyNet: false
+  disablePca: false
   disableTelemetry: true
   disableAdsAndTips: true
   disablePrivacyExperience: true
@@ -209,23 +211,23 @@ volumes:
     skipOobe: true
     customUser: ""
     adminGroup: false
-    nameTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
-    descTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
+    nameTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} ${editionShort} ${arch}"
+    descTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} ${editionShort} ${arch}"
   - key: NewAccount
     inherit: true
     enableAdminUser: false
     skipOobe: false
     customUser: ""
     adminGroup: false
-    nameTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
-    descTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 Pro X64"
+    nameTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} ${editionShort} ${arch}"
+    descTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} ${editionShort} ${arch}"
 
 output:
-  imageName: "Windsys_Win11_X64_Pro_${code}_${buildver}_${date(YYMMDD)}"
+  imageName: "Windsys_${os}_${arch}_${editionShort}_${code}_${buildver}_${date(YYMMDD)}"
   iso: true
   esd: true
   wim: false
   compress: max
   threads: auto
-  isoLabel: "W11_X64_${buildver}_${code}"
+  isoLabel: "${osShort}_${arch}_${buildver}_${code}"
   optimizeWim: true

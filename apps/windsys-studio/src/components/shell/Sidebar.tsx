@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { useStudio } from '../../store/studioStore';
 import { cn, matchPackPattern } from '../../lib/utils';
+import { isWindows10Build, resolveEeaMode } from '../../lib/validation';
 import type { NavView, ThemeMode } from '../../types';
 import {
   Select,
@@ -82,9 +83,15 @@ export function Sidebar() {
       }
       case 'tweaks': {
         if (!p) return { text: '—' };
+        const eeaMode = resolveEeaMode(p.eeaRegion);
+        const isWin10 = isWindows10Build(s.sourceScanResult?.buildVer);
         const parts = [
-          p.eeaRegion.enabled ? `欧盟(${p.eeaRegion.country})` : '常规区域',
-          p.features.removeRecall ? '禁用Recall' : '保留Recall',
+          eeaMode === 'eea'
+            ? `欧盟(${p.eeaRegion.country})`
+            : eeaMode === 'edge_only'
+            ? '仅卸Edge'
+            : '常规区域',
+          isWin10 ? 'Win10 兼容' : p.features.removeRecall ? '禁用Recall' : '保留Recall',
         ];
         return { text: parts.join(' · ') };
       }

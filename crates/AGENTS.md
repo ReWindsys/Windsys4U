@@ -10,7 +10,7 @@
    - `crates/windsys-deploy` 仅依赖系统内置 DLL 与 `windows-sys`，不得引入外部运行库依赖或版本号参数（`--version` / JSON `version`），也不纳入 `scripts/Set-AppVersion.ps1`。
 3. **字节级编码红线**：
    - 生成的 `Pack_Config.ini`、`@@Pack@@\Config.ini` 与包内 `install*.cmd` 必须使用 `write_text_gbk`（CP936 + CRLF）；
-   - 生成的 `unattend.xml`、`WTDR_Config.ini`、`WTDR_SysOpt.ini`、`tis\config.ini`、`Windsys.ini`、`ModernOpt\config.json` 与 `.profile.yaml` 必须使用 `write_text_utf8_nobom`。
+   - 生成的 `unattend.xml`、`WTDR_Config.ini`、`WTDR_SysOpt.ini`、`Windsys.ini`、`ModernOpt\config.json` 与 `.profile.yaml` 必须使用 `write_text_utf8_nobom`。
 4. **安全与不变量**：
    - `OfflineHiveGuard` 必须保留显式 `unload()`（递增重试 + 键消失复核）与 `Drop` 兜底；`DismMountGuard`、`IsoMountGuard` 必须保留 RAII `Drop` 自动清理（`/Discard` + `/Cleanup-Wim` / 卸载虚拟光驱）；
    - `DismMountGuard::unmount_commit` 遇 `0xC1420117` / 文件占用时必须先检查 `WIMMount` 状态并按重试 -> `/Cleanup-Wim` -> `verify_committed_wim`（`wimlib verify` + 哨兵文件字节比对，或 DISM `/Get-WimInfo`）安全恢复；

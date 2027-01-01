@@ -1,6 +1,6 @@
 {
   "name": "wshub",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "description": "Tauri v2 recreation of WSHub (deploy monitor & system about window)",

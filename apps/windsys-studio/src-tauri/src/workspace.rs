@@ -28,6 +28,8 @@ pub struct StudioPrefs {
     pub window_y: Option<i32>,
     pub window_maximized: bool,
     pub ignored_app_update_version: Option<String>,
+    #[serde(flatten, default)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Default for StudioPrefs {
@@ -49,6 +51,7 @@ impl Default for StudioPrefs {
             window_y: None,
             window_maximized: false,
             ignored_app_update_version: None,
+            extra: serde_json::Map::new(),
         }
     }
 }
@@ -276,5 +279,21 @@ mod tests {
         assert_eq!(p_ignored.ignored_app_update_version.as_deref(), Some("1.2.0"));
         let serialized = serde_json::to_string(&p_ignored).unwrap();
         assert!(serialized.contains(r#""ignoredAppUpdateVersion":"1.2.0""#));
+    }
+
+    #[test]
+    fn preserves_unknown_extra_fields_on_prefs_roundtrip() {
+        let raw = r#"{"theme":"light","futureFlag":true,"nestedUnknown":{"a":1}}"#;
+        let parsed = parse_prefs_json(raw);
+        let value = serde_json::to_value(&parsed).unwrap();
+        assert_eq!(value.get("theme").and_then(|v| v.as_str()), Some("light"));
+        assert_eq!(value.get("futureFlag").and_then(|v| v.as_bool()), Some(true));
+        assert_eq!(
+            value
+                .get("nestedUnknown")
+                .and_then(|v| v.get("a"))
+                .and_then(|v| v.as_i64()),
+            Some(1)
+        );
     }
 }
