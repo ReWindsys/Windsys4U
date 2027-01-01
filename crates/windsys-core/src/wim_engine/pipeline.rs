@@ -407,11 +407,12 @@ where
         log_out(
             &mut on_event,
             &format!(
-                "  EEA Region    : enabled={} country={} syncUserGeo={} uninstallEdge={}",
-                get_bool(&profile, &["eeaRegion", "enabled"], false),
+                "  EEA Region    : mode={} enabled={} country={} syncUserGeo={} uninstallEdge={}",
+                crate::schema::resolve_eea_mode(&profile),
+                crate::schema::is_eea_full_enabled(&profile),
                 get_str(&profile, &["eeaRegion", "country"]),
-                get_bool(&profile, &["eeaRegion", "syncUserGeo"], false),
-                get_bool(&profile, &["eeaRegion", "uninstallEdge"], false)
+                crate::schema::is_eea_sync_geo(&profile),
+                crate::schema::is_eea_edge_uninstall(&profile)
             ),
         );
         log_out(

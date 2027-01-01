@@ -116,10 +116,8 @@ pub fn render_workflow_artifacts(
         &modern_json,
     )?;
 
-    // 4b. Oobe.xml pre-selected location when EEA & syncUserGeo are enabled (UTF-8 NoBOM)
-    if get_bool(profile, &["eeaRegion", "enabled"], false)
-        && get_bool(profile, &["eeaRegion", "syncUserGeo"], false)
-    {
+    // 4b. Oobe.xml pre-selected location when full EEA mode & syncUserGeo are enabled (UTF-8 NoBOM)
+    if crate::schema::is_eea_sync_geo(profile) {
         let (geo_id, _) =
             crate::schema::get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
         let oobe_xml = render_oobe_xml(geo_id)?;
@@ -286,6 +284,12 @@ mod tests {
         let s_off_sync = base_dir.join("off_sync");
         render_workflow_artifacts(&s_off_sync, &make_prof(true, false, "se"), &tcat, &pcat, Path::new("nonexistent"), &vars, "26H2", false).unwrap();
         assert!(!s_off_sync.join(r"common\Windows\System32\Oobe\Info\Oobe.xml").exists());
+
+        let s_edge_only = base_dir.join("edge_only");
+        let mut prof_edge_only = make_prof(false, true, "se");
+        prof_edge_only["eeaRegion"]["mode"] = json!("edge_only");
+        render_workflow_artifacts(&s_edge_only, &prof_edge_only, &tcat, &pcat, Path::new("nonexistent"), &vars, "26H2", false).unwrap();
+        assert!(!s_edge_only.join(r"common\Windows\System32\Oobe\Info\Oobe.xml").exists());
 
         let _ = fs::remove_dir_all(&base_dir);
     }

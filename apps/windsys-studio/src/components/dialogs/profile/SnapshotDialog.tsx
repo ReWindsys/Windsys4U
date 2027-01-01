@@ -1,7 +1,7 @@
 import * as React from 'react';
 import { FileCode2, Disc3 } from 'lucide-react';
 import { useStudio } from '../../../store/studioStore';
-import { mergeProfileWithDefaults } from '../../../lib/validation';
+import { mergeProfileWithDefaults, resolveEeaMode } from '../../../lib/validation';
 import {
   AlertBanner,
   Badge,
@@ -75,9 +75,18 @@ export function SnapshotDialog() {
             </div>
             <div>
               <span className="text-fg-muted">欧盟 / EEA 区域：</span>
-              <Badge variant={d.eeaRegion?.enabled ? 'info' : 'neutral'}>
-                {d.eeaRegion?.enabled ? `已启用 (${d.eeaRegion.country})` : '关闭'}
-              </Badge>
+              {(() => {
+                const m = resolveEeaMode(d.eeaRegion);
+                return (
+                  <Badge variant={m === 'eea' ? 'info' : m === 'edge_only' ? 'warning' : 'neutral'}>
+                    {m === 'eea'
+                      ? `已启用 (${d.eeaRegion.country})`
+                      : m === 'edge_only'
+                      ? '仅卸 Edge'
+                      : '关闭'}
+                  </Badge>
+                );
+              })()}
             </div>
             <div>
               <span className="text-fg-muted">启用核心包：</span>

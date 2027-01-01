@@ -271,6 +271,16 @@ export const EEA_COUNTRIES: readonly EeaCountryMeta[] = [
   { code: 'NO', geoId: 177, zhName: '挪威', enName: 'Norway', group: 'efta' },
 ];
 
+export type EeaRegionMode = 'off' | 'edge_only' | 'eea';
+
+export function resolveEeaMode(eea?: Partial<ProfileData['eeaRegion']> | null): EeaRegionMode {
+  const raw = String(eea?.mode || '').trim().toLowerCase();
+  if (raw === 'off' || raw === 'edge_only' || raw === 'eea') {
+    return raw;
+  }
+  return eea?.enabled ? 'eea' : 'off';
+}
+
 export const EEA_COUNTRY_CODES: ReadonlySet<string> = new Set(EEA_COUNTRIES.map((c) => c.code));
 
 export const EEA_LINKED_TWEAK_IDS = [
@@ -322,6 +332,7 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     builtinSudoMode: 'inline',
   },
   eeaRegion: {
+    mode: 'off',
     enabled: false,
     country: 'IE',
     syncUserGeo: false,
@@ -490,7 +501,14 @@ export function mergeProfileWithDefaults(
     opts?.eeaCountries && opts.eeaCountries.length > 0
       ? new Set(opts.eeaCountries.map((c) => c.code.toUpperCase()))
       : EEA_COUNTRY_CODES;
+  const incomingEea = isRecord(raw.eeaRegion)
+    ? (raw.eeaRegion as Partial<ProfileData['eeaRegion']>)
+    : null;
   const rawEea = pickObj(base.eeaRegion, raw.eeaRegion);
+  const normalizedEeaMode =
+    incomingEea && ('mode' in incomingEea || 'enabled' in incomingEea)
+      ? resolveEeaMode(incomingEea)
+      : resolveEeaMode(rawEea);
   const countryUpper = String(rawEea.country || 'IE').trim().toUpperCase();
   const normalizedCountry = activeEeaCodes.has(countryUpper) ? countryUpper : 'IE';
   const mergedTweaks = pickObj(
@@ -504,7 +522,12 @@ export function mergeProfileWithDefaults(
     source: pickObj(base.source, raw.source),
     bypass: pickObj(base.bypass, raw.bypass),
     features: { ...rawFeatures, builtinSudoMode: normalizedSudo },
-    eeaRegion: { ...rawEea, country: normalizedCountry },
+    eeaRegion: {
+      ...rawEea,
+      mode: normalizedEeaMode,
+      enabled: normalizedEeaMode === 'eea',
+      country: normalizedCountry,
+    },
     likeLtsc: pickObj(base.likeLtsc, raw.likeLtsc),
     appx: mergedAppx,
     deployUi: {

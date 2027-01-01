@@ -249,6 +249,7 @@ foreach ($baseProf in @('pro-standard', 'pro-ltsc-like')) {
     $outSec = Get-YamlSectionText -Text $pTxt -Section 'output'
     $volCount = ([regex]::Matches($volSec, '(?m)^\s*-\s*key:\s*\S+')).Count
     Assert-True ($eeaSec -match '(?m)^\s*enabled:\s*false\s*$') "$baseProf baseline eeaRegion.enabled=false"
+    Assert-True ($eeaSec -match '(?m)^\s*mode:\s*off\s*$') "$baseProf baseline eeaRegion.mode=off"
     Assert-True ($uiSec -match '(?m)^\s*wshub:\s*true\s*$' -and $uiSec -match '(?m)^\s*outDateWarning:\s*false\s*$') "$baseProf baseline wshub=true & outDateWarning=false"
     Assert-True ($volCount -eq 2) "$baseProf baseline has 2 volumes" "count=$volCount"
     Assert-True ($outSec -match '(?m)^\s*iso:\s*true\s*$' -and $outSec -match '(?m)^\s*esd:\s*true\s*$' -and $outSec -match '(?m)^\s*threads:\s*auto\s*$') "$baseProf baseline output iso/esd=true & threads=auto"
@@ -431,12 +432,13 @@ foreach ($prof in @('pro-standard', 'pro-ltsc-like')) {
 
     $wtdrSysOptText = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\WTDR\WTDR_SysOpt.ini'), [System.Text.Encoding]::UTF8)
     Assert-True ($wtdrSysOptText -match '(?m)^OffHiber=\r?$') "$prof WTDR_SysOpt.ini leaves OffHiber empty (owned by Apply-DeployOpt.ps1)"
+    Assert-True ($wtdrSysOptText -match '(?m)^DisableWD=\r?$') "$prof WTDR_SysOpt.ini leaves DisableWD empty (Defender untouched)"
     Assert-True (-not (Test-Path -LiteralPath (Join-Path $stage 'common\Windsys_Setup\tis'))) "$prof DryRun does not emit Windsys_Setup\tis"
 
     $moJson = [System.IO.File]::ReadAllText((Join-Path $stage 'common\Windsys_Setup\ModernOpt\config.json'), [System.Text.Encoding]::UTF8) | ConvertFrom-Json
     Assert-True ($moJson.meta.version -notmatch '\$\{date\(') "$prof ModernOpt meta.version expanded"
-    Assert-True ($moJson.eeaRegion.geoId -eq 68) "$prof ModernOpt eeaRegion.geoId defaults to 68 (IE)"
-    Assert-True ($moJson.tweaks.defender -eq 'enabled' -and $moJson.tweaks.firewall -eq 'disabled_profiles' -and $moJson.features.builtinSudoMode -eq 'inline') "$prof ModernOpt core defaults preserved"
+    Assert-True ($moJson.eeaRegion.mode -eq 'off' -and $moJson.eeaRegion.geoId -eq 68) "$prof ModernOpt eeaRegion defaults to mode=off & geoId=68 (IE)"
+    Assert-True ($null -eq $moJson.tweaks.PSObject.Properties['defender'] -and $moJson.tweaks.firewall -eq 'disabled_profiles' -and $moJson.features.builtinSudoMode -eq 'inline') "$prof ModernOpt removes defender & preserves core defaults"
     Assert-True (
         $null -ne $moJson.tweaks.PSObject.Properties['disableExecuteRiskWarn'] -and
         $null -ne $moJson.tweaks.PSObject.Properties['disableAutoRun'] -and

@@ -44,7 +44,7 @@ fn legacy_tis_unsafe_reason(key_lower: &str) -> Option<&'static str> {
             Some("兼容性拦截：禁用 PcaSvc 会破坏程序兼容层与安装器/反作弊，不予迁移。")
         }
         "security/disablesecuritycenternotifications" => {
-            Some("安全基线拦截：Defender 状态须在 Profile 中显式设置 securityAndTweaks.defender，禁止由旧规则静默关闭通知。")
+            Some("安全基线拦截：Windows Defender 由系统安全策略与篡改防护保护，Windsys4U 不再支持通过规则或旧配置关闭 Defender 或其通知。")
         }
         _ => None,
     }

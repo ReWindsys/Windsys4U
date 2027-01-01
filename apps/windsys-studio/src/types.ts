@@ -232,6 +232,7 @@ export interface ProfileData {
     builtinSudoMode: string;
   };
   eeaRegion: {
+    mode?: 'off' | 'edge_only' | 'eea';
     enabled: boolean;
     country: string;
     syncUserGeo: boolean;

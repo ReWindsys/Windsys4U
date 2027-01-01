@@ -34,20 +34,6 @@ forcedDisabledTisKeys:
 # 全部可配置调优与安全开关元数据（供构建引擎与本地可视化配置器共用）
 tweaks:
   # --- 安全与权限 ---
-  - id: defender
-    group: security
-    target: offline_reg
-    layers: [offline_reg, deploy_ps1]
-    name: Windows Defender 实时防护
-    description: 保留并开启 Defender；关闭时请确保自行安装第三方杀毒软件。
-    detail:
-      what: 控制 Windows Defender 防病毒与实时监控。设为 enabled 时确保不被遗留组策略禁用；设为 disabled 时写入禁用策略（受系统篡改防护制约）。
-      recommended: 强烈建议保持 enabled。
-      notes: 现代 Win11 的 Defender 资源占用已较低，若关闭必须自行安装可信第三方杀毒软件。
-    risk: security
-    type: enum
-    options: [enabled, disabled]
-    defaultValue: enabled
   - id: firewall
     group: security
     target: deploy_ps1
@@ -73,7 +59,7 @@ tweaks:
     detail:
       what: 微软云端信誉检查机制，会在运行未知/未签名程序时弹出“Windows 已保护你的电脑”蓝框。
       recommended: 熟悉装机工具的用户可设为 disabled 减少误拦；普通用户推荐 enabled。
-      notes: 关闭 SmartScreen 不影响 Defender 本地病毒查杀。
+      notes: 仅通过 Explorer、Edge 与当前用户 AppHost 开关关闭 SmartScreen，不写入 HKLM\SOFTWARE\Policies\Microsoft\Windows\System\EnableSmartScreen 组策略锁定（实机 Win11 26H2+ OOBE 亦会重置该策略值）；关闭 SmartScreen 不影响 Defender 本地病毒查杀。
     risk: security
     type: enum
     options: [enabled, disabled]

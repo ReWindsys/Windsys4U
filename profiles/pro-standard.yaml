@@ -23,6 +23,7 @@ features:
   builtinSudoMode: inline
 
 eeaRegion:
+  mode: off
   enabled: false
   country: IE
   syncUserGeo: false
@@ -95,7 +96,6 @@ deployUi:
   cleanupSetupDir: true
 
 securityAndTweaks:
-  defender: enabled
   firewall: disabled_profiles
   smartScreen: disabled
   powerPlan: auto

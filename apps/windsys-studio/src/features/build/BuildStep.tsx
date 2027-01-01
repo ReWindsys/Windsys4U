@@ -14,6 +14,7 @@ import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
 import { copyToClipboard, formatTime, matchPackPattern } from '../../lib/utils';
 import {
+  resolveEeaMode,
   serializeProfileYamlPreview,
   validateHostname,
   validateTargetReleaseVersion,
@@ -126,7 +127,9 @@ export function BuildStep() {
   );
   const proxy = s.effectiveProxyArg;
   const chromeOn = Boolean((p.packs['chrome'] as { enabled?: boolean } | undefined)?.enabled);
-  const edgeWarn = p.eeaRegion.enabled && p.eeaRegion.uninstallEdge && !chromeOn;
+  const eeaMode = resolveEeaMode(p.eeaRegion);
+  const edgeWarn =
+    (eeaMode === 'edge_only' || (eeaMode === 'eea' && p.eeaRegion.uninstallEdge)) && !chromeOn;
   const hasSource = Boolean(s.sourceImagePath.trim());
   const hostCheck = validateHostname(
     p.deployUi.hostname.enabled,
@@ -637,7 +640,14 @@ export function BuildStep() {
                 ['镜像卷数', `${p.volumes.length} 卷`],
                 ['Recall 特性', p.features.removeRecall ? '离线禁用' : '保留'],
                 ['原生 sudo', p.features.builtinSudoMode],
-                ['欧盟 / EEA 区域', p.eeaRegion.enabled ? `${p.eeaRegion.country}（${p.eeaRegion.uninstallEdge ? '卸Edge' : '留Edge'}）` : '关闭'],
+                [
+                  '欧盟 / EEA 区域',
+                  eeaMode === 'eea'
+                    ? `${p.eeaRegion.country}（${p.eeaRegion.uninstallEdge ? '卸Edge' : '留Edge'}）`
+                    : eeaMode === 'edge_only'
+                    ? '仅卸 Edge'
+                    : '关闭',
+                ],
                 ['类 LTSC 锁定', p.likeLtsc.pauseFeatureUpdates ? (ltscVerCheck.normalized ? `启用（${ltscVerCheck.normalized}）` : '启用（自动探测）') : '关闭'],
                 ['启用软件包', `${totalEnabledPacks} 个（缺 ${missingPackLabels.length} 个）`],
                 ['旁路快照', noSidecar ? '关闭' : '开启 (.profile.yaml)'],

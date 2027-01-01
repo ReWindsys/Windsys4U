@@ -171,6 +171,19 @@ fn run_matrix_3pass_synthetic_hives(
     let p1_dir = tmp_root.join("matrix_all_on");
     let hk1 = format!(r"HKCU\Software\_WindsysElevM1_{pid}");
     create_synthetic_hive_tree(&p1_dir, &hk1, true, false)?;
+    let mut m1_tweaks = build_all_tweaks_json(
+        tweaks_cat,
+        true,
+        &[
+            ("firewall", "enabled"),
+            ("smartScreen", "enabled"),
+            ("powerPlan", "ultimate"),
+            ("taskbarAlign", "left"),
+            ("taskbarSearchMode", "bar"),
+            ("taskbarCombine", "never"),
+        ],
+    );
+    m1_tweaks["defender"] = json!("disabled");
     let prof_on = json!({
         "deployUi": { "wtdrTakeover": true },
         "bypass": {
@@ -182,19 +195,7 @@ fn run_matrix_3pass_synthetic_hives(
         "features": { "removeRecall": true, "builtinSudoMode": "newWindow" },
         "eeaRegion": { "enabled": true, "country": "DE", "syncUserGeo": true, "uninstallEdge": true },
         "likeLtsc": { "pauseFeatureUpdates": true, "targetReleaseVersion": "" },
-        "securityAndTweaks": build_all_tweaks_json(
-            tweaks_cat,
-            true,
-            &[
-                ("defender", "disabled"),
-                ("firewall", "enabled"),
-                ("smartScreen", "enabled"),
-                ("powerPlan", "ultimate"),
-                ("taskbarAlign", "left"),
-                ("taskbarSearchMode", "bar"),
-                ("taskbarCombine", "never")
-            ]
-        )
+        "securityAndTweaks": m1_tweaks
     });
     let mut p1_logs = Vec::new();
     apply_offline_registry_tweaks_with_log(&p1_dir, &prof_on, tweaks_cat, "26H2", &mut |msg| {
@@ -235,9 +236,9 @@ fn run_matrix_3pass_synthetic_hives(
         } else {
             rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion"), "DeviceRegion") == Some(94), "M1 SW EEA DeviceRegion=94 (DE)", "");
         }
-        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender"), "DisableAntiSpyware") == Some(1), "M1 SW Defender DisableAntiSpyware=1", "");
-        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender\Real-Time Protection"), "DisableRealtimeMonitoring") == Some(1), "M1 SW Defender DisableRealtimeMonitoring=1", "");
-        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender Security Center\Notifications"), "DisableNotifications") == Some(1), "M1 SW Defender DisableNotifications=1", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender"), "DisableAntiSpyware").is_none(), "M1 SW legacy defender=disabled ignored (DisableAntiSpyware absent)", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender\Real-Time Protection"), "DisableRealtimeMonitoring").is_none(), "M1 SW legacy defender=disabled ignored (DisableRealtimeMonitoring absent)", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender Security Center\Notifications"), "DisableNotifications").is_none(), "M1 SW legacy defender=disabled ignored (DisableNotifications absent)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\System"), "EnableSmartScreen").is_none(), "M1 SW EnableSmartScreen removed (enabled)", "");
         rep.check(read_hklm_reg_sz(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Explorer"), "SmartScreenEnabled").as_deref() == Some("Warn"), "M1 SW Explorer SmartScreenEnabled=Warn", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Policies\System"), "FilterAdministratorToken") == Some(1), "M1 SW FilterAdministratorToken=1", "");
@@ -343,10 +344,10 @@ fn run_matrix_3pass_synthetic_hives(
         g.unload()?;
     }
 
-    // Pass 2: M-ALL-OFF (zero leakage + revert Defender + preserve deletables)
+    // Pass 2: M-ALL-OFF (zero leakage + smartScreen without GPO lock + preserve deletables + Defender untouched)
     let p2_dir = tmp_root.join("matrix_all_off");
     let hk2 = format!(r"HKCU\Software\_WindsysElevM2_{pid}");
-    create_synthetic_hive_tree(&p2_dir, &hk2, true, true)?;
+    create_synthetic_hive_tree(&p2_dir, &hk2, true, false)?;
     let prof_off = json!({
         "deployUi": { "wtdrTakeover": false },
         "bypass": {
@@ -356,13 +357,12 @@ fn run_matrix_3pass_synthetic_hives(
             "hideUnsupportedHardwareWatermark": false
         },
         "features": { "removeRecall": false, "builtinSudoMode": "off" },
-        "eeaRegion": { "enabled": false, "country": "IE", "syncUserGeo": false, "uninstallEdge": false },
+        "eeaRegion": { "mode": "off", "enabled": false, "country": "IE", "syncUserGeo": false, "uninstallEdge": false },
         "likeLtsc": { "pauseFeatureUpdates": false, "targetReleaseVersion": "" },
         "securityAndTweaks": build_all_tweaks_json(
             tweaks_cat,
             false,
             &[
-                ("defender", "enabled"),
                 ("firewall", "disabled_profiles"),
                 ("smartScreen", "disabled"),
                 ("powerPlan", "balanced"),
@@ -393,10 +393,11 @@ fn run_matrix_3pass_synthetic_hives(
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\OOBE"), "BypassNRO").is_none(), "M2 SW BypassNRO absent", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Sudo"), "Enabled") == Some(0), "M2 SW Sudo=0 (off)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion"), "DeviceRegion").is_none(), "M2 SW DeviceRegion absent", "");
-        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender"), "DisableAntiSpyware").is_none(), "M2 SW DisableAntiSpyware removed", "");
-        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender\Real-Time Protection"), "DisableRealtimeMonitoring").is_none(), "M2 SW DisableRealtimeMonitoring removed", "");
-        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender Security Center\Notifications"), "DisableNotifications").is_none(), "M2 SW DisableNotifications removed", "");
-        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\System"), "EnableSmartScreen") == Some(0), "M2 SW EnableSmartScreen=0", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender"), "DisableAntiSpyware").is_none(), "M2 SW DisableAntiSpyware absent", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender\Real-Time Protection"), "DisableRealtimeMonitoring").is_none(), "M2 SW DisableRealtimeMonitoring absent", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows Defender Security Center\Notifications"), "DisableNotifications").is_none(), "M2 SW DisableNotifications absent", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\System"), "EnableSmartScreen").is_none(), "M2 SW EnableSmartScreen absent (no GPO lock)", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Edge"), "SmartScreenEnabled") == Some(0), "M2 SW Edge SmartScreenEnabled=0", "");
         rep.check(read_hklm_reg_sz(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Explorer"), "SmartScreenEnabled").as_deref() == Some("Off"), "M2 SW SmartScreenEnabled=Off", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\WindowsCopilot"), "TurnOffWindowsCopilot").is_none(), "M2 SW Copilot policy absent", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Windows\WindowsAI"), "DisableAIDataAnalysis").is_none(), "M2 SW Recall policy absent", "");
@@ -442,7 +443,6 @@ fn run_matrix_3pass_synthetic_hives(
             tweaks_cat,
             false,
             &[
-                ("defender", "enabled"),
                 ("firewall", "enabled"),
                 ("smartScreen", "enabled"),
                 ("taskbarAlign", "default"),
@@ -484,6 +484,53 @@ fn run_matrix_3pass_synthetic_hives(
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Search"), "SearchboxTaskbarMode") == Some(3), "M3 NTUSER SearchboxTaskbarMode=3 (iconAndLabel)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "TaskbarGlomLevel") == Some(0), "M3 NTUSER TaskbarGlomLevel=0 (always)", "");
         rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"), "MMTaskbarGlomLevel") == Some(0), "M3 NTUSER MMTaskbarGlomLevel=0 (always)", "");
+        g.unload()?;
+    }
+
+    // Pass 4: M-EDGE-ONLY (temporary IE=68 written, Geo untouched, 6 eea_benefits unlocked)
+    let p4_dir = tmp_root.join("matrix_edge_only");
+    let hk4 = format!(r"HKCU\Software\_WindsysElevM4_{pid}");
+    create_synthetic_hive_tree(&p4_dir, &hk4, false, false)?;
+    let prof_eo = json!({
+        "eeaRegion": { "mode": "edge_only", "enabled": false, "country": "DE", "syncUserGeo": true, "uninstallEdge": false },
+        "securityAndTweaks": build_all_tweaks_json(
+            tweaks_cat,
+            false,
+            &[
+                ("firewall", "disabled_profiles"),
+                ("smartScreen", "disabled"),
+                ("taskbarAlign", "default"),
+                ("taskbarSearchMode", "iconOnly"),
+                ("taskbarCombine", "default")
+            ]
+        )
+    });
+    let mut p4_logs = Vec::new();
+    apply_offline_registry_tweaks_with_log(&p4_dir, &prof_eo, tweaks_cat, "26H2", &mut |msg| {
+        p4_logs.push(msg.to_string());
+    })?;
+    {
+        let g = OfflineHiveGuard::load(&p4_dir.join(r"Windows\System32\config\SOFTWARE"), &format!("WF_M4_SW_{pid}"))?;
+        let m = g.mount_name();
+        if p4_logs.iter().any(|l| l.contains("Host UCPD blocked") && l.contains("DeviceRegion")) {
+            rep.log("[INFO] M4 SW temp DeviceRegion=68 blocked by host UCPD");
+        } else {
+            rep.check(read_hklm_reg_dword(&format!(r"{m}\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion"), "DeviceRegion") == Some(68), "M4 SW edge_only temp DeviceRegion=68 (IE)", "");
+        }
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Policies\Microsoft\Dsh"), "DisableWidgetsOnLockScreen").is_none(), "M4 SW edge_only does not force lock widgets", "");
+        g.unload()?;
+    }
+    {
+        let g = OfflineHiveGuard::load(&p4_dir.join(r"Windows\System32\config\DEFAULT"), &format!("WF_M4_DEF_{pid}"))?;
+        let m = g.mount_name();
+        rep.check(read_hklm_reg_sz(&format!(r"{m}\Control Panel\International\Geo"), "Nation").is_none(), "M4 DEFAULT Geo absent in edge_only", "");
+        g.unload()?;
+    }
+    {
+        let g = OfflineHiveGuard::load(&p4_dir.join(r"Users\Default\NTUSER.DAT"), &format!("WF_M4_USR_{pid}"))?;
+        let m = g.mount_name();
+        rep.check(read_hklm_reg_sz(&format!(r"{m}\Control Panel\International\Geo"), "Nation").is_none(), "M4 NTUSER Geo absent in edge_only", "");
+        rep.check(read_hklm_reg_dword(&format!(r"{m}\Software\Microsoft\Windows\CurrentVersion\UserProfileEngagement"), "ScoobeSystemSettingEnabled").is_none(), "M4 NTUSER Scoobe not forced in edge_only", "");
         g.unload()?;
     }
 

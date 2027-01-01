@@ -1,7 +1,8 @@
 use super::wtdr::resolve_outdate_config;
 use crate::encoding::expand_workflow_template;
 use crate::schema::{
-    get_bool, get_str, is_tweak_forced_by_eea, resolve_tweak_bool, resolve_tweak_str,
+    get_bool, get_str, is_eea_edge_uninstall, is_eea_full_enabled, is_eea_sync_geo,
+    is_tweak_forced_by_eea, resolve_eea_mode, resolve_tweak_bool, resolve_tweak_str,
     validate_target_release_version, EEA_LINKED_TWEAK_IDS,
 };
 use chrono::Local;
@@ -26,8 +27,15 @@ pub fn render_modernopt_config_json(
     } else {
         trv_prof
     };
-    let eea_country_raw = get_str(profile, &["eeaRegion", "country"]);
-    let (eea_geo_id, eea_country_code) = crate::schema::get_eea_geo_info(eea_country_raw);
+    let eea_mode = resolve_eea_mode(profile);
+    let eea_full = is_eea_full_enabled(profile);
+    let eea_sync_geo = is_eea_sync_geo(profile);
+    let eea_uninstall_edge = is_eea_edge_uninstall(profile);
+    let (eea_geo_id, eea_country_code) = if eea_mode == "edge_only" {
+        (68, "IE")
+    } else {
+        crate::schema::get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]))
+    };
     let eea_country = eea_country_code.to_string();
     let sudo_mode_raw = get_str(profile, &["features", "builtinSudoMode"]).trim();
     let sudo_mode = match sudo_mode_raw.to_ascii_lowercase().as_str() {
@@ -51,7 +59,6 @@ pub fn render_modernopt_config_json(
     };
     let build_date = Local::now().format("%Y-%m-%d").to_string();
 
-    let eea_enabled = get_bool(profile, &["eeaRegion", "enabled"], false);
     let mut tweaks_map = serde_json::Map::new();
     let catalog_tweaks = tweaks_catalog
         .get("tweaks")
@@ -70,7 +77,7 @@ pub fn render_modernopt_config_json(
                     Value::String(resolve_tweak_str(st, tweaks_catalog, id, def).to_string()),
                 );
             } else {
-                let val = if eea_enabled && is_tweak_forced_by_eea(Some(t), id) {
+                let val = if eea_full && is_tweak_forced_by_eea(Some(t), id) {
                     true
                 } else {
                     resolve_tweak_bool(st, tweaks_catalog, id, get_bool(t, &["defaultValue"], false))
@@ -79,13 +86,16 @@ pub fn render_modernopt_config_json(
             }
         }
     } else {
-        // Minimal synthetic catalog fallback: preserve explicit profile keys & EEA-linked overrides
+        // Minimal synthetic catalog fallback: preserve explicit profile keys & EEA-linked overrides (ignore retired defender)
         if let Some(obj) = st.as_object() {
             for (k, v) in obj {
+                if k == "defender" {
+                    continue;
+                }
                 tweaks_map.insert(k.clone(), v.clone());
             }
         }
-        if eea_enabled {
+        if eea_full {
             for id in EEA_LINKED_TWEAK_IDS {
                 tweaks_map.insert((*id).to_string(), Value::Bool(true));
             }
@@ -110,11 +120,12 @@ pub fn render_modernopt_config_json(
             "builtinSudoMode": sudo_mode
         },
         "eeaRegion": {
-            "enabled": get_bool(profile, &["eeaRegion", "enabled"], false),
+            "mode": eea_mode,
+            "enabled": eea_full,
             "country": eea_country,
             "geoId": eea_geo_id,
-            "syncUserGeo": get_bool(profile, &["eeaRegion", "syncUserGeo"], false),
-            "uninstallEdge": get_bool(profile, &["eeaRegion", "uninstallEdge"], false)
+            "syncUserGeo": eea_sync_geo,
+            "uninstallEdge": eea_uninstall_edge
         },
         "likeLtsc": {
             "pauseFeatureUpdates": get_bool(profile, &["likeLtsc", "pauseFeatureUpdates"], false),
@@ -150,6 +161,8 @@ mod tests {
                 .unwrap();
         let mo: Value = serde_json::from_str(&mo_raw).unwrap();
         assert_eq!(mo["likeLtsc"]["targetReleaseVersion"], "26H2");
+        assert_eq!(mo["eeaRegion"]["mode"], "eea");
+        assert_eq!(mo["eeaRegion"]["enabled"], true);
         assert_eq!(mo["eeaRegion"]["country"], "DE");
         assert_eq!(mo["eeaRegion"]["geoId"], 94);
         assert_eq!(mo["tweaks"]["showFileExt"], true);
@@ -158,7 +171,7 @@ mod tests {
         let mut bad_trv = empty_prof.clone();
         bad_trv["likeLtsc"] = json!({ "pauseFeatureUpdates": true, "targetReleaseVersion": "24H3" });
         assert!(render_modernopt_config_json(&bad_trv, &real_tcat, "25h2", "Min", "261229").is_err());
-        assert_eq!(mo["tweaks"]["defender"], "enabled");
+        assert!(mo["tweaks"].get("defender").is_none());
         assert_eq!(mo["tweaks"]["firewall"], "disabled_profiles");
         assert_eq!(mo["tweaks"]["smartScreen"], "disabled");
         assert_eq!(mo["tweaks"]["disableExecuteRiskWarn"], true);
@@ -258,5 +271,33 @@ mod tests {
         .unwrap();
         assert_eq!(mo_off_ovr["tweaks"]["disableScoobe"], false);
         assert_eq!(mo_off_ovr["tweaks"]["disableWindowsBackup"], true);
+
+        // edge_only mode: enabled=false, geoId=68/IE, syncUserGeo=false, uninstallEdge=true,
+        // does NOT lock the 6 eea_benefits tweaks, and ignores legacy defender="disabled"
+        let edge_only_prof = json!({
+            "meta": { "code": "EdgeOnly", "version": "261231" },
+            "eeaRegion": { "mode": "edge_only", "enabled": false, "country": "DE", "syncUserGeo": true, "uninstallEdge": false },
+            "securityAndTweaks": {
+                "defender": "disabled",
+                "disableLockScreenWidgets": false,
+                "disableSearchHighlights": false,
+                "disableWindowsBackup": false
+            }
+        });
+        let mo_eo: Value = serde_json::from_str(
+            &render_modernopt_config_json(&edge_only_prof, &real_tcat, "26H2", "EdgeOnly", "261231")
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(mo_eo["eeaRegion"]["mode"], "edge_only");
+        assert_eq!(mo_eo["eeaRegion"]["enabled"], false);
+        assert_eq!(mo_eo["eeaRegion"]["country"], "IE");
+        assert_eq!(mo_eo["eeaRegion"]["geoId"], 68);
+        assert_eq!(mo_eo["eeaRegion"]["syncUserGeo"], false);
+        assert_eq!(mo_eo["eeaRegion"]["uninstallEdge"], true);
+        assert!(mo_eo["tweaks"].get("defender").is_none());
+        assert_eq!(mo_eo["tweaks"]["disableLockScreenWidgets"], false);
+        assert_eq!(mo_eo["tweaks"]["disableSearchHighlights"], false);
+        assert_eq!(mo_eo["tweaks"]["disableWindowsBackup"], false);
     }
 }

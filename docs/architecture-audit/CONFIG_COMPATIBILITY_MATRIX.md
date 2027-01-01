@@ -40,10 +40,11 @@
 | `bypass` | `bypass.hideUnsupportedHardwareWatermark` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `features` | `features.removeRecall` | `true` | 否 | 否 | YAML 布尔（DISM 离线禁用 Recall） | 是 | 是 | 是 |
 | `features` | `features.builtinSudoMode` | `"inline"` | 否 | 是（空回退 `inline`） | YAML 枚举字符串（`off` / `inline` / `newWindow` / `disableInput`），大小写归一化，未知值原样透传 | 是 | 是 | 是 |
-| `eeaRegion` | `eeaRegion.enabled` | `false` | 否 | 否 | YAML 布尔；为 `true` 时联动启用 6 项 `eea_benefits` 调优 | 是 | 是 | 是 |
-| `eeaRegion` | `eeaRegion.country` | `"IE"` | 否 | 否（无效回退 `IE`） | YAML ISO 2 位代码，支持 30 国 EEA，大小写归一化 | 是 | 是 | 是 |
-| `eeaRegion` | `eeaRegion.syncUserGeo` | `false` | 否 | 否 | YAML 布尔；控制 `Oobe.xml` 与 `NTUSER.DAT` Geo 同步 | 是 | 是 | 是 |
-| `eeaRegion` | `eeaRegion.uninstallEdge` | `false` | 否 | 否 | YAML 布尔；严格保留 `EdgeWebView2` | 是 | 是 | 是 |
+| `eeaRegion` | `eeaRegion.mode` | `"off"` | 否 | 是（缺失按旧 `enabled` 推算） | 三态枚举（`off` / `edge_only` / `eea`）；旧配置无 `mode` 时：`enabled=true`→`eea`，`enabled=false`（即使遗留 `uninstallEdge=true`）→`off` | 是 | 是 | 是 |
+| `eeaRegion` | `eeaRegion.enabled` | `false` | 否 | 否 | YAML 布尔（由 `mode === 'eea'` 镜像保持兼容；仅 `eea` 模式联动锁定 6 项 `eea_benefits` 调优） | 是 | 是 | 派生同步 |
+| `eeaRegion` | `eeaRegion.country` | `"IE"` | 否 | 否（无效回退 `IE`） | YAML ISO 2 位代码，支持 30 国 EEA，大小写归一化（`edge_only` 固定临时使用 `IE`/GeoID `68`） | 是 | 是 | 是 |
+| `eeaRegion` | `eeaRegion.syncUserGeo` | `false` | 否 | 否 | YAML 布尔；仅 `eea` 模式下控制 `Oobe.xml` 与 `NTUSER.DAT` Geo 同步（切换至 `eea` 默认开启以避免新建账户 OOBE 重置 `DeviceRegion`） | 是 | 是 | 是 |
+| `eeaRegion` | `eeaRegion.uninstallEdge` | `false` | 否 | 否 | YAML 布尔；`edge_only` 恒执行卸载，`eea` 模式下按此开关决定，均严格保留 `EdgeWebView2` | 是 | 是 | 是 |
 | `likeLtsc` | `likeLtsc.pauseFeatureUpdates` | `false` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `likeLtsc` | `likeLtsc.targetReleaseVersion` | `""` | 否 | 是（空则自动探测源镜像） | YAML 字符串（如 `24H2`/`25H2`/`26H2`，TS 校验 `/^\d{2}H[12]$/`，Phase 2B 补 Rust 校验） | 是 | 是 | 是 |
 | `appx` | `appx.mode` | `"keep_selected"` | 否 | 是（默认 `keep_selected`） | YAML 枚举（`keep_selected` 反向差集 / 兼容旧 `remove_list`） | 是 | 是 | 是 |
@@ -73,7 +74,7 @@
 | `deployUi` | `deployUi.driveLetterRestore` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.osUpdateHook` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
 | `deployUi` | `deployUi.cleanupSetupDir` | `true` | 否 | 否 | YAML 布尔 | 是 | 是 | 是 |
-| `securityAndTweaks` | `securityAndTweaks.<id>`（74 项） | 见 `catalog/tweaks-catalog.yaml` | 否 | 是（缺失按 catalog 默认值） | 映射对象（`bool` / `string` 枚举）；未知键原样保留 | 是 | 是 | 是 |
+| `securityAndTweaks` | `securityAndTweaks.<id>`（73 项；已移除 `defender`） | 见 `catalog/tweaks-catalog.yaml` | 否 | 是（缺失按 catalog 默认值） | 映射对象（`bool` / `string` 枚举）；未知键及遗留 `defender` 原样保留于 YAML 但构建/离线注册表/部署脚本均忽略为 no-op（`DisableWD=` 恒留空）；`smartScreen: disabled` 仅写 Explorer/Edge/AppHost，不写 `Windows\System\EnableSmartScreen` 组策略锁定 | 是 | 是 | 是 |
 | `packs` | `packs.<coreId>.enabled`（11 核心包） | 见 `catalog/packs-catalog.yaml` | 否 | 否 | 对象 `{ enabled: bool, mode?: string, ... }`；未知字段展开保留 | 是 | 是 | 是 |
 | `packs` | `packs.vcredist.mode` | `"modern_only"` | 否 | 是 | 字符串（`modern_only` / `full_aio`），禁用 `/aiR` | 是 | 是 | 是 |
 | `packs` | `packs.customPacks[]` | `[]` | 否 | 是 | 兼容纯字符串文件名或对象 `{ id?, file, title?, runTiming?, firstDesktop?, osUpdate? }`；无 `runTiming` 时按旧 `firstDesktop` 语义回退 | 是 | 是（兼容） | 是 |
@@ -112,7 +113,7 @@
 | `appx-catalog` | `apps[].{id,name,group,description,defaultKeepStandard,defaultKeepLtsc}` | 见 YAML | 是 | `description` 可空 | 只读 `serde_yaml_ng` → `Value` | 是 | 是 | 否（只读目录） |
 | `options-help` | `items[].{id,title,what,recommended,notes}` | 见 YAML | 是 | `notes` 可空 | 只读 `serde_yaml_ng` → `Value` | 是 | 是 | 否（只读帮助） |
 | `tweaks-catalog` | `forcedDisabledTisKeys[]` | 28 项安全/过时强禁 | 是 | 否 | 只读字符串数组；Phase 3 前严禁移除安全强禁项 | 是 | 是 | 否（只读守卫） |
-| `tweaks-catalog` | `tweaks[].{id,group,target,tisKey?,name,description,detail?,risk,type,options?,defaultValue}` | 74 项 | 是（`tisKey`/`detail`/`options` 可选） | 可选键可空 | 只读 `serde_yaml_ng` → `Value`；Phase 2B/3 增补 `layers`、`forcedByEea`、`legacyTisKey`、`reversibility`、`win11Compat` 时保留旧 `target` 过渡 | 是 | 是 | 否（只读目录） |
+| `tweaks-catalog` | `tweaks[].{id,group,target,tisKey?,name,description,detail?,risk,type,options?,defaultValue}` | 73 项（已移除 `defender`） | 是（`tisKey`/`detail`/`options` 可选） | 可选键可空 | 只读 `serde_yaml_ng` → `Value`；保留 `legacyTisKey` 与 `forcedDisabledTisKeys` 供只读 `import_legacy_tis_ini` 使用 | 是 | 是 | 否（只读目录） |
 | `packs-catalog` | `packs[].{id,name,category,packFilePattern,defaultPackFile,sourceType,firstDesktop,osUpdate,defaultEnabled,description,...}` | 11 项 | 核心键必填 | URL/模式/备注可选 | 只读 `serde_yaml_ng` → `Value`；按 `sourceType` 选填 `repo`/`assetRegex`/`downloadUrl`/`silentArgs`/`msiArgs` | 是 | 是 | 否（只读目录） |
 | `toolbox-catalog` | `tools[].{id,name,shortcutName,category,enabled,sourceType,targetSubDir,targetExe,description,...}` | 见 YAML | 核心键必填 | `targetSubDir` 可空 | 只读 `serde_yaml_ng` → `Value`；用户修改写入 `assets/toolbox-custom/toolbox-user.json`，不污染跟踪目录 | 是 | 是 | 仅勾选状态与导入覆盖 |
 

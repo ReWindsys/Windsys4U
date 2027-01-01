@@ -1,5 +1,5 @@
 use crate::encoding::sanitize_ini_value;
-use crate::schema::{get_bool, get_i64, get_str, resolve_tweak_str, validate_workflow_hostname};
+use crate::schema::{get_bool, get_i64, get_str, validate_workflow_hostname};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -231,15 +231,9 @@ LogonRunasAdmin=0\r\n"
 
 pub fn render_wtdr_sysopt_with_catalog(
     profile: &Value,
-    tweaks_catalog: &Value,
+    _tweaks_catalog: &Value,
     wallpaper_override: Option<&str>,
 ) -> String {
-    let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
-    let disable_wd = if resolve_tweak_str(st, tweaks_catalog, "defender", "enabled") == "disabled" {
-        "1"
-    } else {
-        "0"
-    };
     let wallpaper_file = match wallpaper_override {
         Some(ov) => ov,
         None => {
@@ -257,13 +251,13 @@ pub fn render_wtdr_sysopt_with_catalog(
 
     format!(
         "[SysOpt]\r\n\
-;Windsys For You - WTDR SysOpt (Defender/Firewall/SmartScreen/Power/Hibernate managed by ModernOpt)\r\n\
+;Windsys For You - WTDR SysOpt (Firewall/SmartScreen/Power/Hibernate managed by ModernOpt; Defender untouched)\r\n\
 Wallpaper={wallpaper_file}\r\n\
 LockScreen=\r\n\
 OffHiber=\r\n\
 ExcellentPF=\r\n\
 WUControl=0\r\n\
-DisableWD={disable_wd}\r\n\
+DisableWD=\r\n\
 DisableFireWall=\r\n\
 SmartScreen=\r\n\
 ClearIconCache=1\r\n\
@@ -372,11 +366,11 @@ mod tests {
         sysopt_prof["securityAndTweaks"]["disableHibernate"] = json!(true);
         let sysopt_en = render_wtdr_sysopt_with_catalog(&sysopt_prof, &json!({}), None);
         assert!(sysopt_en.contains("OffHiber=\r\n"));
-        assert!(sysopt_en.contains("DisableWD=0\r\n"));
+        assert!(sysopt_en.contains("DisableWD=\r\n"));
         sysopt_prof["securityAndTweaks"]["defender"] = json!("disabled");
         let sysopt_dis = render_wtdr_sysopt_with_catalog(&sysopt_prof, &json!({}), None);
         assert!(sysopt_dis.contains("OffHiber=\r\n"));
-        assert!(sysopt_dis.contains("DisableWD=1\r\n"));
+        assert!(sysopt_dis.contains("DisableWD=\r\n"));
     }
 
     #[test]

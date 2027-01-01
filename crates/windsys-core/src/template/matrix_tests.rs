@@ -39,7 +39,6 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
         &tcat,
         true,
         &[
-            ("defender", "disabled"),
             ("firewall", "enabled"),
             ("smartScreen", "enabled"),
             ("powerPlan", "ultimate"),
@@ -48,7 +47,8 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
             ("taskbarCombine", "never"),
         ],
     );
-    assert_eq!(tweaks.len(), 74);
+    assert_eq!(tweaks.len(), 73);
+    tweaks.insert("defender".into(), Value::String("disabled".into()));
     tweaks.insert("runOOSU10".into(), Value::Bool(true));
 
     let prof = json!({
@@ -164,14 +164,15 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
     assert_eq!(mo["outDate"]["mode"], "fixed_date");
     assert_eq!(mo["outDate"]["fixedDate"], "2020-01-01");
     assert_eq!(mo["outDate"]["countdownSeconds"], 5);
-    assert_eq!(mo["tweaks"].as_object().unwrap().len(), 74);
+    assert_eq!(mo["tweaks"].as_object().unwrap().len(), 73);
+    assert!(mo["tweaks"].get("defender").is_none());
     for entry in tcat["tweaks"].as_array().unwrap() {
         let id = entry["id"].as_str().unwrap();
         if entry["type"] == "bool" {
             assert_eq!(mo["tweaks"][id], true, "M-ALL-ON expected {id}=true");
         }
     }
-    assert_eq!(mo["tweaks"]["defender"], "disabled");
+    assert_eq!(mo["eeaRegion"]["mode"], "eea");
     assert_eq!(mo["tweaks"]["firewall"], "enabled");
     assert_eq!(mo["tweaks"]["smartScreen"], "enabled");
     assert_eq!(mo["tweaks"]["powerPlan"], "ultimate");
@@ -185,10 +186,10 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
     assert!(oobe_xml.contains("<location>94</location>"));
     assert!(unattend::validate_xml_well_formed(&oobe_xml).is_ok());
 
-    // WTDR_SysOpt.ini reflects defender=disabled
+    // WTDR_SysOpt.ini leaves DisableWD empty even when legacy defender=disabled is present
     let sysopt =
         fs::read_to_string(stage.join(r"common\Windsys_Setup\WTDR\WTDR_SysOpt.ini")).unwrap();
-    assert!(sysopt.contains("DisableWD=1\r\n"));
+    assert!(sysopt.contains("DisableWD=\r\n"));
     assert!(sysopt.contains("Wallpaper=Wallpaper.jpg\r\n"));
 
     // WTDR_Config.ini per volume
@@ -252,7 +253,6 @@ fn matrix_all_off_and_enum_alt_and_eea_isolation() {
         &tcat,
         false,
         &[
-            ("defender", "enabled"),
             ("firewall", "disabled_profiles"),
             ("smartScreen", "disabled"),
             ("powerPlan", "balanced"),
@@ -329,7 +329,7 @@ fn matrix_all_off_and_enum_alt_and_eea_isolation() {
     assert!(w_off.contains("[OSUpdate]\r\nUse=0\r\n"));
     let sysopt_off =
         fs::read_to_string(stage_off.join(r"common\Windsys_Setup\WTDR\WTDR_SysOpt.ini")).unwrap();
-    assert!(sysopt_off.contains("DisableWD=0\r\n"));
+    assert!(sysopt_off.contains("DisableWD=\r\n"));
     assert!(sysopt_off.contains("Wallpaper=\r\n"));
     let _ = fs::remove_dir_all(&stage_off);
 
@@ -338,7 +338,6 @@ fn matrix_all_off_and_enum_alt_and_eea_isolation() {
         &tcat,
         false,
         &[
-            ("defender", "disabled"),
             ("firewall", "enabled"),
             ("smartScreen", "enabled"),
             ("powerPlan", "auto"),
@@ -365,7 +364,7 @@ fn matrix_all_off_and_enum_alt_and_eea_isolation() {
     assert_eq!(mo_alt["features"]["builtinSudoMode"], "disableInput");
     assert_eq!(mo_alt["eeaRegion"]["country"], "SE");
     assert_eq!(mo_alt["eeaRegion"]["geoId"], 221);
-    assert_eq!(mo_alt["tweaks"]["defender"], "disabled");
+    assert!(mo_alt["tweaks"].get("defender").is_none());
     assert_eq!(mo_alt["tweaks"]["firewall"], "enabled");
     assert_eq!(mo_alt["tweaks"]["smartScreen"], "enabled");
     assert_eq!(mo_alt["tweaks"]["powerPlan"], "auto");
@@ -406,4 +405,35 @@ fn matrix_all_off_and_enum_alt_and_eea_isolation() {
     for id in EEA_LINKED_TWEAK_IDS {
         assert_eq!(mo_iso_on["tweaks"][*id], true, "EEA enabled must force {id}=true");
     }
+
+    // 4. M-EDGE-ONLY (no Oobe.xml, DisableWD blank, 6 eea_benefits unlocked)
+    let prof_eo = json!({
+        "meta": { "code": "EdgeOnly", "version": "261231" },
+        "eeaRegion": { "mode": "edge_only", "enabled": false, "country": "DE", "syncUserGeo": true, "uninstallEdge": false },
+        "securityAndTweaks": {
+            "defender": "disabled",
+            "disableLockScreenWidgets": false,
+            "disableSearchHighlights": false,
+            "disableWindowsBackup": false
+        },
+        "volumes": [{ "key": "Admin", "inherit": false, "enableAdminUser": true, "skipOobe": true, "nameTemplate": "A", "descTemplate": "A" }]
+    });
+    let stage_eo = std::env::temp_dir().join(format!("ws_matrix_edgeonly_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&stage_eo);
+    render_workflow_artifacts(&stage_eo, &prof_eo, &tcat, &pcat, Path::new("nonexistent"), &HashMap::new(), "26H2", false).unwrap();
+    assert!(!stage_eo.join(r"common\Windows\System32\Oobe\Info\Oobe.xml").exists());
+    let sysopt_eo = fs::read_to_string(stage_eo.join(r"common\Windsys_Setup\WTDR\WTDR_SysOpt.ini")).unwrap();
+    assert!(sysopt_eo.contains("DisableWD=\r\n"));
+    let mo_eo: Value = serde_json::from_str(&fs::read_to_string(stage_eo.join(r"common\Windsys_Setup\ModernOpt\config.json")).unwrap()).unwrap();
+    assert_eq!(mo_eo["eeaRegion"]["mode"], "edge_only");
+    assert_eq!(mo_eo["eeaRegion"]["enabled"], false);
+    assert_eq!(mo_eo["eeaRegion"]["country"], "IE");
+    assert_eq!(mo_eo["eeaRegion"]["geoId"], 68);
+    assert_eq!(mo_eo["eeaRegion"]["syncUserGeo"], false);
+    assert_eq!(mo_eo["eeaRegion"]["uninstallEdge"], true);
+    assert!(mo_eo["tweaks"].get("defender").is_none());
+    assert_eq!(mo_eo["tweaks"]["disableLockScreenWidgets"], false);
+    assert_eq!(mo_eo["tweaks"]["disableSearchHighlights"], false);
+    assert_eq!(mo_eo["tweaks"]["disableWindowsBackup"], false);
+    let _ = fs::remove_dir_all(&stage_eo);
 }

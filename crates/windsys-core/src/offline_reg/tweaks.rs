@@ -5,14 +5,14 @@ use super::hive::{
 };
 use super::{PHOTO_VIEWER_FILE_ASSOCS, WTDR_TAKEOVER_CMDLINE};
 use crate::schema::{
-    get_bool, get_eea_geo_info, get_str, resolve_tweak_bool, resolve_tweak_str,
+    get_bool, get_eea_geo_info, get_str, is_eea_full_enabled, is_eea_sync_geo,
+    needs_offline_eea_device_region, resolve_eea_mode, resolve_tweak_bool, resolve_tweak_str,
     validate_target_release_version,
 };
 use serde_json::Value;
 use std::path::Path;
 
 struct ResolvedTweaks<'a> {
-    defender_mode: &'a str,
     firewall_mode: &'a str,
     smart_screen_mode: &'a str,
     taskbar_align: &'a str,
@@ -45,7 +45,8 @@ struct ResolvedTweaks<'a> {
     disable_app_ai: bool,
     disable_phone_link: bool,
     disable_settings_home: bool,
-    eea_enabled: bool,
+    eea_full_enabled: bool,
+    eea_write_device_region: bool,
     disable_lock_widgets: bool,
     disable_search_highlights: bool,
     disable_win_backup: bool,
@@ -92,11 +93,16 @@ struct ResolvedTweaks<'a> {
 impl<'a> ResolvedTweaks<'a> {
     fn from_profile(profile: &'a Value, tweaks_catalog: &'a Value) -> Self {
         let st = profile.get("securityAndTweaks").unwrap_or(&Value::Null);
-        let eea_enabled = get_bool(profile, &["eeaRegion", "enabled"], false);
-        let (eea_nation, eea_name) = get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]));
+        let eea_mode = resolve_eea_mode(profile);
+        let eea_full_enabled = is_eea_full_enabled(profile);
+        let eea_write_device_region = needs_offline_eea_device_region(profile);
+        let (eea_nation, eea_name) = if eea_mode == "edge_only" {
+            (68, "IE")
+        } else {
+            get_eea_geo_info(get_str(profile, &["eeaRegion", "country"]))
+        };
 
         Self {
-            defender_mode: resolve_tweak_str(st, tweaks_catalog, "defender", "enabled"),
             firewall_mode: resolve_tweak_str(st, tweaks_catalog, "firewall", "disabled_profiles"),
             smart_screen_mode: resolve_tweak_str(st, tweaks_catalog, "smartScreen", "disabled"),
             taskbar_align: resolve_tweak_str(st, tweaks_catalog, "taskbarAlign", "default"),
@@ -184,18 +190,19 @@ impl<'a> ResolvedTweaks<'a> {
                 "disableSettingsHomeAndAds",
                 false,
             ),
-            eea_enabled,
-            disable_lock_widgets: eea_enabled
+            eea_full_enabled,
+            eea_write_device_region,
+            disable_lock_widgets: eea_full_enabled
                 || resolve_tweak_bool(st, tweaks_catalog, "disableLockScreenWidgets", true),
-            disable_search_highlights: eea_enabled
+            disable_search_highlights: eea_full_enabled
                 || resolve_tweak_bool(st, tweaks_catalog, "disableSearchHighlights", true),
-            disable_win_backup: eea_enabled
+            disable_win_backup: eea_full_enabled
                 || resolve_tweak_bool(st, tweaks_catalog, "disableWindowsBackup", false),
-            disable_scoobe: eea_enabled
+            disable_scoobe: eea_full_enabled
                 || resolve_tweak_bool(st, tweaks_catalog, "disableScoobe", true),
-            disable_start_acct_notif: eea_enabled
+            disable_start_acct_notif: eea_full_enabled
                 || resolve_tweak_bool(st, tweaks_catalog, "disableStartAccountNotifications", true),
-            hide_explorer_cloud_rec: eea_enabled
+            hide_explorer_cloud_rec: eea_full_enabled
                 || resolve_tweak_bool(st, tweaks_catalog, "hideExplorerCloudRecommendations", true),
             disable_game_dvr: resolve_tweak_bool(st, tweaks_catalog, "disableGameDvr", false),
             disable_fast_startup: resolve_tweak_bool(
@@ -344,7 +351,7 @@ impl<'a> ResolvedTweaks<'a> {
                 true,
             ),
             wu_skip_msrt: resolve_tweak_bool(st, tweaks_catalog, "wuSkipMsrt", true),
-            eea_sync_geo: get_bool(profile, &["eeaRegion", "syncUserGeo"], false),
+            eea_sync_geo: is_eea_sync_geo(profile),
             eea_nation,
             eea_name,
         }
@@ -491,8 +498,8 @@ fn apply_software_hive_tweaks(
         )?;
     }
 
-    // EEA / EU DMA Region (pure registry, NEVER modifies IntegratedServicesRegionPolicySet.json)
-    if t.eea_enabled {
+    // EEA / EU DMA Region (or temporary IE=68 for edge_only uninstall; pure registry, NEVER modifies IntegratedServicesRegionPolicySet.json)
+    if t.eea_write_device_region {
         set_offline_reg_value_soft_with_log(
             &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion"),
             "DeviceRegion",
@@ -504,47 +511,9 @@ fn apply_software_hive_tweaks(
         )?;
     }
 
-    if t.defender_mode == "disabled" {
-        set_offline_reg_value(
-            &format!(r"{rk}\Policies\Microsoft\Windows Defender"),
-            "DisableAntiSpyware",
-            "REG_DWORD",
-            "1",
-        )?;
-        set_offline_reg_value(
-            &format!(r"{rk}\Policies\Microsoft\Windows Defender\Real-Time Protection"),
-            "DisableRealtimeMonitoring",
-            "REG_DWORD",
-            "1",
-        )?;
-        set_offline_reg_value(
-            &format!(r"{rk}\Policies\Microsoft\Windows Defender Security Center\Notifications"),
-            "DisableNotifications",
-            "REG_DWORD",
-            "1",
-        )?;
-    } else {
-        remove_offline_reg_value(
-            &format!(r"{rk}\Policies\Microsoft\Windows Defender"),
-            "DisableAntiSpyware",
-        );
-        remove_offline_reg_value(
-            &format!(r"{rk}\Policies\Microsoft\Windows Defender\Real-Time Protection"),
-            "DisableRealtimeMonitoring",
-        );
-        remove_offline_reg_value(
-            &format!(r"{rk}\Policies\Microsoft\Windows Defender Security Center\Notifications"),
-            "DisableNotifications",
-        );
-    }
+    // Windows Defender is intentionally left untouched (legacy securityAndTweaks.defender is ignored as a no-op).
 
     if t.smart_screen_mode == "disabled" {
-        set_offline_reg_value(
-            &format!(r"{rk}\Policies\Microsoft\Windows\System"),
-            "EnableSmartScreen",
-            "REG_DWORD",
-            "0",
-        )?;
         set_offline_reg_value(
             &format!(r"{rk}\Microsoft\Windows\CurrentVersion\Explorer"),
             "SmartScreenEnabled",
@@ -945,7 +914,7 @@ fn apply_default_hive_tweaks(
             "0",
         )?;
     }
-    if t.eea_enabled && t.eea_sync_geo {
+    if t.eea_full_enabled && t.eea_sync_geo {
         let geo_key = format!(r"{rk}\Control Panel\International\Geo");
         set_offline_reg_value(&geo_key, "Nation", "REG_SZ", &t.eea_nation.to_string())?;
         set_offline_reg_value(&geo_key, "Name", "REG_SZ", t.eea_name)?;
@@ -1377,7 +1346,7 @@ fn apply_ntuser_hive_tweaks(
             "1",
         )?;
     }
-    if t.eea_enabled && t.eea_sync_geo {
+    if t.eea_full_enabled && t.eea_sync_geo {
         let geo_key = format!(r"{rk}\Control Panel\International\Geo");
         set_offline_reg_value(&geo_key, "Nation", "REG_SZ", &t.eea_nation.to_string())?;
         set_offline_reg_value(&geo_key, "Name", "REG_SZ", t.eea_name)?;

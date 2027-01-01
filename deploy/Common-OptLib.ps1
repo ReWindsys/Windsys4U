@@ -34,9 +34,9 @@ function Set-RegValue {
             if ($null -ne $existing -and $null -ne $existing.PSObject.Properties[$Name]) {
                 $curVal = $existing.$Name
                 if ($Type -eq 'DWord' -and [int]$curVal -eq [int]$Value) {
-                    return
+                    return $true
                 } elseif (($Type -eq 'String' -or $Type -eq 'ExpandString') -and ([string]$curVal -ceq [string]$Value)) {
-                    return
+                    return $true
                 }
             }
         }
@@ -48,10 +48,73 @@ function Set-RegValue {
         } else {
             New-ItemProperty -Path $Path -Name $Name -Value $Value -PropertyType $Type -Force -ErrorAction Stop | Out-Null
         }
+        return $true
     } catch [System.UnauthorizedAccessException] {
-        Write-CommonOptLog -Message "INFO: $Path\$Name protected online by Windows UCPD (already pre-applied offline)." -LogWriter $LogWriter
+        $curDisplay = '<ABSENT>'
+        try {
+            if (Test-Path -LiteralPath $Path) {
+                $ex = Get-ItemProperty -LiteralPath $Path -Name $Name -ErrorAction SilentlyContinue
+                if ($null -ne $ex -and $null -ne $ex.PSObject.Properties[$Name]) {
+                    $curDisplay = [string]$ex.$Name
+                }
+            }
+        } catch { }
+        Write-CommonOptLog -Message "INFO: $Path\$Name protected online by Windows UCPD (current=$curDisplay, target=$Value; write did not apply)." -LogWriter $LogWriter
+        return $false
     } catch {
         Write-CommonOptLog -Message "WARN: Failed to set $Path\$Name -> $($_.Exception.Message)" -LogWriter $LogWriter
+        return $false
+    }
+}
+
+function Get-EeaMode {
+    param([Parameter(Mandatory)]$Config)
+    if ($null -eq $Config -or $null -eq $Config.PSObject.Properties['eeaRegion'] -or $null -eq $Config.eeaRegion) {
+        return 'off'
+    }
+    $eea = $Config.eeaRegion
+    if ($null -ne $eea.PSObject.Properties['mode'] -and -not [string]::IsNullOrWhiteSpace([string]$eea.mode)) {
+        $m = ([string]$eea.mode).Trim().ToLowerInvariant()
+        if ($m -in @('off', 'edge_only', 'eea')) {
+            return $m
+        }
+    }
+    if ($null -ne $eea.PSObject.Properties['enabled'] -and [bool]$eea.enabled) {
+        return 'eea'
+    }
+    return 'off'
+}
+
+function Invoke-RevertTempEeaDeviceRegion {
+    param([scriptblock]$LogWriter = $null)
+    $path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion'
+    $name = 'DeviceRegion'
+    $prevVal = '<ABSENT>'
+    try {
+        if (-not (Test-Path -LiteralPath $path)) {
+            Write-CommonOptLog -Message 'INFO: Temporary EEA DeviceRegion key already absent.' -LogWriter $LogWriter
+            return $true
+        }
+        $existing = Get-ItemProperty -LiteralPath $path -Name $name -ErrorAction SilentlyContinue
+        if ($null -eq $existing -or $null -eq $existing.PSObject.Properties[$name]) {
+            Write-CommonOptLog -Message 'INFO: Temporary EEA DeviceRegion value already absent.' -LogWriter $LogWriter
+            return $true
+        }
+        $prevVal = [string]$existing.$name
+        Remove-ItemProperty -LiteralPath $path -Name $name -Force -ErrorAction Stop
+        $after = Get-ItemProperty -LiteralPath $path -Name $name -ErrorAction SilentlyContinue
+        if ($null -eq $after -or $null -eq $after.PSObject.Properties[$name]) {
+            Write-CommonOptLog -Message "Reverted temporary EEA DeviceRegion (removed property; previous=$prevVal)." -LogWriter $LogWriter
+            return $true
+        }
+        Write-CommonOptLog -Message "WARN: Temporary EEA DeviceRegion still present after Remove-ItemProperty (current=$($after.$name))." -LogWriter $LogWriter
+        return $false
+    } catch [System.UnauthorizedAccessException] {
+        Write-CommonOptLog -Message "WARN: Failed to revert temporary EEA DeviceRegion (blocked by Windows UCPD; current=$prevVal)." -LogWriter $LogWriter
+        return $false
+    } catch {
+        Write-CommonOptLog -Message "WARN: Failed to revert temporary EEA DeviceRegion (current=$prevVal) -> $($_.Exception.Message)" -LogWriter $LogWriter
+        return $false
     }
 }
 

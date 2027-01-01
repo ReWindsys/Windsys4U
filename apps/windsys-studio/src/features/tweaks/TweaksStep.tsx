@@ -12,6 +12,7 @@ import {
   EEA_COUNTRIES,
   EEA_LINKED_TWEAK_IDS,
   EEA_LINKED_TWEAK_ID_SET,
+  resolveEeaMode,
 } from '../../lib/validation';
 import type { TweakItem } from '../../types';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
@@ -80,8 +81,8 @@ export function TweaksStep() {
     [activeEeaLinkedSet]
   );
   const isTweakLockedByEea = React.useCallback(
-    (t: TweakItem) => Boolean(p?.eeaRegion.enabled) && isEeaLinkedTweak(t),
-    [isEeaLinkedTweak, p?.eeaRegion.enabled]
+    (t: TweakItem) => resolveEeaMode(p?.eeaRegion) === 'eea' && isEeaLinkedTweak(t),
+    [isEeaLinkedTweak, p?.eeaRegion]
   );
 
   React.useEffect(() => {
@@ -318,7 +319,7 @@ export function TweaksStep() {
                       }
                       extra={
                         gKey === 'eea_benefits' ? (
-                          p.eeaRegion.enabled ? (
+                          resolveEeaMode(p.eeaRegion) === 'eea' ? (
                             <div className="flex items-center gap-2">
                               <Badge variant="info">
                                 <Lock className="h-3 w-3" strokeWidth={1.75} aria-hidden={true} />

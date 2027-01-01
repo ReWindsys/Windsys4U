@@ -9,6 +9,7 @@ import {
   isSafeProfileName,
   mergeProfileWithDefaults,
   normalizeOutDateConfig,
+  resolveEeaMode,
   serializeProfileYamlPreview,
   validateHostname,
   validateTargetReleaseVersion,
@@ -309,12 +310,13 @@ test('round-trips M-ALL-ON, M-ALL-OFF, all enums, hidden and unknown fields loss
       allOffTweaks[id] = defVal;
     }
   }
-  assert.equal(Object.keys(allOnTweaks).length, 74);
+  assert.equal(Object.keys(allOnTweaks).length, 73);
+  assert.equal('defender' in allOnTweaks, false);
 
   const enumCombos: Array<Partial<ProfileData>> = [
-    { features: { removeRecall: true, builtinSudoMode: 'inline' }, securityAndTweaks: { ...allOnTweaks, defender: 'enabled', firewall: 'disabled_profiles', smartScreen: 'disabled', powerPlan: 'auto', taskbarAlign: 'default', taskbarSearchMode: 'iconOnly', taskbarCombine: 'default' } },
-    { features: { removeRecall: true, builtinSudoMode: 'newWindow' }, securityAndTweaks: { ...allOnTweaks, defender: 'disabled', firewall: 'enabled', smartScreen: 'enabled', powerPlan: 'ultimate', taskbarAlign: 'left', taskbarSearchMode: 'bar', taskbarCombine: 'never' } },
-    { features: { removeRecall: false, builtinSudoMode: 'disableInput' }, securityAndTweaks: { ...allOffTweaks, defender: 'enabled', firewall: 'enabled', smartScreen: 'enabled', powerPlan: 'balanced', taskbarAlign: 'center', taskbarSearchMode: 'hide', taskbarCombine: 'whenFull' } },
+    { features: { removeRecall: true, builtinSudoMode: 'inline' }, securityAndTweaks: { ...allOnTweaks, defender: 'disabled', firewall: 'disabled_profiles', smartScreen: 'disabled', powerPlan: 'auto', taskbarAlign: 'default', taskbarSearchMode: 'iconOnly', taskbarCombine: 'default' } },
+    { features: { removeRecall: true, builtinSudoMode: 'newWindow' }, securityAndTweaks: { ...allOnTweaks, firewall: 'enabled', smartScreen: 'enabled', powerPlan: 'ultimate', taskbarAlign: 'left', taskbarSearchMode: 'bar', taskbarCombine: 'never' } },
+    { features: { removeRecall: false, builtinSudoMode: 'disableInput' }, securityAndTweaks: { ...allOffTweaks, firewall: 'enabled', smartScreen: 'enabled', powerPlan: 'balanced', taskbarAlign: 'center', taskbarSearchMode: 'hide', taskbarCombine: 'whenFull' } },
     { features: { removeRecall: false, builtinSudoMode: 'off' }, securityAndTweaks: { ...allOffTweaks, taskbarSearchMode: 'iconAndLabel', taskbarCombine: 'always' } },
   ];
 
@@ -374,4 +376,22 @@ test('round-trips M-ALL-ON, M-ALL-OFF, all enums, hidden and unknown fields loss
       `expected builtinSudoMode '${sudo}' in YAML preview`
     );
   }
+});
+
+test('resolveEeaMode handles 3-state mode and legacy YAML compatibility', () => {
+  // Legacy without mode: enabled=false ignores stray uninstallEdge=true
+  assert.equal(resolveEeaMode({ enabled: false, uninstallEdge: true }), 'off');
+  assert.equal(resolveEeaMode({ enabled: true, uninstallEdge: false }), 'eea');
+  assert.equal(resolveEeaMode({ mode: 'edge_only', enabled: false }), 'edge_only');
+  assert.equal(resolveEeaMode({ mode: 'off', enabled: true }), 'off');
+  assert.equal(resolveEeaMode(undefined), 'off');
+
+  const mergedEo = mergeProfileWithDefaults({
+    eeaRegion: { mode: 'edge_only', enabled: true, country: 'DE', syncUserGeo: true, uninstallEdge: false },
+    securityAndTweaks: { defender: 'disabled' },
+  } as Partial<ProfileData>);
+  assert.equal(mergedEo.eeaRegion.mode, 'edge_only');
+  assert.equal(mergedEo.eeaRegion.enabled, false);
+  // Preserves legacy defender key harmlessly in YAML (engine ignores as no-op)
+  assert.equal(mergedEo.securityAndTweaks.defender, 'disabled');
 });

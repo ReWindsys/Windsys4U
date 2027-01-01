@@ -91,6 +91,44 @@ pub fn get_eea_geo_info(country_code: &str) -> (u32, &'static str) {
     (68, "IE")
 }
 
+pub fn resolve_eea_mode(profile: &Value) -> &'static str {
+    let raw = get_str(profile, &["eeaRegion", "mode"])
+        .trim()
+        .to_ascii_lowercase();
+    match raw.as_str() {
+        "off" => "off",
+        "edge_only" => "edge_only",
+        "eea" => "eea",
+        _ => {
+            if get_bool(profile, &["eeaRegion", "enabled"], false) {
+                "eea"
+            } else {
+                "off"
+            }
+        }
+    }
+}
+
+pub fn is_eea_full_enabled(profile: &Value) -> bool {
+    resolve_eea_mode(profile) == "eea"
+}
+
+pub fn is_eea_edge_uninstall(profile: &Value) -> bool {
+    match resolve_eea_mode(profile) {
+        "edge_only" => true,
+        "eea" => get_bool(profile, &["eeaRegion", "uninstallEdge"], false),
+        _ => false,
+    }
+}
+
+pub fn needs_offline_eea_device_region(profile: &Value) -> bool {
+    resolve_eea_mode(profile) != "off"
+}
+
+pub fn is_eea_sync_geo(profile: &Value) -> bool {
+    is_eea_full_enabled(profile) && get_bool(profile, &["eeaRegion", "syncUserGeo"], false)
+}
+
 pub const EEA_LINKED_TWEAK_IDS: &[&str] = &[
     "disableLockScreenWidgets",
     "disableSearchHighlights",
@@ -321,5 +359,40 @@ mod tests {
         assert!(is_tweak_forced_by_eea(Some(&v["cat"]["tweaks"][1]), "k3"));
         assert!(is_tweak_forced_by_eea(None, "disableScoobe"));
         assert!(!is_tweak_forced_by_eea(Some(&v["cat"]["tweaks"][0]), "k1"));
+    }
+
+    #[test]
+    fn resolves_three_state_eea_mode_with_legacy_compatibility() {
+        // Legacy without mode: enabled=false ignores stray uninstallEdge=true
+        let leg_off = json!({ "eeaRegion": { "enabled": false, "uninstallEdge": true, "syncUserGeo": true } });
+        assert_eq!(resolve_eea_mode(&leg_off), "off");
+        assert!(!is_eea_full_enabled(&leg_off));
+        assert!(!is_eea_edge_uninstall(&leg_off));
+        assert!(!needs_offline_eea_device_region(&leg_off));
+        assert!(!is_eea_sync_geo(&leg_off));
+
+        // Legacy without mode: enabled=true -> eea
+        let leg_on = json!({ "eeaRegion": { "enabled": true, "uninstallEdge": true, "syncUserGeo": true } });
+        assert_eq!(resolve_eea_mode(&leg_on), "eea");
+        assert!(is_eea_full_enabled(&leg_on));
+        assert!(is_eea_edge_uninstall(&leg_on));
+        assert!(needs_offline_eea_device_region(&leg_on));
+        assert!(is_eea_sync_geo(&leg_on));
+
+        // Explicit edge_only overrides legacy enabled=false/true and never syncs geo
+        let edge_only = json!({ "eeaRegion": { "mode": "edge_only", "enabled": false, "syncUserGeo": true, "uninstallEdge": false } });
+        assert_eq!(resolve_eea_mode(&edge_only), "edge_only");
+        assert!(!is_eea_full_enabled(&edge_only));
+        assert!(is_eea_edge_uninstall(&edge_only));
+        assert!(needs_offline_eea_device_region(&edge_only));
+        assert!(!is_eea_sync_geo(&edge_only));
+
+        // Explicit off overrides legacy enabled=true
+        let force_off = json!({ "eeaRegion": { "mode": "off", "enabled": true, "syncUserGeo": true, "uninstallEdge": true } });
+        assert_eq!(resolve_eea_mode(&force_off), "off");
+        assert!(!is_eea_full_enabled(&force_off));
+        assert!(!is_eea_edge_uninstall(&force_off));
+        assert!(!needs_offline_eea_device_region(&force_off));
+        assert!(!is_eea_sync_geo(&force_off));
     }
 }

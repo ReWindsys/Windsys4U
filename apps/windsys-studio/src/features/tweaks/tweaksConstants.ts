@@ -20,10 +20,6 @@ export const GROUP_NAMES: Record<string, string> = {
 };
 
 const ENUM_OPTION_LABELS: Record<string, Record<string, string>> = {
-  defender: {
-    enabled: '保持开启（推荐）',
-    disabled: '策略禁用',
-  },
   firewall: {
     enabled: '全部开启',
     disabled_profiles: '关闭配置档（保留服务）',
