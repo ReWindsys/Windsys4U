@@ -7,8 +7,11 @@ import {
   EEA_LINKED_TWEAK_IDS,
   expandDateTemplate,
   isSafeProfileName,
+  isTweakSupportedForBuild,
+  isWindows10Build,
   mergeProfileWithDefaults,
   normalizeOutDateConfig,
+  parseWindowsBuildNumber,
   resolveEeaMode,
   serializeProfileYamlPreview,
   validateHostname,
@@ -310,8 +313,9 @@ test('round-trips M-ALL-ON, M-ALL-OFF, all enums, hidden and unknown fields loss
       allOffTweaks[id] = defVal;
     }
   }
-  assert.equal(Object.keys(allOnTweaks).length, 73);
+  assert.equal(Object.keys(allOnTweaks).length, 74);
   assert.equal('defender' in allOnTweaks, false);
+  assert.equal(allOnTweaks.disablePca, true);
 
   const enumCombos: Array<Partial<ProfileData>> = [
     { features: { removeRecall: true, builtinSudoMode: 'inline' }, securityAndTweaks: { ...allOnTweaks, defender: 'disabled', firewall: 'disabled_profiles', smartScreen: 'disabled', powerPlan: 'auto', taskbarAlign: 'default', taskbarSearchMode: 'iconOnly', taskbarCombine: 'default' } },
@@ -394,4 +398,25 @@ test('resolveEeaMode handles 3-state mode and legacy YAML compatibility', () => 
   assert.equal(mergedEo.eeaRegion.enabled, false);
   // Preserves legacy defender key harmlessly in YAML (engine ignores as no-op)
   assert.equal(mergedEo.securityAndTweaks.defender, 'disabled');
+});
+
+test('parseWindowsBuildNumber, isWindows10Build, and isTweakSupportedForBuild detect Win10 vs Win11', () => {
+  assert.equal(parseWindowsBuildNumber('19045.5247'), 19045);
+  assert.equal(parseWindowsBuildNumber('22000.1'), 22000);
+  assert.equal(parseWindowsBuildNumber('26300.10253'), 26300);
+  assert.equal(parseWindowsBuildNumber(''), null);
+  assert.equal(parseWindowsBuildNumber(null), null);
+  assert.equal(parseWindowsBuildNumber('unknown'), null);
+
+  assert.equal(isWindows10Build('19045.5247'), true);
+  assert.equal(isWindows10Build('10240.16384'), true);
+  assert.equal(isWindows10Build('22000.1'), false);
+  assert.equal(isWindows10Build('26300.10253'), false);
+  assert.equal(isWindows10Build(''), false);
+
+  assert.equal(isTweakSupportedForBuild(22000, '19045.5247'), false);
+  assert.equal(isTweakSupportedForBuild(22000, '22000.1'), true);
+  assert.equal(isTweakSupportedForBuild(22000, '26300.10253'), true);
+  assert.equal(isTweakSupportedForBuild(22000, ''), true);
+  assert.equal(isTweakSupportedForBuild(undefined, '19045.5247'), true);
 });

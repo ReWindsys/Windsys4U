@@ -111,7 +111,7 @@ tweaks:
 
   # --- Win11 24H2-26H2 现代治理 ---
   - id: disableCopilot
-    group: win11_modern
+    group: ai_modern
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     name: 策略禁用 Windows Copilot
@@ -120,7 +120,8 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableRecall
-    group: win11_modern
+    group: ai_modern
+    minBuild: 22000
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     name: 禁用 Windows Recall (回顾)
@@ -133,7 +134,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableWidgetsPolicy
-    group: win11_modern
+    group: taskbar
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Shell/Taskbar/Widgets_Win11/Hide
@@ -143,7 +144,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disablePersonalDataExportNotice
-    group: win11_modern
+    group: ai_modern
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: OOBE/SetPersonalDataExportIsShow_230627
@@ -157,7 +158,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableOneDriveAutoInstall
-    group: win11_modern
+    group: ai_modern
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: OOBE/DisableFristLoginInstallOD
@@ -167,7 +168,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableSearchBoxSuggestions
-    group: win11_modern
+    group: taskbar
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Settings/DisableSearchBoxSuggestions
@@ -177,7 +178,8 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableAppAiFeatures
-    group: win11_modern
+    group: ai_modern
+    minBuild: 22000
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     name: 禁用记事本与画图内置 AI 功能
@@ -186,7 +188,8 @@ tweaks:
     type: bool
     defaultValue: false
   - id: disablePhoneLinkInStart
-    group: win11_modern
+    group: ai_modern
+    minBuild: 22000
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     name: 隐藏开始菜单手机连接侧栏
@@ -195,7 +198,8 @@ tweaks:
     type: bool
     defaultValue: false
   - id: disableSettingsHomeAndAds
-    group: win11_modern
+    group: ai_modern
+    minBuild: 22000
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     name: 隐藏“设置”主页与 M365 推广横幅
@@ -207,6 +211,7 @@ tweaks:
   # --- EEA 权益关联项 ---
   - id: disableLockScreenWidgets
     group: eea_benefits
+    minBuild: 22000
     target: deploy_ps1
     layers: [offline_reg, deploy_ps1]
     forcedByEea: true
@@ -277,6 +282,7 @@ tweaks:
     defaultValue: true
   - id: disableStartAccountNotifications
     group: eea_benefits
+    minBuild: 22000
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     forcedByEea: true
@@ -545,6 +551,7 @@ tweaks:
     defaultValue: true
   - id: enableClassicContextMenu
     group: explorer
+    minBuild: 22000
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: Shell/Explorer/EnableWin11FullContextMenu
@@ -574,7 +581,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableCommDucking
-    group: explorer
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     name: 检测到通信活动时不自动降低音量
@@ -593,7 +600,7 @@ tweaks:
     type: bool
     defaultValue: false
   - id: numLockOnLogin
-    group: explorer
+    group: system_input
     target: offline_reg
     layers: [offline_reg, deploy_ps1, desktop_ps1]
     legacyTisKey: Settings/DismPP_EnableKeypad
@@ -603,7 +610,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: enableDeveloperMode
-    group: explorer
+    group: system_input
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     legacyTisKey: Settings/EnableDeveloperMode
@@ -633,7 +640,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: enableLongPaths
-    group: explorer
+    group: system_input
     target: offline_reg
     layers: [offline_reg, deploy_ps1]
     name: 启用 NTFS 长路径支持 (> 260 字符)
@@ -642,7 +649,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableStickyKeys
-    group: explorer
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: Settings/DisableStickyKeys
@@ -652,7 +659,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: disableMouseAcceleration
-    group: explorer
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     name: 关闭鼠标加速（提高指针精确度）
@@ -662,6 +669,7 @@ tweaks:
     defaultValue: false
   - id: hideExplorerGallery
     group: explorer
+    minBuild: 22000
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     name: 隐藏资源管理器侧栏“图库”入口
@@ -679,7 +687,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: enableClipboardHistory
-    group: explorer
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     name: 开启本地剪贴板历史记录 (Win + V)
@@ -691,6 +699,7 @@ tweaks:
   # --- 任务栏 ---
   - id: taskbarAlign
     group: taskbar
+    minBuild: 22000
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     name: 任务栏对齐方式
@@ -730,6 +739,7 @@ tweaks:
     defaultValue: default
   - id: enableTaskbarEndTask
     group: taskbar
+    minBuild: 22000
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     name: 任务栏右键菜单启用“结束任务”
@@ -740,7 +750,7 @@ tweaks:
 
   # --- 输入法 ---
   - id: msPinyinDefaultEng
-    group: ime
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_MSPinyin_DefaultEng
@@ -750,7 +760,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: msPinyinAutoCorrection
-    group: ime
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/MSPinyin_EnableAutoCorrection
@@ -760,7 +770,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: msPinyinFuzzyInput
-    group: ime
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_MSPinyin_EnableFuzzyInput
@@ -770,7 +780,7 @@ tweaks:
     type: bool
     defaultValue: false
   - id: hideLangBarHelp
-    group: ime
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_HideHelpBtnOnLangBar
@@ -780,7 +790,7 @@ tweaks:
     type: bool
     defaultValue: true
   - id: hideLangBarToTaskbar
-    group: ime
+    group: system_input
     target: desktop_ps1
     layers: [offline_reg, desktop_ps1]
     legacyTisKey: IME/DismPP_HideLangBarToTaskbar

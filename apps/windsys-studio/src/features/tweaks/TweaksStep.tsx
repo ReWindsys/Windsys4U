@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  ChevronRight,
   Copy,
   Lock,
   RotateCcw,
@@ -12,6 +13,9 @@ import {
   EEA_COUNTRIES,
   EEA_LINKED_TWEAK_IDS,
   EEA_LINKED_TWEAK_ID_SET,
+  isTweakSupportedForBuild,
+  isWindows10Build,
+  parseWindowsBuildNumber,
   resolveEeaMode,
 } from '../../lib/validation';
 import type { TweakItem } from '../../types';
@@ -21,7 +25,10 @@ import {
   AlertBanner,
   Badge,
   Button,
+  Collapsible,
+  CollapsibleContent,
   CollapsibleGroup,
+  CollapsibleTrigger,
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
@@ -39,6 +46,9 @@ import {
   Switch,
   Tabs,
   TabsContent,
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
 } from '../../components/ui';
 import { formatEnumOption, GROUP_NAMES } from './tweaksConstants';
 import { ModernOptionsTabPanel } from './ModernOptionsTabPanel';
@@ -56,8 +66,13 @@ export function TweaksStep() {
       return acc;
     }, {})
   );
+  const [openUnsupportedGroups, setOpenUnsupportedGroups] = React.useState<Record<string, boolean>>({});
   const searchRef = React.useRef<HTMLInputElement>(null);
   const rowRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
+
+  const buildVer = s.sourceScanResult?.buildVer;
+  const detectedBuild = parseWindowsBuildNumber(buildVer);
+  const isWin10 = isWindows10Build(buildVer);
 
   const activeEeaCountries = React.useMemo(
     () => (s.catalog?.eeaCountries?.length ? s.catalog.eeaCountries : EEA_COUNTRIES),
@@ -84,6 +99,10 @@ export function TweaksStep() {
     (t: TweakItem) => resolveEeaMode(p?.eeaRegion) === 'eea' && isEeaLinkedTweak(t),
     [isEeaLinkedTweak, p?.eeaRegion]
   );
+  const isTweakUnsupported = React.useCallback(
+    (t: TweakItem) => isWin10 && !isTweakSupportedForBuild(t.minBuild, buildVer),
+    [buildVer, isWin10]
+  );
 
   React.useEffect(() => {
     if (!selectedId && tweaks.length > 0 && s.tweaksTab === 'list') {
@@ -104,14 +123,21 @@ export function TweaksStep() {
 
   const visibleFiltered = React.useMemo(() => {
     const ordered: TweakItem[] = [];
+    const hasSearch = search.trim().length > 0;
     for (const gKey of Object.keys(GROUP_NAMES)) {
       if (openGroups[gKey] === false) continue;
-      for (const item of flatFiltered) {
-        if (item.group === gKey) ordered.push(item);
+      const gItems = flatFiltered.filter((item) => item.group === gKey);
+      for (const item of gItems) {
+        if (!isTweakUnsupported(item)) ordered.push(item);
+      }
+      if (hasSearch || openUnsupportedGroups[gKey]) {
+        for (const item of gItems) {
+          if (isTweakUnsupported(item)) ordered.push(item);
+        }
       }
     }
     return ordered;
-  }, [flatFiltered, openGroups]);
+  }, [flatFiltered, isTweakUnsupported, openGroups, openUnsupportedGroups, search]);
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -154,7 +180,7 @@ export function TweaksStep() {
         const cur = visibleFiltered.find((x) => x.id === selectedId);
         if (cur && cur.type === 'bool') {
           e.preventDefault();
-          if (isTweakLockedByEea(cur)) return;
+          if (isTweakLockedByEea(cur) || isTweakUnsupported(cur)) return;
           const prevVal =
             p.securityAndTweaks[cur.id] !== undefined
               ? Boolean(p.securityAndTweaks[cur.id])
@@ -167,7 +193,7 @@ export function TweaksStep() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isTweakLockedByEea, p, s, selectedId, visibleFiltered]);
+  }, [isTweakLockedByEea, isTweakUnsupported, p, s, selectedId, visibleFiltered]);
 
   if (!p) return null;
 
@@ -241,7 +267,7 @@ export function TweaksStep() {
             {(() => {
               const recallPolicy =
                 st.disableRecall !== undefined ? Boolean(st.disableRecall) : true;
-              const recallMismatch = Boolean(p.features.removeRecall) !== recallPolicy;
+              const recallMismatch = !isWin10 && Boolean(p.features.removeRecall) !== recallPolicy;
               const keepList = p.appx.keepList || [];
               const widgetsUnblockedButRemoved =
                 p.appx.mode === 'keep_selected' &&
@@ -251,11 +277,16 @@ export function TweaksStep() {
                 p.appx.mode === 'keep_selected' &&
                 st.disableCopilot === false &&
                 !keepList.includes('Microsoft.Copilot');
-              if (!recallMismatch && !widgetsUnblockedButRemoved && !copilotUnblockedButRemoved) {
+              if (!isWin10 && !recallMismatch && !widgetsUnblockedButRemoved && !copilotUnblockedButRemoved) {
                 return null;
               }
               return (
                 <div className="flex shrink-0 flex-col gap-2 border-b border-border bg-subtle/50 px-3.5 py-2">
+                  {isWin10 && (
+                    <AlertBanner tone="info" title={`检测到 Windows 10 源镜像（Build ${detectedBuild}）：`}>
+                      各分组中仅支持 Windows 11 的选项已自动置灰并折叠收纳，悬停或聚焦可查看原因；原配置值完整保留，切换回 Windows 11 镜像后自动恢复可编辑。
+                    </AlertBanner>
+                  )}
                   {recallMismatch && (
                     <AlertBanner
                       tone="info"
@@ -308,6 +339,165 @@ export function TweaksStep() {
                 Object.entries(GROUP_NAMES).map(([gKey, gTitle]) => {
                   const items = flatFiltered.filter((t) => t.group === gKey);
                   if (!items.length) return null;
+                  const supportedItems = items.filter((t) => !isTweakUnsupported(t));
+                  const unsupportedItems = items.filter((t) => isTweakUnsupported(t));
+                  const unsupportedOpen =
+                    search.trim().length > 0 || Boolean(openUnsupportedGroups[gKey]);
+
+                  const renderTweakRow = (t: TweakItem) => {
+                    const isSel = selectedId === t.id;
+                    const lockedByEea = isTweakLockedByEea(t);
+                    const unsupported = isTweakUnsupported(t);
+                    const controlDisabled = lockedByEea || unsupported;
+                    const boolVal = lockedByEea
+                      ? true
+                      : st[t.id] !== undefined
+                      ? Boolean(st[t.id])
+                      : Boolean(t.defaultValue);
+                    const strVal =
+                      st[t.id] !== undefined ? String(st[t.id]) : String(t.defaultValue);
+
+                    const rowNode = (
+                      <div
+                        ref={(el) => {
+                          rowRefs.current[t.id] = el;
+                        }}
+                        role="row"
+                        aria-selected={isSel}
+                        aria-disabled={unsupported || undefined}
+                        tabIndex={unsupported ? 0 : undefined}
+                        onClick={() => setSelectedId(t.id)}
+                        className={cn(
+                          'relative flex min-h-[38px] cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 transition-colors duration-100',
+                          unsupported && 'opacity-55',
+                          isSel ? 'bg-selected' : 'hover:bg-hover/60'
+                        )}
+                      >
+                        {isSel && (
+                          <span className="absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full bg-primary" />
+                        )}
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                          <span className="truncate text-[12.5px] font-medium text-fg">
+                            {t.name}
+                          </span>
+                          {riskBadge(t.risk)}
+                          {unsupported && <Badge variant="neutral">仅 Win11</Badge>}
+                          {!unsupported && lockedByEea && <Badge variant="info">EEA 锁定</Badge>}
+                        </div>
+                        <div
+                          className="flex shrink-0 items-center gap-2"
+                          onClick={(e) => {
+                            setSelectedId(t.id);
+                            e.stopPropagation();
+                          }}
+                        >
+                          {t.type === 'enum' ? (
+                            <Select
+                              value={strVal}
+                              disabled={controlDisabled}
+                              onOpenChange={(open) => {
+                                if (open) setSelectedId(t.id);
+                              }}
+                              onValueChange={(v) => {
+                                if (controlDisabled) return;
+                                setSelectedId(t.id);
+                                s.mutateProfile((d) => {
+                                  d.securityAndTweaks[t.id] = v;
+                                });
+                              }}
+                            >
+                              <SelectTrigger className="h-7 w-[186px] text-[12px]">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {(t.options || []).map((opt) => (
+                                  <SelectItem key={opt} value={opt}>
+                                    {formatEnumOption(t.id, opt)}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          ) : (
+                            <Switch
+                              checked={boolVal}
+                              disabled={controlDisabled}
+                              aria-label={t.name}
+                              onCheckedChange={(v) => {
+                                if (controlDisabled) return;
+                                setSelectedId(t.id);
+                                s.mutateProfile((d) => {
+                                  d.securityAndTweaks[t.id] = v;
+                                });
+                              }}
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+
+                    const wrappedRow = unsupported ? (
+                      <Tooltip>
+                        <TooltipTrigger asChild>{rowNode}</TooltipTrigger>
+                        <TooltipContent side="top" className="max-w-[320px] leading-relaxed">
+                          当前源镜像为 Windows 10（Build {detectedBuild}），此选项仅支持 Windows 11（Build {t.minBuild}+），构建时自动忽略并保留原配置值。
+                        </TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      rowNode
+                    );
+
+                    return (
+                      <ContextMenu key={t.id}>
+                        <ContextMenuTrigger asChild>{wrappedRow}</ContextMenuTrigger>
+                        <ContextMenuContent>
+                          {t.type === 'bool' && (
+                            <ContextMenuItem
+                              disabled={controlDisabled}
+                              onSelect={() => {
+                                if (controlDisabled) return;
+                                s.mutateProfile((d) => {
+                                  d.securityAndTweaks[t.id] = !boolVal;
+                                });
+                              }}
+                            >
+                              切换为「{boolVal ? '关闭' : '开启'}」
+                            </ContextMenuItem>
+                          )}
+                          <ContextMenuItem
+                            disabled={controlDisabled}
+                            onSelect={() => {
+                              if (controlDisabled) return;
+                              s.mutateProfile((d) => {
+                                d.securityAndTweaks[t.id] = t.defaultValue;
+                              });
+                            }}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                            恢复默认值 ({t.type === 'enum' ? formatEnumOption(t.id, String(t.defaultValue)) : String(t.defaultValue)})
+                          </ContextMenuItem>
+                          <ContextMenuSeparator />
+                          <ContextMenuItem
+                            onSelect={async () => {
+                              await copyToClipboard(t.id);
+                              s.notify(`已复制规则 ID: ${t.id}`, 'success');
+                            }}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            复制规则 ID
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            onSelect={() => {
+                              setSelectedId(t.id);
+                              s.setInspectorOpen(true);
+                            }}
+                          >
+                            在详情面板中查看
+                          </ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
+                    );
+                  };
+
                   return (
                     <CollapsibleGroup
                       key={gKey}
@@ -342,139 +532,35 @@ export function TweaksStep() {
                       }
                     >
                       <div className="divide-y divide-border/70">
-                        {items.map((t) => {
-                          const isSel = selectedId === t.id;
-                          const lockedByEea = isTweakLockedByEea(t);
-                          const boolVal = lockedByEea
-                            ? true
-                            : st[t.id] !== undefined
-                            ? Boolean(st[t.id])
-                            : Boolean(t.defaultValue);
-                          const strVal =
-                            st[t.id] !== undefined ? String(st[t.id]) : String(t.defaultValue);
-
-                          return (
-                            <ContextMenu key={t.id}>
-                              <ContextMenuTrigger asChild>
-                                <div
-                                  ref={(el) => {
-                                    rowRefs.current[t.id] = el;
-                                  }}
-                                  role="row"
-                                  aria-selected={isSel}
-                                  onClick={() => setSelectedId(t.id)}
-                                  className={cn(
-                                    'relative flex min-h-[38px] cursor-pointer items-center justify-between gap-3 px-3.5 py-1.5 transition-colors duration-100',
-                                    isSel ? 'bg-selected' : 'hover:bg-hover/60'
-                                  )}
-                                >
-                                  {isSel && (
-                                    <span className="absolute left-0 top-1 bottom-1 w-[2.5px] rounded-full bg-primary" />
-                                  )}
-                                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                                    <span className="truncate text-[12.5px] font-medium text-fg">
-                                      {t.name}
-                                    </span>
-                                    {riskBadge(t.risk)}
-                                    {lockedByEea && <Badge variant="info">EEA 锁定</Badge>}
-                                  </div>
-                                  <div
-                                    className="flex shrink-0 items-center gap-2"
-                                    onClick={(e) => {
-                                      setSelectedId(t.id);
-                                      e.stopPropagation();
-                                    }}
-                                  >
-                                    {t.type === 'enum' ? (
-                                      <Select
-                                        value={strVal}
-                                        onOpenChange={(open) => {
-                                          if (open) setSelectedId(t.id);
-                                        }}
-                                        onValueChange={(v) => {
-                                          setSelectedId(t.id);
-                                          s.mutateProfile((d) => {
-                                            d.securityAndTweaks[t.id] = v;
-                                          });
-                                        }}
-                                      >
-                                        <SelectTrigger className="h-7 w-[186px] text-[12px]">
-                                          <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                          {(t.options || []).map((opt) => (
-                                            <SelectItem key={opt} value={opt}>
-                                              {formatEnumOption(t.id, opt)}
-                                            </SelectItem>
-                                          ))}
-                                        </SelectContent>
-                                      </Select>
-                                    ) : (
-                                      <Switch
-                                        checked={boolVal}
-                                        disabled={lockedByEea}
-                                        aria-label={t.name}
-                                        onCheckedChange={(v) => {
-                                          if (lockedByEea) return;
-                                          setSelectedId(t.id);
-                                          s.mutateProfile((d) => {
-                                            d.securityAndTweaks[t.id] = v;
-                                          });
-                                        }}
-                                      />
-                                    )}
-                                  </div>
-                                </div>
-                              </ContextMenuTrigger>
-                              <ContextMenuContent>
-                                {t.type === 'bool' && (
-                                  <ContextMenuItem
-                                    disabled={lockedByEea}
-                                    onSelect={() => {
-                                      if (lockedByEea) return;
-                                      s.mutateProfile((d) => {
-                                        d.securityAndTweaks[t.id] = !boolVal;
-                                      });
-                                    }}
-                                  >
-                                    切换为「{boolVal ? '关闭' : '开启'}」
-                                  </ContextMenuItem>
-                                )}
-                                <ContextMenuItem
-                                  disabled={lockedByEea}
-                                  onSelect={() => {
-                                    if (lockedByEea) return;
-                                    s.mutateProfile((d) => {
-                                      d.securityAndTweaks[t.id] = t.defaultValue;
-                                    });
-                                  }}
-                                >
-                                  <RotateCcw className="h-3.5 w-3.5" />
-                                  恢复默认值 ({t.type === 'enum' ? formatEnumOption(t.id, String(t.defaultValue)) : String(t.defaultValue)})
-                                </ContextMenuItem>
-                                <ContextMenuSeparator />
-                                <ContextMenuItem
-                                  onSelect={async () => {
-                                    await copyToClipboard(t.id);
-                                    s.notify(`已复制规则 ID: ${t.id}`, 'success');
-                                  }}
-                                >
-                                  <Copy className="h-3.5 w-3.5" />
-                                  复制规则 ID
-                                </ContextMenuItem>
-                                <ContextMenuItem
-                                  onSelect={() => {
-                                    setSelectedId(t.id);
-                                    s.setInspectorOpen(true);
-                                  }}
-                                >
-                                  在详情面板中查看
-                                </ContextMenuItem>
-                              </ContextMenuContent>
-                            </ContextMenu>
-                          );
-                        })}
+                        {supportedItems.map(renderTweakRow)}
                       </div>
+                      {unsupportedItems.length > 0 && (
+                        <Collapsible
+                          open={unsupportedOpen}
+                          onOpenChange={(nextOpen) =>
+                            setOpenUnsupportedGroups((prev) => ({ ...prev, [gKey]: nextOpen }))
+                          }
+                          className="border-t border-border/70 bg-subtle/40"
+                        >
+                          <CollapsibleTrigger className="flex w-full cursor-pointer items-center gap-1.5 px-3.5 py-1.5 text-[11.5px] font-medium text-fg-muted hover:bg-hover/50 hover:text-fg">
+                            <ChevronRight
+                              className={cn(
+                                'h-3.5 w-3.5 shrink-0 transition-transform duration-160',
+                                unsupportedOpen && 'rotate-90'
+                              )}
+                              strokeWidth={2}
+                            />
+                            <span>
+                              当前 Win10 镜像不支持的 Win11 专属项（已折叠 {unsupportedItems.length} 项）
+                            </span>
+                          </CollapsibleTrigger>
+                          <CollapsibleContent>
+                            <div className="divide-y divide-border/60 border-t border-border/60">
+                              {unsupportedItems.map(renderTweakRow)}
+                            </div>
+                          </CollapsibleContent>
+                        </Collapsible>
+                      )}
                     </CollapsibleGroup>
                   );
                 })
@@ -548,6 +634,12 @@ export function TweaksStep() {
                   </div>
                 </div>
 
+                {isTweakUnsupported(selectedTweak) && (
+                  <AlertBanner tone="info" title={`当前 Win10 镜像（Build ${detectedBuild}）不支持：`}>
+                    此选项仅在 Windows 11（Build {selectedTweak.minBuild}+）生效；原配置值已保留，切回 Win11 镜像后恢复可编辑。
+                  </AlertBanner>
+                )}
+
                 {isTweakLockedByEea(selectedTweak) && (
                   <div className="flex items-start gap-2 rounded-[6px] border border-border bg-info-soft px-2.5 py-2 text-[11.5px] leading-relaxed text-info">
                     <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden={true} />
@@ -558,9 +650,9 @@ export function TweaksStep() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={isTweakLockedByEea(selectedTweak)}
+                  disabled={isTweakLockedByEea(selectedTweak) || isTweakUnsupported(selectedTweak)}
                   onClick={() => {
-                    if (isTweakLockedByEea(selectedTweak)) return;
+                    if (isTweakLockedByEea(selectedTweak) || isTweakUnsupported(selectedTweak)) return;
                     s.mutateProfile((d) => {
                       d.securityAndTweaks[selectedTweak.id] = selectedTweak.defaultValue;
                     });

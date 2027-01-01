@@ -9,13 +9,13 @@ import {
 
 export const GROUP_NAMES: Record<string, string> = {
   security: '安全与权限',
-  win11_modern: 'Win11 24H2–26H2 现代治理',
+  ai_modern: 'AI 与现代功能',
+  privacy: '隐私与广告拦截',
   eea_benefits: 'EEA 权益关联项',
-  performance: '性能与电源',
-  privacy: '隐私与去广告',
+  performance: '性能、电源与兼容性',
   explorer: '资源管理器与桌面',
-  taskbar: '任务栏',
-  ime: '输入法',
+  taskbar: '任务栏与搜索',
+  system_input: '系统行为、外设与输入法',
   updates: 'Windows 更新',
 };
 

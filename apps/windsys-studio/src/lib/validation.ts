@@ -655,3 +655,27 @@ export function serializeProfileYamlPreview(
   const header = baseProfile ? `# Windsys-Base-Profile: ${baseProfile}\n` : '';
   return header + serializeYamlValue(data, 0).join('\n') + '\n';
 }
+
+export function parseWindowsBuildNumber(buildVer?: string | null): number | null {
+  const raw = String(buildVer || '').trim();
+  if (!raw) return null;
+  const m = raw.match(/^(\d{4,6})(?:\.\d+)?$/);
+  if (!m) return null;
+  const num = parseInt(m[1], 10);
+  return Number.isFinite(num) && num >= 10000 ? num : null;
+}
+
+export function isWindows10Build(buildVer?: string | null): boolean {
+  const num = parseWindowsBuildNumber(buildVer);
+  return num !== null && num >= 10240 && num < 22000;
+}
+
+export function isTweakSupportedForBuild(
+  minBuild: number | undefined,
+  buildVer?: string | null
+): boolean {
+  if (!minBuild || minBuild <= 0) return true;
+  const num = parseWindowsBuildNumber(buildVer);
+  if (num === null) return true;
+  return num >= minBuild;
+}
