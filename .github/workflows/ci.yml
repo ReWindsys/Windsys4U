@@ -10,28 +10,33 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  # Speed up PR/push CI release links without changing final Release LTO settings (release.yml keeps full LTO).
+  CARGO_PROFILE_RELEASE_LTO: thin
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
 
 jobs:
   rust-core-and-cli:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-thin
       - name: Run Clippy across root workspace
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Run windsys-core & windsys-deploy unit tests
         run: cargo test --workspace
-      - name: Build windsys-cli release
-        run: cargo build --release -p windsys-cli
-      - name: Build WindsysTakeover release & smoke test
+      - name: Build windsys-cli & WindsysTakeover release and smoke test
         shell: pwsh
         run: |
-          cargo build --release -p windsys-deploy
+          cargo build --release -p windsys-cli -p windsys-deploy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path runtime/wtdr -Force | Out-Null
           Copy-Item target/release/windsys-takeover.exe runtime/wtdr/WindsysTakeover.exe -Force
@@ -44,7 +49,7 @@ jobs:
           if ($obj.shouldStop -ne $true) { throw "Expected shouldStop=true on CI host" }
           if ($null -ne $obj.PSObject.Properties['version']) { throw "WindsysTakeover must not expose a version field" }
       - name: Upload built CLI & WindsysTakeover artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: rust-core-binaries
           retention-days: 1
@@ -56,8 +61,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -67,20 +72,21 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: ci-thin
           workspaces: "apps/wshub/src-tauri -> target"
-      - name: Lint & test WSHub Rust backend
-        working-directory: apps/wshub/src-tauri
-        shell: pwsh
-        run: |
-          cargo clippy --lib --no-default-features -- -D warnings
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --lib --no-default-features
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Tauri v2 WSHub frontend
         working-directory: apps/wshub
         run: |
           npm ci
           npm run build
+      - name: Lint & test WSHub Rust backend
+        working-directory: apps/wshub/src-tauri
+        shell: pwsh
+        run: |
+          cargo clippy --lib -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Tauri v2 WSHub backend
         working-directory: apps/wshub
         run: npx tauri build --no-bundle
@@ -92,7 +98,7 @@ jobs:
           Get-Content -LiteralPath $tmp -Raw
           if ($p.ExitCode -ne 0) { exit $p.ExitCode }
       - name: Upload built WSHub binary artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: wshub-binary
           retention-days: 1
@@ -102,8 +108,8 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: 'npm'
@@ -113,21 +119,22 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
+          shared-key: ci-thin
           workspaces: "apps/windsys-studio/src-tauri -> target"
-      - name: Lint & test Studio Rust backend (clean clone without dist/)
-        working-directory: apps/windsys-studio/src-tauri
-        shell: pwsh
-        run: |
-          cargo clippy --lib --no-default-features -- -D warnings
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --lib --no-default-features
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Run frontend unit tests & build
         working-directory: apps/windsys-studio
         run: |
           npm ci
           npm test
           npm run build
+      - name: Lint & test Studio Rust backend
+        working-directory: apps/windsys-studio/src-tauri
+        shell: pwsh
+        run: |
+          cargo clippy --lib -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build Tauri v2 Windsys Studio release
         working-directory: apps/windsys-studio
         run: npx tauri build --no-bundle
@@ -137,14 +144,14 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Download built CLI & WindsysTakeover artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: rust-core-binaries
           path: _ci_artifacts/rust-core
       - name: Download built WSHub binary artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: wshub-binary
           path: _ci_artifacts/wshub
