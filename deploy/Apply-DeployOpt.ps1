@@ -462,6 +462,8 @@ function Apply-MachinePolicies {
     # 11. CrashControl sane defaults (keep dump & auto-reboot on BSOD; NEVER touch BootExecute!)
     $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name 'LogEvent' -Type DWord -Value 1
     $null = Set-RegValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl' -Name 'AutoReboot' -Type DWord -Value 1
+    # Winlogon reads AutoRestartShell from HKLM (NOT HKCU)
+    $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
 
     # 12. Like LTSC Feature Update lock (re-enforce)
     if ($cfg.likeLtsc -and $cfg.likeLtsc.pauseFeatureUpdates -and -not [string]::IsNullOrWhiteSpace([string]$cfg.likeLtsc.targetReleaseVersion)) {

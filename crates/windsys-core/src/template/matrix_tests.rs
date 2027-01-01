@@ -190,6 +190,7 @@ fn matrix_all_on_renders_complete_artifacts_and_gbk_pack_order() {
     let sysopt =
         fs::read_to_string(stage.join(r"common\Windsys_Setup\WTDR\WTDR_SysOpt.ini")).unwrap();
     assert!(sysopt.contains("DisableWD=\r\n"));
+    assert!(sysopt.contains("ClearIconCache=\r\n"));
     assert!(sysopt.contains("Wallpaper=Wallpaper.jpg\r\n"));
 
     // WTDR_Config.ini per volume
@@ -330,6 +331,7 @@ fn matrix_all_off_and_enum_alt_and_eea_isolation() {
     let sysopt_off =
         fs::read_to_string(stage_off.join(r"common\Windsys_Setup\WTDR\WTDR_SysOpt.ini")).unwrap();
     assert!(sysopt_off.contains("DisableWD=\r\n"));
+    assert!(sysopt_off.contains("ClearIconCache=\r\n"));
     assert!(sysopt_off.contains("Wallpaper=\r\n"));
     let _ = fs::remove_dir_all(&stage_off);
 

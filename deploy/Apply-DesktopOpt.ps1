@@ -242,7 +242,6 @@ if ($cfg.tweaks.disableWidgetsPolicy) {
 }
 
 # 8. Explorer, Wallpaper, NumLock & Taskbar preferences
-$null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
 if ($cfg.tweaks.showFileExt) {
     $null = Set-RegValue -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced' -Name 'HideFileExt' -Type DWord -Value 0
     $appliedList.Add('showFileExt')
@@ -480,19 +479,327 @@ if ($eeaMode -eq 'eea') {
     }
 }
 
-# 11. Trigger user parameter refresh & clean single Explorer restart
+function Get-SessionExplorerPids {
+    param([Parameter(Mandatory)][int]$SessionId)
+    $pids = @(Get-Process -Name 'explorer' -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -eq $SessionId } |
+        Select-Object -ExpandProperty Id)
+    return [int[]]$pids
+}
+
+function Get-SessionShellState {
+    param(
+        [Parameter(Mandatory)][int]$SessionId,
+        [Parameter(Mandatory)][bool]$HasNative
+    )
+    $animRunning = (@(Get-Process -Name 'FirstLogonAnim' -ErrorAction SilentlyContinue |
+        Where-Object { $_.SessionId -eq $SessionId }).Count -gt 0)
+    $expPids = Get-SessionExplorerPids -SessionId $SessionId
+    $trayHwnd = [IntPtr]::Zero
+    $trayPid = 0
+    $shellReady = $false
+
+    if ($HasNative) {
+        try {
+            $trayHwnd = [WindsysDesktopShellNative]::FindWindowW('Shell_TrayWnd', $null)
+            if ($trayHwnd -ne [IntPtr]::Zero -and [WindsysDesktopShellNative]::IsWindow($trayHwnd)) {
+                $pidOut = [uint32]0
+                $null = [WindsysDesktopShellNative]::GetWindowThreadProcessId($trayHwnd, [ref]$pidOut)
+                $trayPid = [int]$pidOut
+                if ($trayPid -gt 0 -and ($expPids -contains $trayPid)) {
+                    $shellReady = $true
+                }
+            }
+        } catch {
+            $trayHwnd = [IntPtr]::Zero
+            $trayPid = 0
+            $shellReady = $false
+        }
+    } else {
+        $shellReady = ($expPids.Count -gt 0)
+        if ($expPids.Count -gt 0) {
+            $trayPid = [int]$expPids[0]
+        }
+    }
+
+    return @{
+        AnimRunning  = $animRunning
+        ExplorerPids = $expPids
+        TrayHwnd     = $trayHwnd
+        TrayPid      = $trayPid
+        ShellReady   = $shellReady
+    }
+}
+
+function Start-ExplorerUnelevatedViaTask {
+    param([Parameter(Mandatory)][string]$ExplorerPath)
+    $taskName = "WindsysEnsureExplorer_${PID}_$(Get-Random -Maximum 999999)"
+    $ts = $null
+    $rootFolder = $null
+    $registered = $false
+    try {
+        $ts = New-Object -ComObject 'Schedule.Service'
+        $ts.Connect()
+        $rootFolder = $ts.GetFolder('\')
+        $td = $ts.NewTask(0)
+        $currentUser = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+        $td.Principal.UserId = $currentUser
+        $td.Principal.LogonType = 3 # TASK_LOGON_INTERACTIVE_TOKEN
+        $td.Principal.RunLevel = 0  # TASK_RUNLEVEL_LUA (Medium IL)
+        $td.Settings.Enabled = $true
+        $td.Settings.AllowDemandStart = $true
+        $td.Settings.DisallowStartIfOnBatteries = $false
+        $td.Settings.StopIfGoingOnBatteries = $false
+        $td.Settings.ExecutionTimeLimit = 'PT1M'
+        $action = $td.Actions.Create(0)
+        $action.Path = $ExplorerPath
+        $regTask = $rootFolder.RegisterTaskDefinition($taskName, $td, 6, $currentUser, $null, 3, $null)
+        $registered = $true
+        $null = $regTask.Run($null)
+        return $true
+    } catch {
+        Write-DeskLog "WARN: Scheduled task unelevated Explorer launch failed ($taskName): $($_.Exception.Message)"
+        return $false
+    } finally {
+        if ($registered -and $null -ne $rootFolder) {
+            Start-Sleep -Milliseconds 500
+            try { $rootFolder.DeleteTask($taskName, 0) } catch { }
+        }
+    }
+}
+
+function Test-IsNewShellReady {
+    param(
+        [Parameter(Mandatory)]$State,
+        [int[]]$ExcludedPids = @(),
+        [Parameter(Mandatory)][bool]$HasNative
+    )
+    if ($HasNative) {
+        return ($State.ShellReady -and ($State.TrayPid -gt 0) -and ($ExcludedPids -notcontains $State.TrayPid))
+    }
+    $newPids = @($State.ExplorerPids | Where-Object { $ExcludedPids -notcontains $_ })
+    return ($newPids.Count -gt 0)
+}
+
+function Wait-ForNewShellReady {
+    param(
+        [Parameter(Mandatory)][int]$SessionId,
+        [int[]]$ExcludedPids = @(),
+        [Parameter(Mandatory)][bool]$HasNative,
+        [Parameter(Mandatory)][int]$NoProcessTimeoutMs,
+        [Parameter(Mandatory)][int]$ShellInitTimeoutMs
+    )
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $cur = $null
+    while ($true) {
+        $cur = Get-SessionShellState -SessionId $SessionId -HasNative $HasNative
+        if (Test-IsNewShellReady -State $cur -ExcludedPids $ExcludedPids -HasNative $HasNative) {
+            return @{ Ready = $true; Reason = 'ready'; State = $cur; ElapsedMs = [int]$sw.ElapsedMilliseconds }
+        }
+        $newPids = @($cur.ExplorerPids | Where-Object { $ExcludedPids -notcontains $_ })
+        if ($newPids.Count -eq 0 -and $sw.ElapsedMilliseconds -ge $NoProcessTimeoutMs) {
+            return @{ Ready = $false; Reason = 'no-explorer-process'; State = $cur; ElapsedMs = [int]$sw.ElapsedMilliseconds }
+        }
+        if ($sw.ElapsedMilliseconds -ge $ShellInitTimeoutMs) {
+            return @{ Ready = $false; Reason = 'tray-timeout'; State = $cur; ElapsedMs = [int]$sw.ElapsedMilliseconds }
+        }
+        Start-Sleep -Milliseconds 250
+    }
+}
+
+function Test-ShellStable {
+    param(
+        [Parameter(Mandatory)][int]$SessionId,
+        [int[]]$ExcludedPids = @(),
+        [Parameter(Mandatory)][bool]$HasNative,
+        [int]$StableMs = 2000
+    )
+    Start-Sleep -Milliseconds $StableMs
+    $cur = Get-SessionShellState -SessionId $SessionId -HasNative $HasNative
+    return @{
+        Stable = (Test-IsNewShellReady -State $cur -ExcludedPids $ExcludedPids -HasNative $HasNative)
+        State  = $cur
+    }
+}
+
+function Invoke-SafeExplorerRestart {
+    $mySessionId = [System.Diagnostics.Process]::GetCurrentProcess().SessionId
+    if ($mySessionId -eq 0) {
+        Write-DeskLog 'INFO: Non-interactive Session 0; skipping Explorer restart.'
+        return
+    }
+
+    if ($isElevated) {
+        $null = Set-RegValue -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoRestartShell' -Type DWord -Value 1
+    }
+
+    $hasNative = $false
+    try {
+        if (-not ('WindsysDesktopShellNative' -as [type])) {
+            $nativeCode = @'
+using System;
+using System.Runtime.InteropServices;
+public static class WindsysDesktopShellNative {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr FindWindowW(string lpClassName, string lpWindowName);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+    [DllImport("user32.dll")]
+    public static extern bool IsWindow(IntPtr hWnd);
+    [DllImport("shell32.dll")]
+    public static extern void SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+}
+'@
+            Add-Type -TypeDefinition $nativeCode -ErrorAction Stop | Out-Null
+        }
+        $hasNative = ($null -ne ('WindsysDesktopShellNative' -as [type]))
+    } catch {
+        Write-DeskLog "INFO: Win32 shell probe unavailable, falling back to process-only checks: $($_.Exception.Message)"
+        $hasNative = $false
+    }
+
+    # Phase A: Wait until FirstLogonAnim exits and shell creates Shell_TrayWnd (avoid premature kill)
+    $readySw = [System.Diagnostics.Stopwatch]::StartNew()
+    $st = Get-SessionShellState -SessionId $mySessionId -HasNative $hasNative
+    $waitedForReady = $false
+    $readyWaitMs = 0
+    if (-not ((-not $st.AnimRunning) -and $st.ShellReady)) {
+        $waitedForReady = $true
+        Write-DeskLog ("Waiting for desktop shell readiness before Explorer restart (session={0}, firstLogonAnim={1}, trayHwnd=0x{2}, explorerPids=[{3}])." -f $mySessionId, $st.AnimRunning, $st.TrayHwnd.ToString('X'), ($st.ExplorerPids -join ','))
+        while ($readySw.ElapsedMilliseconds -lt 45000) {
+            Start-Sleep -Milliseconds 500
+            $st = Get-SessionShellState -SessionId $mySessionId -HasNative $hasNative
+            if ((-not $st.AnimRunning) -and $st.ShellReady) {
+                break
+            }
+        }
+    }
+    $readyWaitMs = [int]$readySw.ElapsedMilliseconds
+    if ((-not $st.AnimRunning) -and $st.ShellReady) {
+        if ($waitedForReady) {
+            Start-Sleep -Milliseconds 1500
+            $st = Get-SessionShellState -SessionId $mySessionId -HasNative $hasNative
+            Write-DeskLog ("Desktop shell ready after {0}ms (trayHwnd=0x{1}, trayPid={2}, explorerPids=[{3}])." -f $readyWaitMs, $st.TrayHwnd.ToString('X'), $st.TrayPid, ($st.ExplorerPids -join ','))
+        }
+    } else {
+        Write-DeskLog ("INFO: Shell readiness wait timed out after {0}ms (firstLogonAnim={1}, shellReady={2}, explorerPids=[{3}])." -f $readyWaitMs, $st.AnimRunning, $st.ShellReady, ($st.ExplorerPids -join ','))
+    }
+
+    # Phase B: Stop only current-session explorer.exe PIDs and wait for those PIDs to exit
+    $oldPids = Get-SessionExplorerPids -SessionId $mySessionId
+    $excludedPids = [int[]]@()
+    $stopWaitMs = 0
+    if ($oldPids.Count -gt 0) {
+        $stopSw = [System.Diagnostics.Stopwatch]::StartNew()
+        foreach ($opid in $oldPids) {
+            Stop-Process -Id $opid -Force -ErrorAction SilentlyContinue
+        }
+        $remainingOld = [int[]]@($oldPids)
+        while ($stopSw.ElapsedMilliseconds -lt 5000) {
+            $alive = Get-SessionExplorerPids -SessionId $mySessionId
+            $remainingOld = [int[]]@($oldPids | Where-Object { $alive -contains $_ })
+            if ($remainingOld.Count -eq 0) { break }
+            Start-Sleep -Milliseconds 200
+        }
+        $stopWaitMs = [int]$stopSw.ElapsedMilliseconds
+        $excludedPids = $remainingOld
+    } else {
+        Write-DeskLog "INFO: No existing explorer.exe in session $mySessionId; skipping stop and proceeding directly to shell launch."
+    }
+
+    # Phase D: Wait for Winlogon auto-restart first, else launch (unelevated when elevated) up to 3 attempts
+    $verified = $false
+    $launchMethod = 'none'
+    $finalState = Get-SessionShellState -SessionId $mySessionId -HasNative $hasNative
+    $explorerExe = Join-Path $env:SystemRoot 'explorer.exe'
+
+    if ($oldPids.Count -gt 0) {
+        $wlWait = Wait-ForNewShellReady -SessionId $mySessionId -ExcludedPids $excludedPids -HasNative $hasNative -NoProcessTimeoutMs 4000 -ShellInitTimeoutMs 12000
+        $finalState = $wlWait.State
+        if ($wlWait.Ready) {
+            $stab = Test-ShellStable -SessionId $mySessionId -ExcludedPids $excludedPids -HasNative $hasNative -StableMs 2000
+            $finalState = $stab.State
+            if ($stab.Stable) {
+                $verified = $true
+                $launchMethod = 'winlogon-autorestart'
+            }
+        }
+    }
+
+    if (-not $verified) {
+        for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $preCheck = Get-SessionShellState -SessionId $mySessionId -HasNative $hasNative
+            if (Test-IsNewShellReady -State $preCheck -ExcludedPids $excludedPids -HasNative $hasNative) {
+                $stab = Test-ShellStable -SessionId $mySessionId -ExcludedPids $excludedPids -HasNative $hasNative -StableMs 2000
+                $finalState = $stab.State
+                if ($stab.Stable) {
+                    $verified = $true
+                    $launchMethod = 'winlogon-autorestart'
+                    break
+                }
+            }
+
+            if ($isElevated) {
+                if (($attempt -eq 1 -or $attempt -eq 3) -and (Start-ExplorerUnelevatedViaTask -ExplorerPath $explorerExe)) {
+                    $launchMethod = 'scheduled-task-unelevated'
+                } else {
+                    try { Start-Process -FilePath $explorerExe | Out-Null } catch { Write-DeskLog "WARN: Direct Explorer launch failed: $($_.Exception.Message)" }
+                    $launchMethod = 'direct-launch-fallback'
+                }
+            } else {
+                try { Start-Process -FilePath $explorerExe | Out-Null } catch { Write-DeskLog "WARN: Direct Explorer launch failed: $($_.Exception.Message)" }
+                $launchMethod = 'direct-launch'
+            }
+
+            $waitRes = Wait-ForNewShellReady -SessionId $mySessionId -ExcludedPids $excludedPids -HasNative $hasNative -NoProcessTimeoutMs 5000 -ShellInitTimeoutMs 12000
+            $finalState = $waitRes.State
+            if ($waitRes.Ready) {
+                $stab = Test-ShellStable -SessionId $mySessionId -ExcludedPids $excludedPids -HasNative $hasNative -StableMs 2000
+                $finalState = $stab.State
+                if ($stab.Stable) {
+                    $verified = $true
+                    break
+                }
+                Write-DeskLog ("WARN: Explorer launch attempt {0} ({1}) did not stabilize (reason=unstable-after-2000ms, currentPids=[{2}], trayHwnd=0x{3})." -f $attempt, $launchMethod, ($finalState.ExplorerPids -join ','), $finalState.TrayHwnd.ToString('X'))
+            } else {
+                Write-DeskLog ("WARN: Explorer launch attempt {0} ({1}) did not stabilize (reason={2}, currentPids=[{3}], trayHwnd=0x{4})." -f $attempt, $launchMethod, $waitRes.Reason, ($finalState.ExplorerPids -join ','), $finalState.TrayHwnd.ToString('X'))
+            }
+        }
+    }
+
+    # Phase E: Refresh icon cache & honest outcome logging
+    if ($verified) {
+        if ($hasNative) {
+            try { [WindsysDesktopShellNative]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero) } catch { }
+        }
+        $ie4uinit = Join-Path $env:SystemRoot 'System32\ie4uinit.exe'
+        if (Test-Path -LiteralPath $ie4uinit) {
+            try {
+                $ip = Start-Process -FilePath $ie4uinit -ArgumentList '-show' -WindowStyle Hidden -PassThru
+                if ($null -ne $ip) { $null = $ip.WaitForExit(5000) }
+            } catch { }
+        }
+        $newPidDisplay = if ($finalState.TrayPid -gt 0) {
+            $finalState.TrayPid
+        } else {
+            $newPids = @($finalState.ExplorerPids | Where-Object { $excludedPids -notcontains $_ })
+            if ($newPids.Count -gt 0) { $newPids[0] } else { 0 }
+        }
+        Write-DeskLog ("Restarted Explorer cleanly after applying desktop tweaks (method={0}, oldPids=[{1}], newPid={2}, trayHwnd=0x{3}, readyWaitMs={4}, stopWaitMs={5})." -f $launchMethod, ($oldPids -join ','), $newPidDisplay, $finalState.TrayHwnd.ToString('X'), $readyWaitMs, $stopWaitMs)
+    } else {
+        Write-DeskLog ("WARN: Explorer shell did not stabilize after restart attempts (session={0}, oldPids=[{1}], currentPids=[{2}], trayHwnd=0x{3})." -f $mySessionId, ($oldPids -join ','), ($finalState.ExplorerPids -join ','), $finalState.TrayHwnd.ToString('X'))
+    }
+}
+
+# 11. Trigger user parameter refresh & shell-readiness-gated Explorer restart
 try {
-    Start-Process -FilePath 'rundll32.exe' -ArgumentList 'user32.dll,UpdatePerUserSystemParameters' -WindowStyle Hidden -Wait
+    $paramProc = Start-Process -FilePath 'rundll32.exe' -ArgumentList 'user32.dll,UpdatePerUserSystemParameters' -WindowStyle Hidden -PassThru
+    if ($null -ne $paramProc) { $null = $paramProc.WaitForExit(10000) }
 } catch { }
 
 if (-not $SkipExplorerRestart) {
     try {
-        Stop-Process -Name 'explorer' -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 600
-        if (-not (Get-Process -Name 'explorer' -ErrorAction SilentlyContinue)) {
-            Start-Process -FilePath 'explorer.exe'
-        }
-        Write-DeskLog 'Restarted Explorer cleanly after applying desktop tweaks.'
+        Invoke-SafeExplorerRestart
     } catch {
         Write-DeskLog "WARN: Explorer restart failed: $($_.Exception.Message)"
     }

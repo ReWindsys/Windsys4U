@@ -251,7 +251,7 @@ pub fn render_wtdr_sysopt_with_catalog(
 
     format!(
         "[SysOpt]\r\n\
-;Windsys For You - WTDR SysOpt (Firewall/SmartScreen/Power/Hibernate managed by ModernOpt; Defender untouched)\r\n\
+;Windsys For You - WTDR SysOpt (Firewall/SmartScreen/Power/Hibernate/IconCache managed by ModernOpt; Defender untouched)\r\n\
 Wallpaper={wallpaper_file}\r\n\
 LockScreen=\r\n\
 OffHiber=\r\n\
@@ -260,7 +260,7 @@ WUControl=0\r\n\
 DisableWD=\r\n\
 DisableFireWall=\r\n\
 SmartScreen=\r\n\
-ClearIconCache=1\r\n\
+ClearIconCache=\r\n\
 DisableInstallOD=\r\n\
 ReservedStorageState=\r\n\
 IntelTSX=\r\n\
@@ -367,10 +367,12 @@ mod tests {
         let sysopt_en = render_wtdr_sysopt_with_catalog(&sysopt_prof, &json!({}), None);
         assert!(sysopt_en.contains("OffHiber=\r\n"));
         assert!(sysopt_en.contains("DisableWD=\r\n"));
+        assert!(sysopt_en.contains("ClearIconCache=\r\n"));
         sysopt_prof["securityAndTweaks"]["defender"] = json!("disabled");
         let sysopt_dis = render_wtdr_sysopt_with_catalog(&sysopt_prof, &json!({}), None);
         assert!(sysopt_dis.contains("OffHiber=\r\n"));
         assert!(sysopt_dis.contains("DisableWD=\r\n"));
+        assert!(sysopt_dis.contains("ClearIconCache=\r\n"));
     }
 
     #[test]
