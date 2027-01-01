@@ -1,0 +1,73 @@
+name: Bug 报告
+description: 反馈 Windsys For You（Rust 核心、CLI、Windsys Studio 或 WSHub）的缺陷
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！请勿在公开 Issue 中披露安全漏洞利用细节（安全问题请改用 **Security → Report a vulnerability** 私密上报）。
+  - type: input
+    id: host_os
+    attributes:
+      label: 宿主系统版本
+      description: 例如 Win11 25H2 26200.xxxx 或 Win10 22H2 19045.xxxx
+      placeholder: Win11 25H2 26200.xxxx
+    validations:
+      required: true
+  - type: input
+    id: source_image
+    attributes:
+      label: 源镜像版本 / 来源
+      description: 请填写从 UUP dump 或其他官方渠道获取的镜像文件名或版本号
+      placeholder: 26200.xxxx_amd64_zh-cn_professional
+    validations:
+      required: true
+  - type: dropdown
+    id: entry
+    attributes:
+      label: 使用入口
+      options:
+        - Windsys Studio
+        - windsys-cli.exe
+        - Build.ps1
+        - Update-Packs.ps1
+        - WSHub
+        - WindsysTakeover
+    validations:
+      required: true
+  - type: input
+    id: profile
+    attributes:
+      label: 配置预设
+      description: 例如 pro-standard、pro-ltsc-like 或自定义分支说明
+      placeholder: pro-standard
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual_logs
+    attributes:
+      label: 实际结果 / 错误日志
+      description: 请脱敏个人用户名、路径或代理凭据
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: 附加信息
+      description: 若涉及更新中心或下载问题，请说明是否开启代理；若涉及构建异常，请注明压缩等级与 output.threads 设置。
