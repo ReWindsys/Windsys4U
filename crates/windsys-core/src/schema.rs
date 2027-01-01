@@ -1,5 +1,6 @@
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -266,6 +267,66 @@ pub fn validate_workflow_hostname(enabled: bool, mode: i64, name: &str) -> Resul
     Ok(())
 }
 
+pub fn parse_windows_build_number(raw: &str) -> Option<u32> {
+    let head = raw.trim().split('.').next()?.trim();
+    if head.is_empty() {
+        return None;
+    }
+    head.parse::<u32>().ok().filter(|&n| n >= 10240)
+}
+
+pub fn is_win10_build(build: u32) -> bool {
+    (10240..22000).contains(&build)
+}
+
+pub fn resolve_edition_short(edition_id: &str) -> String {
+    let trimmed = edition_id.trim();
+    if trimmed.is_empty() {
+        return "Pro".into();
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "professional" => "Pro".into(),
+        "professionalworkstation" => "ProWS".into(),
+        "professionaleducation" => "ProEdu".into(),
+        "core" => "Home".into(),
+        "coresinglelanguage" => "HomeSL".into(),
+        "corecountryspecific" => "HomeCN".into(),
+        "enterprise" => "Ent".into(),
+        "enterprises" => "LTSC".into(),
+        "iotenterprise" => "IoTEnt".into(),
+        "iotenterprises" => "IoTLTSC".into(),
+        "education" => "Edu".into(),
+        _ => trimmed.into(),
+    }
+}
+
+pub fn resolve_source_os_template_vars(
+    build_ver: &str,
+    arch: &str,
+    edition_id: &str,
+) -> HashMap<String, String> {
+    let is_win10 = parse_windows_build_number(build_ver).is_some_and(is_win10_build);
+    let os = if is_win10 { "Win10" } else { "Win11" };
+    let os_short = if is_win10 { "W10" } else { "W11" };
+    let arch_norm = {
+        let t = arch.trim().to_ascii_uppercase();
+        if t.is_empty() { "X64".into() } else { t }
+    };
+    let ed_norm: String = {
+        let t = edition_id.trim();
+        if t.is_empty() { "Professional".to_string() } else { t.to_string() }
+    };
+    let ed_short = resolve_edition_short(&ed_norm);
+
+    let mut vars = HashMap::new();
+    vars.insert("os".into(), os.into());
+    vars.insert("osShort".into(), os_short.into());
+    vars.insert("arch".into(), arch_norm);
+    vars.insert("edition".into(), ed_norm);
+    vars.insert("editionShort".into(), ed_short);
+    vars
+}
+
 pub fn validate_target_release_version(
     enabled: bool,
     raw_version: &str,
@@ -399,5 +460,31 @@ mod tests {
         assert!(!is_eea_edge_uninstall(&force_off));
         assert!(!needs_offline_eea_device_region(&force_off));
         assert!(!is_eea_sync_geo(&force_off));
+    }
+
+    #[test]
+    fn resolves_source_os_edition_and_arch_template_vars() {
+        let w10 = resolve_source_os_template_vars("19045.7943", "x64", "Professional");
+        assert_eq!(w10.get("os").map(String::as_str), Some("Win10"));
+        assert_eq!(w10.get("osShort").map(String::as_str), Some("W10"));
+        assert_eq!(w10.get("arch").map(String::as_str), Some("X64"));
+        assert_eq!(w10.get("edition").map(String::as_str), Some("Professional"));
+        assert_eq!(w10.get("editionShort").map(String::as_str), Some("Pro"));
+
+        let w11_arm = resolve_source_os_template_vars("26100.1", "arm64", "Core");
+        assert_eq!(w11_arm.get("os").map(String::as_str), Some("Win11"));
+        assert_eq!(w11_arm.get("osShort").map(String::as_str), Some("W11"));
+        assert_eq!(w11_arm.get("arch").map(String::as_str), Some("ARM64"));
+        assert_eq!(w11_arm.get("editionShort").map(String::as_str), Some("Home"));
+
+        let fallback = resolve_source_os_template_vars("", "", "");
+        assert_eq!(fallback.get("os").map(String::as_str), Some("Win11"));
+        assert_eq!(fallback.get("osShort").map(String::as_str), Some("W11"));
+        assert_eq!(fallback.get("arch").map(String::as_str), Some("X64"));
+        assert_eq!(fallback.get("editionShort").map(String::as_str), Some("Pro"));
+
+        assert_eq!(resolve_edition_short("EnterpriseS"), "LTSC");
+        assert_eq!(resolve_edition_short("IoTEnterpriseS"), "IoTLTSC");
+        assert_eq!(resolve_edition_short("ProfessionalWorkstation"), "ProWS");
     }
 }

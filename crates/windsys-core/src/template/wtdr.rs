@@ -1,6 +1,9 @@
-use crate::encoding::sanitize_ini_value;
-use crate::schema::{get_bool, get_i64, get_str, validate_workflow_hostname};
+use crate::encoding::{expand_workflow_template, sanitize_ini_value};
+use crate::schema::{
+    get_bool, get_i64, get_str, resolve_source_os_template_vars, validate_workflow_hostname,
+};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::Path;
 
 pub fn resolve_outdate_config(profile: &Value) -> Value {
@@ -96,6 +99,15 @@ fn has_any_enabled_pack(profile: &Value) -> bool {
 }
 
 pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, String> {
+    let vars = resolve_source_os_template_vars("", "X64", "Professional");
+    render_wtdr_config_with_vars(profile, volume, &vars)
+}
+
+pub fn render_wtdr_config_with_vars(
+    profile: &Value,
+    volume: &Value,
+    template_vars: &HashMap<String, String>,
+) -> Result<String, String> {
     let mut ready_tasks: Vec<&str> = Vec::new();
     if get_bool(profile, &["deployUi", "outDateWarning"], false) {
         ready_tasks.push(
@@ -131,8 +143,10 @@ pub fn render_wtdr_config(profile: &Value, volume: &Value) -> Result<String, Str
     };
     let host_enabled = get_bool(profile, &["deployUi", "hostname", "enabled"], false);
     let host_mode = get_i64(profile, &["deployUi", "hostname", "mode"], 3);
-    let host_name = get_str(profile, &["deployUi", "hostname", "name"]);
-    validate_workflow_hostname(host_enabled, host_mode, host_name)?;
+    let raw_host_name = get_str(profile, &["deployUi", "hostname", "name"]);
+    let host_name =
+        sanitize_ini_value(&expand_workflow_template(raw_host_name, template_vars));
+    validate_workflow_hostname(host_enabled, host_mode, &host_name)?;
     let host_changer = if host_enabled { "1" } else { "0" };
     let uac_lvl = get_i64(profile, &["deployUi", "uacLevel"], 2);
     let drive_letter_use = if get_bool(profile, &["deployUi", "driveLetterRestore"], true) {

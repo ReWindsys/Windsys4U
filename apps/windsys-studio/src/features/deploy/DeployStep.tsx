@@ -2,7 +2,12 @@ import * as React from 'react';
 import { AlertCircle, Eye, Plus, Trash2 } from 'lucide-react';
 import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
-import { expandDateTemplate, normalizeOutDateConfig, validateHostname } from '../../lib/validation';
+import {
+  expandDateTemplate,
+  normalizeOutDateConfig,
+  resolveSourceTemplateVars,
+  validateHostname,
+} from '../../lib/validation';
 import { WorkspaceHeader } from '../../components/shell/WorkspaceHeader';
 import {
   AlertBanner,
@@ -45,11 +50,16 @@ export function DeployStep() {
 
   const h = (id: string) => s.helpFor(id);
   const outDate = normalizeOutDateConfig(p.deployUi.outDate);
+  const templateVars = resolveSourceTemplateVars(s.sourceScanResult, p);
   const hostVal = validateHostname(
     p.deployUi.hostname.enabled,
     p.deployUi.hostname.mode || 3,
-    p.deployUi.hostname.name || ''
+    p.deployUi.hostname.name || '',
+    templateVars
   );
+  const previewImageName = expandDateTemplate(p.output.imageName || '', templateVars);
+  const previewIsoLabel = expandDateTemplate(p.output.isoLabel || '', templateVars);
+  const hostUsesToken = (p.deployUi.hostname.name || '').includes('${');
 
   const updateOutDate = (patch: Partial<typeof outDate>) =>
     s.mutateProfile((d) => {
@@ -336,6 +346,16 @@ export function DeployStep() {
                   </tbody>
                 </table>
               </div>
+              <div className="border-t border-border bg-subtle/40 px-4 py-2 text-[11.5px] text-fg-muted">
+                支持动态变量：<code>{'${os}'}</code>（Win10/Win11）、<code>{'${osShort}'}</code>（W10/W11）、
+                <code>{'${arch}'}</code>、<code>{'${editionShort}'}</code>、<code>{'${code}'}</code>、
+                <code>{'${buildver}'}</code>、<code>{'${date(YYMMDD)}'}</code>
+                {p.volumes[0] && (
+                  <div className="mt-1 truncate font-mono text-[11px] text-fg-secondary" title={expandDateTemplate(p.volumes[0].nameTemplate || '', templateVars)}>
+                    卷 1 展开预览：{expandDateTemplate(p.volumes[0].nameTemplate || '', templateVars)}
+                  </div>
+                )}
+              </div>
             </section>
           </TabsContent>
 
@@ -544,7 +564,7 @@ export function DeployStep() {
                     id="hostName"
                     value={p.deployUi.hostname.name || ''}
                     disabled={!p.deployUi.hostname.enabled || p.deployUi.hostname.mode === 2}
-                    maxLength={p.deployUi.hostname.mode === 1 ? 15 : 7}
+                    maxLength={32}
                     autoCorrect="off"
                     autoCapitalize="none"
                     spellCheck={false}
@@ -556,13 +576,18 @@ export function DeployStep() {
                   <div id="hostNameHelp" className="mt-1 flex flex-col gap-0.5 text-[11px]" role="status" aria-live="polite">
                     {!hostVal.valid ? (
                       <span className="flex items-center gap-1 text-danger">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden={true} />
                         <span>{hostVal.error}</span>
                       </span>
                     ) : (
                       <span className="text-fg-muted">
-                        仅允许 <code>A-Z a-z 0-9 -</code>（禁空格/中文/下划线/首尾 <code>-</code>）。示例：
-                        <code className="text-fg-secondary">{hostVal.preview}</code>
+                        支持 <code>{'${osShort}'}</code>；仅允许 <code>A-Z a-z 0-9 -</code>。
+                        {hostUsesToken && hostVal.resolvedName && (
+                          <>
+                            当前展开：<code className="text-fg-secondary">{hostVal.resolvedName}</code> ·{' '}
+                          </>
+                        )}
+                        示例：<code className="text-fg-secondary">{hostVal.preview}</code>
                       </span>
                     )}
                   </div>
@@ -655,6 +680,9 @@ export function DeployStep() {
                     className="font-mono text-[12px]"
                     onChange={(e) => s.mutateProfile((d) => { d.output.imageName = e.target.value.trim(); })}
                   />
+                  <div className="mt-1 truncate font-mono text-[11px] text-fg-muted" title={previewImageName}>
+                    展开预览：{previewImageName || '—'}
+                  </div>
                 </FormField>
                 <FormField label="ESD 压缩等级">
                   <Select
@@ -676,6 +704,9 @@ export function DeployStep() {
                     className="font-mono text-[12px]"
                     onChange={(e) => s.mutateProfile((d) => { d.output.isoLabel = e.target.value.trim(); })}
                   />
+                  <div className="mt-1 truncate font-mono text-[11px] text-fg-muted" title={previewIsoLabel}>
+                    展开预览：{previewIsoLabel || '—'}（{previewIsoLabel.length}/32）
+                  </div>
                 </FormField>
                 <FormField label="压缩线程数" help={h('outputThreads')}>
                   <div className="flex items-center gap-1.5">

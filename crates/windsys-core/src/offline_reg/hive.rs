@@ -48,17 +48,7 @@ pub struct OfflineWindowsVersion {
     pub current_build: String,
 }
 
-pub fn parse_windows_build_number(raw: &str) -> Option<u32> {
-    let head = raw.trim().split('.').next()?.trim();
-    if head.is_empty() {
-        return None;
-    }
-    head.parse::<u32>().ok().filter(|&n| n >= 10240)
-}
-
-pub fn is_win10_build(build: u32) -> bool {
-    (10240..22000).contains(&build)
-}
+pub use crate::schema::{is_win10_build, parse_windows_build_number};
 
 pub struct OfflineHiveGuard {
     reg_mount_key: String,

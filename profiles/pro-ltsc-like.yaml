@@ -75,7 +75,7 @@ deployUi:
   hostname:
     enabled: true
     mode: 3
-    name: "W11L"
+    name: "${osShort}L"
   uacLevel: 2
   driveLetterRestore: true
   osUpdateHook: true
@@ -196,23 +196,23 @@ volumes:
     skipOobe: true
     customUser: ""
     adminGroup: false
-    nameTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 LikeLTSC X64"
-    descTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 LikeLTSC X64"
+    nameTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} LikeLTSC ${arch}"
+    descTemplate: "Admin|Administrator User (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} LikeLTSC ${arch}"
   - key: NewAccount
     inherit: true
     enableAdminUser: false
     skipOobe: false
     customUser: ""
     adminGroup: false
-    nameTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 LikeLTSC X64"
-    descTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys Win11 LikeLTSC X64"
+    nameTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} LikeLTSC ${arch}"
+    descTemplate: "NewAccount|New Account 新建账户 (${code}_${buildver}_${date(YYMMDD)}) Windsys ${os} LikeLTSC ${arch}"
 
 output:
-  imageName: "Windsys_Win11_X64_LikeLTSC_${code}_${buildver}_${date(YYMMDD)}"
+  imageName: "Windsys_${os}_${arch}_LikeLTSC_${code}_${buildver}_${date(YYMMDD)}"
   iso: true
   esd: true
   wim: false
   compress: max
   threads: auto
-  isoLabel: "W11L_X64_${buildver}_${code}"
+  isoLabel: "${osShort}L_${arch}_${buildver}_${code}"
   optimizeWim: true

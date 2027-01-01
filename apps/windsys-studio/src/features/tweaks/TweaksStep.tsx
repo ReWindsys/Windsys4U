@@ -645,7 +645,7 @@ export function TweaksStep() {
 
                 {isTweakUnsupported(selectedTweak) && (
                   <AlertBanner tone="info" title={`当前 Win10 镜像（Build ${detectedBuild}）不支持：`}>
-                    此选项仅在 Windows 11（Build {selectedTweak.minBuild}+）生效；原配置值已保留，切回 Win11 镜像后恢复可编辑。
+                    此选项仅在 Windows 11（Build {selectedTweak.minBuild}+）生效。
                   </AlertBanner>
                 )}
 

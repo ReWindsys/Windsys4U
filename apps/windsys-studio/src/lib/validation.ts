@@ -5,25 +5,101 @@ export interface HostnameValidationResult {
   error?: string;
   maxLength: number;
   length: number;
+  resolvedName: string;
   preview: string;
+}
+
+export function resolveEditionShort(editionId?: string | null): string {
+  const trimmed = String(editionId || '').trim();
+  if (!trimmed) return 'Pro';
+  switch (trimmed.toLowerCase()) {
+    case 'professional':
+      return 'Pro';
+    case 'professionalworkstation':
+      return 'ProWS';
+    case 'professionaleducation':
+      return 'ProEdu';
+    case 'core':
+      return 'Home';
+    case 'coresinglelanguage':
+      return 'HomeSL';
+    case 'corecountryspecific':
+      return 'HomeCN';
+    case 'enterprise':
+      return 'Ent';
+    case 'enterprises':
+      return 'LTSC';
+    case 'iotenterprise':
+      return 'IoTEnt';
+    case 'iotenterprises':
+      return 'IoTLTSC';
+    case 'education':
+      return 'Edu';
+    default:
+      return trimmed;
+  }
+}
+
+export function resolveSourceTemplateVars(
+  scan?: { buildVer?: string | null; arch?: string | null; selectedEdition?: string | null } | null,
+  profile?: Partial<ProfileData> | null
+): Record<string, string> {
+  const buildVer = String(scan?.buildVer || '').trim();
+  const isWin10 = isWindows10Build(buildVer);
+  const archRaw = String(scan?.arch || '').trim().toUpperCase();
+  const editionRaw = String(scan?.selectedEdition || profile?.source?.editionName || '').trim();
+  const arch = archRaw || 'X64';
+  const edition = editionRaw || 'Professional';
+  const editionShort = resolveEditionShort(edition);
+  const rawCode = String(profile?.meta?.code || 'Standard');
+  const rawVersion = String(profile?.meta?.version || '${date(YYMMDD)}');
+  const code = expandDateTemplate(rawCode);
+  const version = expandDateTemplate(rawVersion, { code });
+  return {
+    os: isWin10 ? 'Win10' : 'Win11',
+    osShort: isWin10 ? 'W10' : 'W11',
+    arch,
+    edition,
+    editionShort,
+    code,
+    version,
+    buildver: buildVer || '<buildver>',
+  };
 }
 
 export function validateHostname(
   enabled: boolean,
   mode: number,
-  rawName: string
+  rawName: string,
+  templateVars?: Record<string, string>
 ): HostnameValidationResult {
-  const trimmed = (rawName || '').trim();
+  const fallbackVars: Record<string, string> = {
+    os: 'Win11',
+    osShort: 'W11',
+    arch: 'X64',
+    edition: 'Professional',
+    editionShort: 'Pro',
+    ...templateVars,
+  };
+  const expanded = expandDateTemplate(rawName || '', fallbackVars);
+  const trimmed = expanded.trim();
   const maxLength = mode === 1 ? 15 : mode === 3 ? 7 : 0;
 
   if (!enabled) {
-    return { valid: true, maxLength, length: trimmed.length, preview: '保持系统默认随机名称' };
+    return {
+      valid: true,
+      maxLength,
+      length: trimmed.length,
+      resolvedName: trimmed,
+      preview: '保持系统默认随机名称',
+    };
   }
   if (mode === 2) {
     return {
       valid: true,
       maxLength: 0,
       length: 0,
+      resolvedName: '',
       preview: `${getCompactDate()}123456789（由 WTDR 自动生成）`,
     };
   }
@@ -33,6 +109,7 @@ export function validateHostname(
       error: mode === 1 ? '请输入固定主机名（1–15 字符）。' : '请输入主机名前缀（1–7 字符）。',
       maxLength,
       length: 0,
+      resolvedName: '',
       preview: '',
     };
   }
@@ -43,6 +120,7 @@ export function validateHostname(
       error: `含不允许的字符：${badChars || '非 ASCII'}。仅支持英文字母 (A-Z/a-z)、数字 (0-9) 与连字符 (-)。`,
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: '',
     };
   }
@@ -52,6 +130,7 @@ export function validateHostname(
       error: '主机名或前缀不能以连字符 (-) 开头或结尾。',
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: '',
     };
   }
@@ -62,6 +141,7 @@ export function validateHostname(
         error: `模式 1 最多允许 15 个字符（当前 ${trimmed.length} 个）。`,
         maxLength,
         length: trimmed.length,
+        resolvedName: trimmed,
         preview: '',
       };
     }
@@ -71,6 +151,7 @@ export function validateHostname(
         error: 'Windows NetBIOS 主机名不能为纯数字，请至少包含一个字母或连字符。',
         maxLength,
         length: trimmed.length,
+        resolvedName: trimmed,
         preview: '',
       };
     }
@@ -78,6 +159,7 @@ export function validateHostname(
       valid: true,
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: trimmed,
     };
   }
@@ -89,6 +171,7 @@ export function validateHostname(
       error: `模式 3 前缀最多 7 个字符（当前 ${trimmed.length} 个），以保证加上 -YYMMDD 与随机数后不超过 15 位。`,
       maxLength,
       length: trimmed.length,
+      resolvedName: trimmed,
       preview: '',
     };
   }
@@ -100,6 +183,7 @@ export function validateHostname(
     valid: true,
     maxLength,
     length: trimmed.length,
+    resolvedName: trimmed,
     preview: `${base}${randSample}`,
   };
 }
@@ -224,8 +308,8 @@ const DEFAULT_VOLUME: VolumeItem = {
   skipOobe: false,
   customUser: '',
   adminGroup: false,
-  nameTemplate: 'Windows 11 Pro (${code}_${buildver})',
-  descTemplate: 'Windows 11 Pro (${code}_${buildver})',
+  nameTemplate: '${os} ${editionShort} (${code}_${buildver})',
+  descTemplate: '${os} ${editionShort} (${code}_${buildver})',
 };
 
 export interface EeaCountryMeta {
@@ -356,7 +440,7 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
     oobeBlackTheme: true,
     wallpaper: 'runtime/wtdr/Wallpaper.jpg',
     lockScreenWallpaper: '',
-    hostname: { enabled: true, mode: 3, name: 'W11' },
+    hostname: { enabled: true, mode: 3, name: '${osShort}' },
     uacLevel: 2,
     driveLetterRestore: true,
     osUpdateHook: true,
@@ -374,13 +458,13 @@ const DEFAULT_PROFILE_DATA: ProfileData = {
   },
   volumes: [{ ...DEFAULT_VOLUME }],
   output: {
-    imageName: 'Windsys_Win11_X64_Pro_${code}_${buildver}_${date(YYMMDD)}',
+    imageName: 'Windsys_${os}_${arch}_${editionShort}_${code}_${buildver}_${date(YYMMDD)}',
     iso: true,
     esd: true,
     wim: false,
     compress: 'max',
     threads: 'auto',
-    isoLabel: 'W11_X64_${buildver}_${code}',
+    isoLabel: '${osShort}_${arch}_${buildver}_${code}',
     optimizeWim: true,
   },
 };

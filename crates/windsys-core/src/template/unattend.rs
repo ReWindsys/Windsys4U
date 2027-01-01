@@ -33,6 +33,19 @@ pub(super) fn validate_xml_well_formed(xml: &str) -> Result<(), String> {
 }
 
 pub fn render_unattend_xml(profile: &Value, volume: &Value) -> Result<String, String> {
+    render_unattend_xml_for_arch(profile, volume, "X64")
+}
+
+pub fn render_unattend_xml_for_arch(
+    profile: &Value,
+    volume: &Value,
+    arch: &str,
+) -> Result<String, String> {
+    let unattend_arch = match arch.trim().to_ascii_uppercase().as_str() {
+        "ARM64" => "arm64",
+        "X86" => "x86",
+        _ => "amd64",
+    };
     let org = xml_escape(get_str(profile, &["meta", "registeredOrganization"]));
     let owner = xml_escape(get_str(profile, &["meta", "registeredOwner"]));
     let tz = xml_escape(get_str(profile, &["meta", "timeZone"]));
@@ -49,7 +62,7 @@ pub fn render_unattend_xml(profile: &Value, volume: &Value) -> Result<String, St
         "<?xml version='1.0' encoding='utf-8'?>\r\n\
 <unattend xmlns=\"urn:schemas-microsoft-com:unattend\">\r\n\
     <settings pass=\"specialize\">\r\n\
-        <component name=\"Microsoft-Windows-Deployment\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
+        <component name=\"Microsoft-Windows-Deployment\" processorArchitecture=\"{unattend_arch}\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
             <RunSynchronous>\r\n\
                 <RunSynchronousCommand wcm:action=\"add\">\r\n\
                     <Description>WTDR.InDeploy</Description>\r\n\
@@ -58,21 +71,21 @@ pub fn render_unattend_xml(profile: &Value, volume: &Value) -> Result<String, St
                 </RunSynchronousCommand>\r\n\
             </RunSynchronous>\r\n\
         </component>\r\n\
-        <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
+        <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"{unattend_arch}\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
             <CopyProfile>true</CopyProfile>\r\n\
             <RegisteredOrganization>{org}</RegisteredOrganization>\r\n\
             <RegisteredOwner>{owner}</RegisteredOwner>\r\n\
             <TimeZone>{tz}</TimeZone>\r\n\
             <ComputerName>*</ComputerName>\r\n\
         </component>\r\n\
-        <component name=\"Microsoft-Windows-UnattendedJoin\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
+        <component name=\"Microsoft-Windows-UnattendedJoin\" processorArchitecture=\"{unattend_arch}\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
             <Identification>\r\n\
                 <JoinWorkgroup>{wg}</JoinWorkgroup>\r\n\
             </Identification>\r\n\
         </component>\r\n\
     </settings>\r\n\
     <settings pass=\"oobeSystem\">\r\n\
-        <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"amd64\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
+        <component name=\"Microsoft-Windows-Shell-Setup\" processorArchitecture=\"{unattend_arch}\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\" xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\r\n\
             <FirstLogonCommands>\r\n\
                 <SynchronousCommand wcm:action=\"add\">\r\n\
                     <CommandLine>%SystemDrive%\\Windsys_Setup\\WTDR\\WTDR.exe -FirstLogon</CommandLine>\r\n\

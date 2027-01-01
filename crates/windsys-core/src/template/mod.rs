@@ -14,11 +14,11 @@ pub use pack_config::{
     extract_pack_names_from_config_text, render_pack_config, resolve_pack_archive_file,
     PackConfigOutput,
 };
-pub use unattend::{render_oobe_xml, render_unattend_xml, validate_volume_key};
+pub use unattend::{render_oobe_xml, render_unattend_xml, render_unattend_xml_for_arch, validate_volume_key};
 pub use wtdr::{
     normalize_desktop_wallpaper_name, normalize_lockscreen_wallpaper_name,
-    persistent_lockscreen_file_name, render_wtdr_config, render_wtdr_sysopt_with_catalog,
-    render_wtdr_sysopt_with_overrides, resolve_outdate_config,
+    persistent_lockscreen_file_name, render_wtdr_config, render_wtdr_config_with_vars,
+    render_wtdr_sysopt_with_catalog, render_wtdr_sysopt_with_overrides, resolve_outdate_config,
 };
 
 use crate::encoding::{
@@ -80,9 +80,15 @@ pub fn render_workflow_artifacts(
         get_str(profile, &["meta", "version"]),
         template_vars,
     ));
-    let mut effective_vars = template_vars.clone();
+    let mut effective_vars =
+        crate::schema::resolve_source_os_template_vars("", "X64", "Professional");
+    effective_vars.extend(template_vars.clone());
     effective_vars.insert("code".into(), code.clone());
     effective_vars.insert("version".into(), ver.clone());
+    let target_arch = effective_vars
+        .get("arch")
+        .map(String::as_str)
+        .unwrap_or("X64");
     let website = sanitize_ini_value(get_str(profile, &["meta", "website"]));
     let build_time = Local::now().format("%Y/%m/%d %H:%M:%S").to_string();
 
@@ -150,8 +156,8 @@ pub fn render_workflow_artifacts(
             return Err(format!("Duplicate volume key in profile: '{vol_key}'"));
         }
         let vol_dir = stage_dir.join("volumes").join(&vol_key);
-        let unattend = render_unattend_xml(profile, vol)?;
-        let wtdr_cfg = render_wtdr_config(profile, vol)?;
+        let unattend = render_unattend_xml_for_arch(profile, vol, target_arch)?;
+        let wtdr_cfg = render_wtdr_config_with_vars(profile, vol, &effective_vars)?;
 
         write_text_utf8_nobom(&vol_dir.join(r"Windows\Panther\unattend.xml"), &unattend)?;
         write_text_utf8_nobom(
@@ -356,5 +362,58 @@ mod tests {
         assert!(decoded.contains("FirstDesktop=1"));
 
         let _ = fs::remove_dir_all(&stage);
+    }
+
+    #[test]
+    fn expands_dynamic_os_arch_and_edition_vars_for_win10_win11_and_arm64() {
+        let base = std::env::temp_dir().join(format!("ws_dyn_vars_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let prof = json!({
+            "meta": { "code": "Standard", "version": "270101", "website": "", "registeredOrganization": "W", "registeredOwner": "U", "timeZone": "China Standard Time", "workgroup": "WORKGROUP" },
+            "deployUi": { "hostname": { "enabled": true, "mode": 3, "name": "${osShort}" } },
+            "volumes": [{ "key": "Admin", "inherit": false, "enableAdminUser": true, "skipOobe": true, "nameTemplate": "Admin|Windsys ${os} ${editionShort} ${arch} (${code}_${buildver})", "descTemplate": "Admin|Windsys ${os} ${editionShort} ${arch}" }],
+            "output": { "isoLabel": "${osShort}_${arch}_${buildver}_${code}" }
+        });
+
+        let mut vars_w10 = crate::schema::resolve_source_os_template_vars("19045.7943", "X64", "Professional");
+        vars_w10.insert("buildver".into(), "19045.7943".into());
+        let r10 = render_workflow_artifacts(&base.join("w10"), &prof, &json!({}), &json!({}), Path::new("nonexistent"), &vars_w10, "22H2", false).unwrap();
+        assert_eq!(r10.iso_label, "W10_X64_19045.7943_Standard");
+        assert_eq!(r10.volumes[0].name, "Admin|Windsys Win10 Pro X64 (Standard_19045.7943)");
+        let wtdr10 = fs::read_to_string(base.join(r"w10\volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini")).unwrap();
+        assert!(wtdr10.contains("Name=W10\r\n"));
+
+        let mut prof_ltsc = prof.clone();
+        prof_ltsc["deployUi"]["hostname"]["name"] = json!("${osShort}L");
+        let _ = render_workflow_artifacts(&base.join("w10l"), &prof_ltsc, &json!({}), &json!({}), Path::new("nonexistent"), &vars_w10, "22H2", false).unwrap();
+        let wtdr10l = fs::read_to_string(base.join(r"w10l\volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini")).unwrap();
+        assert!(wtdr10l.contains("Name=W10L\r\n"));
+
+        let mut vars_w11 = crate::schema::resolve_source_os_template_vars("26300.10253", "X64", "Professional");
+        vars_w11.insert("buildver".into(), "26300.10253".into());
+        let r11 = render_workflow_artifacts(&base.join("w11"), &prof, &json!({}), &json!({}), Path::new("nonexistent"), &vars_w11, "26H2", false).unwrap();
+        assert_eq!(r11.iso_label, "W11_X64_26300.10253_Standard");
+        assert_eq!(r11.volumes[0].name, "Admin|Windsys Win11 Pro X64 (Standard_26300.10253)");
+        let wtdr11 = fs::read_to_string(base.join(r"w11\volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini")).unwrap();
+        assert!(wtdr11.contains("Name=W11\r\n"));
+
+        let mut vars_arm = crate::schema::resolve_source_os_template_vars("26100.1", "ARM64", "Core");
+        vars_arm.insert("buildver".into(), "26100.1".into());
+        let rarm = render_workflow_artifacts(&base.join("arm"), &prof, &json!({}), &json!({}), Path::new("nonexistent"), &vars_arm, "24H2", false).unwrap();
+        assert_eq!(rarm.volumes[0].name, "Admin|Windsys Win11 Home ARM64 (Standard_26100.1)");
+        let unattend_arm = fs::read_to_string(base.join(r"arm\volumes\Admin\Windows\Panther\unattend.xml")).unwrap();
+        assert!(unattend_arm.contains(r#"processorArchitecture="arm64""#));
+        assert!(!unattend_arm.contains(r#"processorArchitecture="amd64""#));
+
+        // Legacy literal Win11/W11 profile stays untouched
+        let mut legacy = prof.clone();
+        legacy["deployUi"]["hostname"]["name"] = json!("W11");
+        legacy["output"]["isoLabel"] = json!("W11_X64_${buildver}");
+        let rleg = render_workflow_artifacts(&base.join("leg"), &legacy, &json!({}), &json!({}), Path::new("nonexistent"), &vars_w10, "22H2", false).unwrap();
+        assert_eq!(rleg.iso_label, "W11_X64_19045.7943");
+        let wtdr_leg = fs::read_to_string(base.join(r"leg\volumes\Admin\Windsys_Setup\WTDR\WTDR_Config.ini")).unwrap();
+        assert!(wtdr_leg.contains("Name=W11\r\n"));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

@@ -33,7 +33,6 @@ use crate::wim_xml::{read_wim_xml_images, select_image_for_build, WimImageInfo};
 use chrono::Local;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -382,11 +381,13 @@ where
         let dry_is_win10 = crate::offline_reg::parse_windows_build_number(&dry_build_ver)
             .is_some_and(crate::offline_reg::is_win10_build);
 
-        let mut vars = HashMap::new();
+        let mut vars = crate::schema::resolve_source_os_template_vars(
+            &dry_build_ver,
+            &dry_arch,
+            &dry_edition,
+        );
         vars.insert("buildver".into(), dry_build_ver.clone());
         vars.insert("code".into(), get_str(&profile, &["meta", "code"]).to_string());
-        vars.insert("edition".into(), dry_edition);
-        vars.insert("arch".into(), dry_arch);
 
         let rendered = render_workflow_artifacts(
             &stage_dir,
@@ -406,6 +407,20 @@ where
         log_out(&mut on_event, "\n=== DRY-RUN EXECUTION PLAN ===");
         log_out(&mut on_event, &format!("  Output Name   : {base_name}"));
         log_out(&mut on_event, &format!("  ISO Label     : {}", rendered.iso_label));
+        let dry_host_enabled = get_bool(&profile, &["deployUi", "hostname", "enabled"], false);
+        let dry_host_mode = crate::schema::get_i64(&profile, &["deployUi", "hostname", "mode"], 3);
+        let dry_host_name = expand_workflow_template(
+            get_str(&profile, &["deployUi", "hostname", "name"]),
+            &name_vars,
+        );
+        if dry_host_enabled {
+            log_out(
+                &mut on_event,
+                &format!("  HostName      : mode={dry_host_mode} name='{dry_host_name}'"),
+            );
+        } else {
+            log_out(&mut on_event, "  HostName      : disabled");
+        }
         log_out(
             &mut on_event,
             &format!(
@@ -1005,11 +1020,13 @@ where
         ),
     );
 
-    let mut vars = HashMap::new();
+    let mut vars = crate::schema::resolve_source_os_template_vars(
+        &img_node.build_ver,
+        &img_node.arch,
+        &img_node.edition_id,
+    );
     vars.insert("buildver".into(), img_node.build_ver.clone());
     vars.insert("code".into(), get_str(profile, &["meta", "code"]).to_string());
-    vars.insert("edition".into(), img_node.edition_id.clone());
-    vars.insert("arch".into(), img_node.arch.clone());
 
     let stage_dir = work_dir.join("_rendered");
     let rendered = render_workflow_artifacts(

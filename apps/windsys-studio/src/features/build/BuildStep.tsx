@@ -14,8 +14,10 @@ import { studioApi } from '../../api/bridge';
 import { useStudio } from '../../store/studioStore';
 import { copyToClipboard, formatTime, matchPackPattern } from '../../lib/utils';
 import {
+  expandDateTemplate,
   isWindows10Build,
   resolveEeaMode,
+  resolveSourceTemplateVars,
   serializeProfileYamlPreview,
   validateHostname,
   validateTargetReleaseVersion,
@@ -133,17 +135,22 @@ export function BuildStep() {
     (eeaMode === 'edge_only' || (eeaMode === 'eea' && p.eeaRegion.uninstallEdge)) && !chromeOn;
   const hasSource = Boolean(s.sourceImagePath.trim());
   const isWin10 = isWindows10Build(s.sourceScanResult?.buildVer);
+  const templateVars = resolveSourceTemplateVars(s.sourceScanResult, p);
+  const previewImageName = expandDateTemplate(p.output.imageName || '', templateVars);
+  const previewIsoLabel = expandDateTemplate(p.output.isoLabel || '', templateVars);
   const win11NamingRe = /(?<![a-z0-9])(win11|w11)(?![a-z0-9])/i;
   const hasWin11NamingOnWin10 =
     isWin10 &&
-    (win11NamingRe.test(p.output.imageName || '') ||
-      win11NamingRe.test(p.output.isoLabel || '') ||
-      p.volumes.some((v) => win11NamingRe.test(v.nameTemplate || '')) ||
-      (p.deployUi.hostname.enabled && win11NamingRe.test(p.deployUi.hostname.name || '')));
+    (win11NamingRe.test(previewImageName) ||
+      win11NamingRe.test(previewIsoLabel) ||
+      p.volumes.some((v) => win11NamingRe.test(expandDateTemplate(v.nameTemplate || '', templateVars))) ||
+      (p.deployUi.hostname.enabled &&
+        win11NamingRe.test(expandDateTemplate(p.deployUi.hostname.name || '', templateVars))));
   const hostCheck = validateHostname(
     p.deployUi.hostname.enabled,
     p.deployUi.hostname.mode || 3,
-    p.deployUi.hostname.name || ''
+    p.deployUi.hostname.name || '',
+    templateVars
   );
   const ltscVerCheck = validateTargetReleaseVersion(
     p.likeLtsc.pauseFeatureUpdates,
@@ -290,7 +297,7 @@ export function BuildStep() {
           {
             key: 'win10Naming',
             label: 'Win10 镜像命名与主机名前缀提示',
-            detail: '当前源镜像为 Windows 10，但输出名、卷标、卷名或主机名前缀仍含 Win11 / W11，建议按需调整',
+            detail: '当前源镜像为 Windows 10，但展开后的输出名、卷标、卷名或主机名前缀仍含 Win11 / W11，建议改用 ${os} / ${osShort}',
             state: 'warn' as const,
             actionLabel: '去修改',
             onAction: () => {
@@ -660,6 +667,7 @@ export function BuildStep() {
                   }`,
                 ],
                 ['输出格式', outs || '未启用'],
+                ['输出预览', previewImageName || '—'],
                 ['压缩等级', `${p.output.compress || 'max'} · 线程 ${p.output.threads ?? 'auto'}`],
                 ['镜像卷数', `${p.volumes.length} 卷`],
                 ['Recall 特性', isWin10 ? 'Win10 不适用（已跳过）' : p.features.removeRecall ? '离线禁用' : '保留'],
@@ -677,9 +685,9 @@ export function BuildStep() {
                 ['旁路快照', noSidecar ? '关闭' : '开启 (.profile.yaml)'],
                 ['内嵌快照', noEmbed ? '关闭' : '开启 (Windsys_Profile.yaml)'],
               ].map(([k, v]) => (
-                <div key={k} className="flex items-center justify-between border-b border-border/60 pb-1.5">
-                  <span className="text-fg-muted">{k}</span>
-                  <span className="font-medium text-fg tabular-nums">{v}</span>
+                <div key={k} className="flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
+                  <span className="shrink-0 text-fg-muted">{k}</span>
+                  <span className="truncate font-medium text-fg tabular-nums" title={v}>{v}</span>
                 </div>
               ))}
             </TabsContent>

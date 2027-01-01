@@ -181,7 +181,7 @@ export function ModernOptionsTabPanel({ profileData: p }: ModernOptionsTabPanelP
     <TabsContent value="modern" className="animate-view-enter mx-auto flex max-w-[920px] flex-col gap-4 focus:outline-none">
       {isWin10 && (
         <AlertBanner tone="info" title={`检测到 Windows 10 源镜像（Build ${detectedBuild}）：`}>
-          仅适用于 Windows 11 的选项（原生 sudo、Recall 与 Win11 硬件要求绕过）已自动置灰并折叠收纳；原配置值保留不变，切回 Win11 镜像后自动恢复。
+          仅适用于 Windows 11 的选项（原生 sudo、Recall 与 Win11 硬件要求绕过）已自动置灰并折叠收纳。
         </AlertBanner>
       )}
       {recallMismatch && (

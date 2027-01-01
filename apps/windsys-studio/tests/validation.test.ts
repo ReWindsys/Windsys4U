@@ -12,7 +12,9 @@ import {
   mergeProfileWithDefaults,
   normalizeOutDateConfig,
   parseWindowsBuildNumber,
+  resolveEditionShort,
   resolveEeaMode,
+  resolveSourceTemplateVars,
   serializeProfileYamlPreview,
   validateHostname,
   validateTargetReleaseVersion,
@@ -159,14 +161,14 @@ test('mergeProfileWithDefaults aligns with pro-standard.yaml and preserves unkno
   assert.equal(defaults.meta.registeredOrganization, 'Windsys');
   assert.equal(defaults.meta.registeredOwner, 'WindowsUser');
   assert.equal(defaults.deployUi.wallpaper, 'runtime/wtdr/Wallpaper.jpg');
-  assert.deepEqual(defaults.deployUi.hostname, { enabled: true, mode: 3, name: 'W11' });
+  assert.deepEqual(defaults.deployUi.hostname, { enabled: true, mode: 3, name: '${osShort}' });
   assert.equal(defaults.drivers.injectToInstallWim, true);
   assert.equal(defaults.drivers.injectToBootWim, true);
   assert.equal(defaults.drivers.copyToIso, true);
   assert.equal(defaults.drivers.path, 'assets/drivers');
   assert.equal(defaults.output.esd, true);
-  assert.equal(defaults.output.imageName, 'Windsys_Win11_X64_Pro_${code}_${buildver}_${date(YYMMDD)}');
-  assert.equal(defaults.output.isoLabel, 'W11_X64_${buildver}_${code}');
+  assert.equal(defaults.output.imageName, 'Windsys_${os}_${arch}_${editionShort}_${code}_${buildver}_${date(YYMMDD)}');
+  assert.equal(defaults.output.isoLabel, '${osShort}_${arch}_${buildver}_${code}');
 
   const legacy = {
     futureRoot: { keep: 123 },
@@ -419,4 +421,43 @@ test('parseWindowsBuildNumber, isWindows10Build, and isTweakSupportedForBuild de
   assert.equal(isTweakSupportedForBuild(22000, '26300.10253'), true);
   assert.equal(isTweakSupportedForBuild(22000, ''), true);
   assert.equal(isTweakSupportedForBuild(undefined, '19045.5247'), true);
+});
+
+test('resolveSourceTemplateVars and validateHostname expand dynamic OS, arch, and edition tokens', () => {
+  assert.equal(resolveEditionShort('Professional'), 'Pro');
+  assert.equal(resolveEditionShort('Core'), 'Home');
+  assert.equal(resolveEditionShort('EnterpriseS'), 'LTSC');
+  assert.equal(resolveEditionShort('IoTEnterpriseS'), 'IoTLTSC');
+
+  const w10Vars = resolveSourceTemplateVars(
+    { buildVer: '19045.7943', arch: 'x64', selectedEdition: 'Professional' },
+    { meta: { code: 'Standard', version: '270101', website: '', registeredOrganization: 'W', registeredOwner: 'U', timeZone: 'UTC', workgroup: 'WG' } }
+  );
+  assert.equal(w10Vars.os, 'Win10');
+  assert.equal(w10Vars.osShort, 'W10');
+  assert.equal(w10Vars.arch, 'X64');
+  assert.equal(w10Vars.editionShort, 'Pro');
+  assert.equal(w10Vars.buildver, '19045.7943');
+
+  const h10 = validateHostname(true, 3, '${osShort}', w10Vars);
+  assert.equal(h10.valid, true);
+  assert.equal(h10.resolvedName, 'W10');
+  assert.ok(h10.preview.startsWith('W10-'));
+
+  const h10l = validateHostname(true, 3, '${osShort}L', w10Vars);
+  assert.equal(h10l.valid, true);
+  assert.equal(h10l.resolvedName, 'W10L');
+
+  const armVars = resolveSourceTemplateVars(
+    { buildVer: '26100.1', arch: 'arm64', selectedEdition: 'Core' },
+    null
+  );
+  assert.equal(armVars.os, 'Win11');
+  assert.equal(armVars.osShort, 'W11');
+  assert.equal(armVars.arch, 'ARM64');
+  assert.equal(armVars.editionShort, 'Home');
+
+  const hDefault = validateHostname(true, 3, '${osShort}');
+  assert.equal(hDefault.valid, true);
+  assert.equal(hDefault.resolvedName, 'W11');
 });

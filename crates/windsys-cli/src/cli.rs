@@ -14,7 +14,7 @@ pub struct Cli {
 
 #[derive(Subcommand)]
 pub enum Commands {
-    /// Build or dry-run a customized Windows 11 image
+    /// Build or dry-run a customized Windows 10/11 image
     Build {
         #[arg(long, default_value = "pro-standard")]
         profile: String,
