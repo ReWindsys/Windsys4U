@@ -16,18 +16,18 @@ $SemVerRegex = '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$'
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 $TomlTargets = @(
-    'crates\windsys-core\Cargo.toml',
-    'crates\windsys-cli\Cargo.toml',
-    'apps\windsys-studio\src-tauri\Cargo.toml'
+    'crates/windsys-core/Cargo.toml',
+    'crates/windsys-cli/Cargo.toml',
+    'apps/windsys-studio/src-tauri/Cargo.toml'
 )
 $JsonTargets = @(
-    'apps\windsys-studio\src-tauri\tauri.conf.json',
-    'apps\windsys-studio\package.json'
+    'apps/windsys-studio/src-tauri/tauri.conf.json',
+    'apps/windsys-studio/package.json'
 )
-$LockTarget = 'apps\windsys-studio\package-lock.json'
+$LockTarget = 'apps/windsys-studio/package-lock.json'
 $CargoLockTargets = @(
     @{ Path = 'Cargo.lock'; Packages = @('windsys-core', 'windsys-cli') },
-    @{ Path = 'apps\windsys-studio\src-tauri\Cargo.lock'; Packages = @('windsys-core', 'windsys-studio') }
+    @{ Path = 'apps/windsys-studio/src-tauri/Cargo.lock'; Packages = @('windsys-core', 'windsys-studio') }
 )
 
 function Get-TomlPackageVersion {

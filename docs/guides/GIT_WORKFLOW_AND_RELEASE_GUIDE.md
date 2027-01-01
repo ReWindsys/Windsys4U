@@ -119,7 +119,7 @@ CI 与 Release 会直接从当前源码现编现测，杜绝源码与预编译�
 
 | Ruleset | ID | 作用域 | 已生效规则 |
 | :--- | :--- | :--- | :--- |
-| **`Protect main`** | `31031281` | `~DEFAULT_BRANCH`（`main`） | `deletion`（禁删）、`non_fast_forward`（禁强推）、`pull_request`（`required_approving_review_count: 0`）、`required_status_checks`（`enforce-main-pr-source`、`rust-core-and-cli`、`build-wshub`、`build-windsys-studio`、`powershell-tests`，其中 `enforce-main-pr-source` 来自 `pr-target-guard.yml`，硬拦截非同仓库 `dev` 分支向 `main` 合并） |
+| **`Protect main`** | `31031281` | `~DEFAULT_BRANCH`（`main`） | `deletion`（禁删）、`non_fast_forward`（禁强推）、`pull_request`（`required_approving_review_count: 0`）、`required_status_checks`（`enforce-main-pr-source` + `ci-gate`；前者硬拦截非同仓库 `dev` 分支向 `main` 合并，后者统一汇总 `changes`、`docs-and-hygiene` 及按路径触发的构建/测试 Job，允许纯文档/配置 PR 合法跳过重编译而不卡死 Ruleset） |
 | **`Protect v* tags`** | `31033297` | `refs/tags/v*` | `deletion`（禁删）+ `update`（禁原地覆写，保障 CalVer 标签不可变） |
 | **`Protect dev`** | `31033299` | `refs/heads/dev` | `deletion`（仅防误删，不影响日常推送与分支整理） |
 

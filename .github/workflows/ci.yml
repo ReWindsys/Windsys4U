@@ -18,7 +18,122 @@ env:
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      full_run: ${{ steps.filter.outputs.full_run }}
+      core_cli: ${{ steps.filter.outputs.core_cli }}
+      wshub: ${{ steps.filter.outputs.wshub }}
+      studio: ${{ steps.filter.outputs.studio }}
+      ps_tests: ${{ steps.filter.outputs.ps_tests }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Classify changed paths
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          CUR_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          full_run=false
+          CHANGED=""
+
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ -n "${BASE_SHA}" ] && [ -n "${HEAD_SHA}" ]; then
+            if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null && git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+              CHANGED="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+            else
+              full_run=true
+            fi
+          elif [ "${EVENT_NAME}" = "push" ]; then
+            if [ -z "${BEFORE_SHA}" ] || [ "${BEFORE_SHA}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BEFORE_SHA}^{commit}" 2>/dev/null; then
+              full_run=true
+            else
+              CHANGED="$(git diff --name-only "${BEFORE_SHA}..${CUR_SHA}")"
+            fi
+          else
+            full_run=true
+          fi
+
+          # Pure Markdown changes still run docs-and-hygiene (BOM/EOL/hygiene/SemVer), not heavy builds.
+          CODE_CHANGED=""
+          if [ -n "${CHANGED}" ]; then
+            CODE_CHANGED="$(printf '%s\n' "${CHANGED}" | grep -vE '(^|/)[^/]*\.md$' || true)"
+          fi
+
+          if [ -n "${CODE_CHANGED}" ] && printf '%s\n' "${CODE_CHANGED}" | grep -qE '^\.github/workflows/ci\.yml$'; then
+            full_run=true
+          fi
+
+          core_cli=false
+          wshub=false
+          studio=false
+          ps_tests=false
+
+          if [ "${full_run}" = "true" ]; then
+            core_cli=true
+            wshub=true
+            studio=true
+            ps_tests=true
+          elif [ -n "${CODE_CHANGED}" ]; then
+            if printf '%s\n' "${CODE_CHANGED}" | grep -qE '^(crates/|apps/wshub/|deploy/|catalog/|profiles/|runtime/|assets/|scripts/|tests/|Build\.ps1$|Update-Packs\.ps1$|Cargo\.(toml|lock)$|\.cargo/|\.gitignore$|\.gitattributes$|apps/windsys-studio/src/features/tweaks/TweaksStep\.tsx$)'; then
+              ps_tests=true
+            fi
+            if [ "${ps_tests}" = "true" ] || printf '%s\n' "${CODE_CHANGED}" | grep -qE '^(crates/|Cargo\.(toml|lock)$|\.cargo/)'; then
+              core_cli=true
+            fi
+            if [ "${ps_tests}" = "true" ] || printf '%s\n' "${CODE_CHANGED}" | grep -qE '^(apps/wshub/|\.cargo/)'; then
+              wshub=true
+            fi
+            if printf '%s\n' "${CODE_CHANGED}" | grep -qE '^(apps/windsys-studio/|crates/windsys-core/|Cargo\.(toml|lock)$|\.cargo/|catalog/|profiles/)'; then
+              studio=true
+            fi
+          fi
+
+          {
+            echo "full_run=${full_run}"
+            echo "core_cli=${core_cli}"
+            echo "wshub=${wshub}"
+            echo "studio=${studio}"
+            echo "ps_tests=${ps_tests}"
+          } >> "${GITHUB_OUTPUT}"
+
+          total_files=0
+          if [ -n "${CHANGED}" ]; then
+            total_files="$(printf '%s\n' "${CHANGED}" | wc -l | tr -d ' ')"
+          fi
+          {
+            echo "### CI 路径变更检测"
+            echo ""
+            echo "- 变更文件数：\`${total_files}\`（\`full_run=${full_run}\`）"
+            echo "| Job | 是否执行 |"
+            echo "| :--- | :---: |"
+            echo "| \`docs-and-hygiene\` | \`true\` (常驻) |"
+            echo "| \`rust-core-and-cli\` | \`${core_cli}\` |"
+            echo "| \`build-wshub\` | \`${wshub}\` |"
+            echo "| \`build-windsys-studio\` | \`${studio}\` |"
+            echo "| \`powershell-tests\` | \`${ps_tests}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+  docs-and-hygiene:
+    needs: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Run encoding, EOL, hygiene & SemVer checks (-HygieneOnly)
+        shell: pwsh
+        run: pwsh -NoProfile -ExecutionPolicy Bypass -File ./tests/Test-Workflow.ps1 -HygieneOnly
+
   rust-core-and-cli:
+    needs: changes
+    if: needs.changes.outputs.core_cli == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -58,6 +173,8 @@ jobs:
             runtime/wtdr/WindsysTakeover.exe
 
   build-wshub:
+    needs: changes
+    if: needs.changes.outputs.wshub == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -105,6 +222,8 @@ jobs:
           path: apps/wshub/src-tauri/target/release/wshub.exe
 
   build-windsys-studio:
+    needs: changes
+    if: needs.changes.outputs.studio == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -140,7 +259,8 @@ jobs:
         run: npx tauri build --no-bundle
 
   powershell-tests:
-    needs: [rust-core-and-cli, build-wshub]
+    needs: [changes, rust-core-and-cli, build-wshub]
+    if: needs.changes.outputs.ps_tests == 'true'
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
@@ -175,3 +295,53 @@ jobs:
       - name: Run workflow tests (PowerShell 7)
         shell: pwsh
         run: pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1 -SkipCargoTests -SkipNodeTests
+
+  ci-gate:
+    name: ci-gate
+    needs: [changes, docs-and-hygiene, rust-core-and-cli, build-wshub, build-windsys-studio, powershell-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Evaluate unified CI gate result
+        shell: bash
+        env:
+          RES_CHANGES: ${{ needs.changes.result }}
+          RES_HYGIENE: ${{ needs.docs-and-hygiene.result }}
+          RES_CORE: ${{ needs.rust-core-and-cli.result }}
+          RES_WSHUB: ${{ needs.build-wshub.result }}
+          RES_STUDIO: ${{ needs.build-windsys-studio.result }}
+          RES_PSTESTS: ${{ needs.powershell-tests.result }}
+        run: |
+          set -euo pipefail
+          {
+            echo "### CI 统一门禁汇总（\`ci-gate\`）"
+            echo ""
+            echo "| Job | 结果 |"
+            echo "| :--- | :---: |"
+            echo "| \`changes\` | \`${RES_CHANGES}\` |"
+            echo "| \`docs-and-hygiene\` | \`${RES_HYGIENE}\` |"
+            echo "| \`rust-core-and-cli\` | \`${RES_CORE}\` |"
+            echo "| \`build-wshub\` | \`${RES_WSHUB}\` |"
+            echo "| \`build-windsys-studio\` | \`${RES_STUDIO}\` |"
+            echo "| \`powershell-tests\` | \`${RES_PSTESTS}\` |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+          fail=0
+          if [ "${RES_CHANGES}" != "success" ] || [ "${RES_HYGIENE}" != "success" ]; then
+            echo "::error::Mandatory jobs failed (changes=${RES_CHANGES}, docs-and-hygiene=${RES_HYGIENE})."
+            fail=1
+          fi
+          for pair in \
+            "rust-core-and-cli=${RES_CORE}" \
+            "build-wshub=${RES_WSHUB}" \
+            "build-windsys-studio=${RES_STUDIO}" \
+            "powershell-tests=${RES_PSTESTS}"; do
+            name="${pair%%=*}"
+            res="${pair#*=}"
+            if [ "${res}" != "success" ] && [ "${res}" != "skipped" ]; then
+              echo "::error::Job ${name} did not pass (result=${res})."
+              fail=1
+            fi
+          done
+          exit "${fail}"
