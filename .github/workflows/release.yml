@@ -238,18 +238,19 @@ jobs:
           Get-ChildItem -LiteralPath $stage -Recurse -Filter 'AGENTS.md' -File | Remove-Item -Force
 
           $zipName = "Windsys-For-You-$tag-win-x64.zip"
-          if (Test-Path -LiteralPath $zipName) { Remove-Item -LiteralPath $zipName -Force }
+          $zipPath = Join-Path $PWD $zipName
+          if (Test-Path -LiteralPath $zipPath) { Remove-Item -LiteralPath $zipPath -Force }
           $sevenZip = Get-Command '7z.exe' -ErrorAction SilentlyContinue
           if ($sevenZip) {
               Push-Location -LiteralPath $stage
               try {
-                  & $sevenZip.Source a -tzip -mcu=on -mx=5 -mmt=on (Join-Path $OLDPWD $zipName) '*'
+                  & $sevenZip.Source a -tzip -mcu=on -mx=5 -mmt=on $zipPath '*'
                   if ($LASTEXITCODE -ne 0) { throw "7z packaging failed (exit $LASTEXITCODE)" }
               } finally {
                   Pop-Location
               }
           } else {
-              Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipName -Force
+              Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zipPath -Force
           }
 
           $zipInfo = Get-Item -LiteralPath $zipName
