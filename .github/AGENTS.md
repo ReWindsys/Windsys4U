@@ -6,4 +6,4 @@
 4. **保持与本地行为一致**：修改 Node/Rust 版本、Tauri 特性或构建脚本路径时，必须同步验证根目录 `README.md` 与 `apps/*/README.md`；新增静态检查门禁前应先确保本地与 CI 命令完全一致。
 5. **禁止在 `.github/` 下创建 `README.md`**：GitHub 会优先将 `.github/README.md` 作为仓库主页 README 覆盖根目录 `README.md`；工作流说明统一维护在 `.github/WORKFLOWS.md`。
 6. **最小权限、并发保护与 Actions 版本**：`ci.yml` 与 `release.yml` 顶层均保持 `permissions: contents: read`（仅 `release.yml` 的 `package-and-release` 提升至 `contents: write`）；`ci.yml` 并发控制须保持 `cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}` 以保护 `main` 检查不被中断；所有 Job 须设置 `timeout-minutes`；Actions 统一使用支持 Node 24 的主版本（`checkout@v7`、`setup-node@v7`、`upload-artifact@v7`、`download-artifact@v8`、`softprops/action-gh-release@v3`）。
-7. **`main` Ruleset 必过检查名对齐**：`rust-core-and-cli`、`build-wshub`、`build-windsys-studio`、`powershell-tests` 已绑定至 Ruleset `Protect main`（ID `31031281`）；重命名或增删 Job ID 前必须同步更新远端 Ruleset。
+7. **`main` Ruleset 必过检查名对齐**：`enforce-main-pr-source`、`rust-core-and-cli`、`build-wshub`、`build-windsys-studio`、`powershell-tests` 已绑定至 Ruleset `Protect main`（ID `31031281`）；重命名或增删 Job ID 前必须同步更新远端 Ruleset。
