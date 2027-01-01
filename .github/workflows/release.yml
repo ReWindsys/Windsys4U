@@ -16,40 +16,25 @@ on:
         default: ''
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
+  validate:
     runs-on: windows-latest
-    timeout-minutes: 45
-    env:
-      # MSVC static CRT (+crt-static, also configured in .cargo/config.toml) + WebView2LoaderStatic.lib
-      # eliminates both VCRUNTIME140.dll and WebView2Loader.dll dependencies for OOBE/portable execution.
-      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: "-C target-feature=+crt-static"
+    timeout-minutes: 10
+    outputs:
+      is_dry_run: ${{ steps.meta.outputs.is_dry_run }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      app_ver: ${{ steps.meta.outputs.app_ver }}
+      wshub_ver: ${{ steps.meta.outputs.wshub_ver }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: 'npm'
-          cache-dependency-path: |
-            apps/wshub/package-lock.json
-            apps/windsys-studio/package-lock.json
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-            apps/wshub/src-tauri -> target
-            apps/windsys-studio/src-tauri -> target
-
-      - name: Validate release mode and immutable CalVer tag format
+      - uses: actions/checkout@v7
+      - name: Validate release mode, CalVer tag & component versions
+        id: meta
         shell: pwsh
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -74,20 +59,36 @@ jobs:
                   throw "Invalid immutable CalVer tag '$tag'. Expected vYY.MM.N or hotfix vYY.MM.N.P (e.g. v26.12.5 or v26.12.4.1)."
               }
           }
-          "IS_DRY_RUN=$($isDryRun.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Release mode: dry_run=$isDryRun, tag=$tag"
 
-      - name: Verify Studio, CLI, Core & Cargo.lock SemVer consistency
-        shell: pwsh
-        run: |
           $appVer = (& .\scripts\Set-AppVersion.ps1 -Check | Select-Object -Last 1).Trim()
           if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($appVer)) {
               throw "SemVer consistency check failed."
           }
-          "APP_VER=$appVer" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-          Write-Host "Verified Studio, CLI, Core & Cargo.lock SemVer: v$appVer"
 
+          $wshubCargo = Get-Content -LiteralPath 'apps/wshub/src-tauri/Cargo.toml' -Raw
+          if ($wshubCargo -notmatch '(?ms)^\[package\].*?^version\s*=\s*"([^"]+)"') {
+              throw "Failed to parse WSHub version from apps/wshub/src-tauri/Cargo.toml"
+          }
+          $wshubVer = $Matches[1].Trim()
+
+          "is_dry_run=$($isDryRun.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "release_tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "app_ver=$appVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "wshub_ver=$wshubVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "Validated release: dry_run=$isDryRun, tag=$tag, app_ver=v$appVer, wshub_ver=v$wshubVer"
+
+  build-core-cli:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-full
       - name: Lint, test & build windsys-cli and WindsysTakeover
         shell: pwsh
         run: |
@@ -95,13 +96,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo test --workspace
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --release -p windsys-cli
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo build --release -p windsys-deploy
+          cargo build --release -p windsys-cli -p windsys-deploy
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path runtime/wtdr -Force | Out-Null
           Copy-Item target/release/windsys-takeover.exe runtime/wtdr/WindsysTakeover.exe -Force
-
+          $tmp = Join-Path $env:TEMP 'wtk_rel.json'
+          $p = Start-Process -FilePath './runtime/wtdr/WindsysTakeover.exe' -ArgumentList '--check' -RedirectStandardOutput $tmp -Wait -NoNewWindow -PassThru
+          $out = Get-Content -LiteralPath $tmp -Raw
+          Write-Host $out
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          $obj = $out | ConvertFrom-Json
+          if ($obj.shouldStop -ne $true) { throw "Expected shouldStop=true on release runner" }
+          if ($null -ne $obj.PSObject.Properties['version']) { throw "WindsysTakeover must not expose a version field" }
       - name: Bundle portable wimlib for out-of-the-box release
         shell: pwsh
         run: |
@@ -117,65 +123,181 @@ jobs:
           }
           $wimlibHash = (Get-FileHash -LiteralPath $wimlibExe -Algorithm SHA256).Hash
           Write-Host "Bundled wimlib verified: $wimlibVer (SHA256=$wimlibHash)"
+      - name: Upload core CLI, WindsysTakeover & wimlib artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-core-cli
+          retention-days: 1
+          path: |
+            target/release/windsys-cli.exe
+            runtime/wtdr/WindsysTakeover.exe
+            tools/wimlib/
 
-      - name: Lint, test & build WSHub (Tauri v2)
+  build-wshub:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/wshub/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-full
+          workspaces: "apps/wshub/src-tauri -> target"
+      - name: Build WSHub frontend
+        working-directory: apps/wshub
+        run: |
+          npm ci
+          npm run build
+      - name: Lint & test WSHub Rust backend
+        working-directory: apps/wshub/src-tauri
         shell: pwsh
         run: |
-          Push-Location apps/wshub/src-tauri
-          try {
-              cargo clippy --lib --no-default-features -- -D warnings
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              cargo test --lib --no-default-features
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-              Pop-Location
-          }
-          Push-Location apps/wshub
-          try {
-              npm ci
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npm run build
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npx tauri build --no-bundle
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-              Pop-Location
-          }
-          New-Item -ItemType Directory -Path runtime/wshub -Force | Out-Null
-          Copy-Item apps/wshub/src-tauri/target/release/wshub.exe runtime/wshub/WSHub.exe -Force
+          cargo clippy --lib -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Tauri v2 WSHub release & smoke test
+        working-directory: apps/wshub
+        shell: pwsh
+        run: |
+          npx tauri build --no-bundle
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tmp = Join-Path $env:TEMP 'wshub_rel.json'
+          $p = Start-Process -FilePath './src-tauri/target/release/wshub.exe' -ArgumentList '--info' -RedirectStandardOutput $tmp -Wait -NoNewWindow -PassThru
+          Get-Content -LiteralPath $tmp -Raw
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+      - name: Stage WSHub artifact payload
+        shell: pwsh
+        run: |
+          $outDir = '_release_out/wshub'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+          Copy-Item -LiteralPath 'apps/wshub/src-tauri/target/release/wshub.exe' -Destination (Join-Path $outDir 'wshub.exe') -Force
           if (Test-Path -LiteralPath 'apps/wshub/src-tauri/target/release/WebView2Loader.dll') {
-              Copy-Item apps/wshub/src-tauri/target/release/WebView2Loader.dll runtime/wshub/WebView2Loader.dll -Force
+              Copy-Item -LiteralPath 'apps/wshub/src-tauri/target/release/WebView2Loader.dll' -Destination (Join-Path $outDir 'WebView2Loader.dll') -Force
+          }
+      - name: Upload WSHub binary artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-wshub
+          retention-days: 1
+          path: _release_out/wshub/
+
+  build-studio:
+    needs: validate
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: apps/windsys-studio/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-full
+          workspaces: "apps/windsys-studio/src-tauri -> target"
+      - name: Test & build Windsys Studio frontend
+        working-directory: apps/windsys-studio
+        run: |
+          npm ci
+          npm test
+          npm run build
+      - name: Lint & test Windsys Studio Rust backend
+        working-directory: apps/windsys-studio/src-tauri
+        shell: pwsh
+        run: |
+          cargo clippy --lib -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build Tauri v2 Windsys Studio release
+        working-directory: apps/windsys-studio
+        run: npx tauri build --no-bundle
+      - name: Stage Windsys Studio artifact payload
+        shell: pwsh
+        run: |
+          $outDir = '_release_out/studio'
+          New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+          Copy-Item -LiteralPath 'apps/windsys-studio/src-tauri/target/release/windsys-studio.exe' -Destination (Join-Path $outDir 'windsys-studio.exe') -Force
+          if (Test-Path -LiteralPath 'apps/windsys-studio/src-tauri/target/release/WebView2Loader.dll') {
+              Copy-Item -LiteralPath 'apps/windsys-studio/src-tauri/target/release/WebView2Loader.dll' -Destination (Join-Path $outDir 'WebView2Loader.dll') -Force
+          }
+      - name: Upload Windsys Studio binary artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-studio
+          retention-days: 1
+          path: _release_out/studio/
+
+  package-and-release:
+    needs: [validate, build-core-cli, build-wshub, build-studio]
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    env:
+      IS_DRY_RUN: ${{ needs.validate.outputs.is_dry_run }}
+      RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+      APP_VER: ${{ needs.validate.outputs.app_ver }}
+      WSHUB_VER: ${{ needs.validate.outputs.wshub_ver }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download core CLI, WindsysTakeover & wimlib artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: release-core-cli
+          path: _release_artifacts/core-cli
+      - name: Download WSHub binary artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: release-wshub
+          path: _release_artifacts/wshub
+      - name: Download Windsys Studio binary artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: release-studio
+          path: _release_artifacts/studio
+      - name: Stage freshly built release binaries into workspace paths
+        shell: pwsh
+        run: |
+          $cli = Get-ChildItem -LiteralPath '_release_artifacts/core-cli' -Recurse -Filter 'windsys-cli.exe' -File | Select-Object -First 1
+          $tk  = Get-ChildItem -LiteralPath '_release_artifacts/core-cli' -Recurse -Filter 'WindsysTakeover.exe' -File | Select-Object -First 1
+          $wim = Get-ChildItem -LiteralPath '_release_artifacts/core-cli' -Recurse -Filter 'wimlib-imagex.exe' -File | Select-Object -First 1
+          $wh  = Get-ChildItem -LiteralPath '_release_artifacts/wshub' -Recurse -Filter 'wshub.exe' -File | Select-Object -First 1
+          $whDll = Get-ChildItem -LiteralPath '_release_artifacts/wshub' -Recurse -Filter 'WebView2Loader.dll' -File | Select-Object -First 1
+          $st  = Get-ChildItem -LiteralPath '_release_artifacts/studio' -Recurse -Filter 'windsys-studio.exe' -File | Select-Object -First 1
+          $stDll = Get-ChildItem -LiteralPath '_release_artifacts/studio' -Recurse -Filter 'WebView2Loader.dll' -File | Select-Object -First 1
+          if (-not $cli -or -not $tk -or -not $wim -or -not $wh -or -not $st) {
+              throw "Missing downloaded release artifact(s): cli=$($null -ne $cli), takeover=$($null -ne $tk), wimlib=$($null -ne $wim), wshub=$($null -ne $wh), studio=$($null -ne $st)"
+          }
+          New-Item -ItemType Directory -Path 'target/release', 'runtime/wtdr', 'runtime/wshub', 'tools/wimlib', 'apps/windsys-studio/src-tauri/target/release' -Force | Out-Null
+          Copy-Item -LiteralPath $cli.FullName -Destination 'target/release/windsys-cli.exe' -Force
+          Copy-Item -LiteralPath $tk.FullName  -Destination 'runtime/wtdr/WindsysTakeover.exe' -Force
+          Get-ChildItem -LiteralPath $wim.DirectoryName -Force | Copy-Item -Destination 'tools/wimlib' -Recurse -Force
+          Copy-Item -LiteralPath $wh.FullName  -Destination 'runtime/wshub/WSHub.exe' -Force
+          if ($whDll) {
+              Copy-Item -LiteralPath $whDll.FullName -Destination 'runtime/wshub/WebView2Loader.dll' -Force
           } elseif (Test-Path -LiteralPath 'runtime/wshub/WebView2Loader.dll') {
               # MSVC static binary links WebView2LoaderStatic.lib directly; remove stale GNU DLL
               Remove-Item -LiteralPath 'runtime/wshub/WebView2Loader.dll' -Force
           }
-
-      - name: Lint, test & build Windsys Studio (Tauri v2)
-        shell: pwsh
-        run: |
-          Push-Location apps/windsys-studio/src-tauri
-          try {
-              cargo clippy --lib --no-default-features -- -D warnings
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              cargo test --lib --no-default-features
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-              Pop-Location
+          Copy-Item -LiteralPath $st.FullName  -Destination 'apps/windsys-studio/src-tauri/target/release/windsys-studio.exe' -Force
+          if ($stDll) {
+              Copy-Item -LiteralPath $stDll.FullName -Destination 'apps/windsys-studio/src-tauri/target/release/WebView2Loader.dll' -Force
           }
-          Push-Location apps/windsys-studio
-          try {
-              npm ci
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npm test
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npm run build
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              npx tauri build --no-bundle
-              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          } finally {
-              Pop-Location
-          }
-
+          Remove-Item -LiteralPath '_release_artifacts' -Recurse -Force
       - name: Pre-release dual-engine workflow gate (tests freshly built CLI, Takeover & WSHub)
         shell: pwsh
         run: |
@@ -183,7 +305,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1 -SkipCargoTests -SkipNodeTests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Assemble core zip, reuse WindsysTools+.zip & generate checksums/notes
         shell: pwsh
         env:
@@ -191,6 +312,7 @@ jobs:
         run: |
           $tag = $env:RELEASE_TAG
           $appVer = $env:APP_VER
+          $wshubVer = $env:WSHUB_VER
           $isDryRun = ($env:IS_DRY_RUN -eq 'true')
           $repo = '${{ github.repository }}'
 
@@ -298,9 +420,9 @@ jobs:
 
           $bodyLines = @(
               "<!-- windsys-app-version: $appVer -->",
-              "**Windsys For You $tag** — Windows 11 离线定制镜像工作流（开箱即用双压缩包版）",
+              "**Windsys For You $tag** — Windows 10/11 离线定制镜像工作流（开箱即用双压缩包版）",
               "",
-              "内置组件版本：``Windsys Studio v$appVer`` · ``windsys-cli v$appVer``",
+              "内置组件版本：``Windsys Studio v$appVer`` · ``windsys-cli v$appVer`` · ``WSHub v$wshubVer``",
               "",
               "### 使用方式（双压缩包根目录层级完全一致）",
               "1. 下载并解压完整核心包 ``$zipName`` 至任意目录，该目录即为工作流根目录。",
@@ -318,10 +440,9 @@ jobs:
 
           Write-Host "Top-level stage entries:"
           Get-ChildItem -LiteralPath $stage -Force | Select-Object -ExpandProperty Name | Sort-Object | ForEach-Object { Write-Host "  $_" }
-
       - name: Upload dry-run release artifacts
         if: env.IS_DRY_RUN == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-dryrun-${{ env.RELEASE_TAG }}
           retention-days: 7
@@ -329,10 +450,9 @@ jobs:
             ${{ env.CORE_ZIP_NAME }}
             SHA256SUMS.txt
             release_body.md
-
       - name: Publish GitHub Release
         if: env.IS_DRY_RUN != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: 'Windsys For You ${{ env.RELEASE_TAG }}'
@@ -340,7 +460,6 @@ jobs:
           files: |
             ${{ env.CORE_ZIP_NAME }}
             SHA256SUMS.txt
-
       - name: Upload reused WindsysTools+.zip to Release
         if: env.IS_DRY_RUN != 'true' && env.HAS_TOOLS_PLUS == 'true'
         shell: pwsh

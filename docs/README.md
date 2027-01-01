@@ -6,7 +6,7 @@
 
 | 路径 | 用途 | 内容概览 |
 | :--- | :--- | :--- |
-| [`guides/`](guides/) | 工程流程与实测验收指南 | [`GIT_WORKFLOW_AND_RELEASE_GUIDE.md`](guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md)（分支模型、Conventional Commits、Git Hooks、不可变 CalVer Tag 发版 SOP 与远端 Ruleset 清单） · [`VM_E2E_VERIFICATION_GUIDE.md`](guides/VM_E2E_VERIFICATION_GUIDE.md)（VirtualBox 5 阶段 Win11 全自动端到端实测验收方案） |
+| [`guides/`](guides/) | 工程流程与实测验收指南 | [`GIT_WORKFLOW_AND_RELEASE_GUIDE.md`](guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md)（分支模型与 `--no-ff` 真合并铁律、Conventional Commits、Git Hooks、5-Job 并行发版 SOP、已启用 `main` Ruleset 与 Dependabot `dev` 治理） · [`VM_E2E_VERIFICATION_GUIDE.md`](guides/VM_E2E_VERIFICATION_GUIDE.md)（VirtualBox 5 阶段 Win10/Win11 全自动端到端实测验收方案） |
 | [`design/`](design/) | Windsys Studio UI/UX 设计归档 | 信息架构与布局、设计系统与主题、交互规范、架构与路线（见 [`design/README.md`](design/README.md)） |
 | [`architecture-audit/`](architecture-audit/) | 架构审计与兼容性基线 | 项目地图、模块依赖、功能清单、配置兼容矩阵、TIS 迁移矩阵、技术债务、重构路线与回归风险 |
 | [`images/`](images/) | README 展示图片 | 深/浅色界面预览截图与社区群二维码 |

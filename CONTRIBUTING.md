@@ -1,6 +1,6 @@
 # Contributing to Windsys For You
 
-Thank you for helping keep this Windows 11 offline image customization workflow transparent, modular, and up to date!
+Thank you for helping keep this Windows 10/11 offline image customization workflow transparent, modular, and up to date!
 
 ## Repository Layout
 - `crates/windsys-core/` — Native Rust core engine (`schema`, encoding, tools, profiles, appx, wim_xml, scanner, template, pack_builder, toolbox_builder, importer, offline_reg, progress, proxy, ipc, `pack_manager/` submodules, `wim_engine/` submodules).
@@ -14,7 +14,10 @@ Thank you for helping keep this Windows 11 offline image customization workflow 
 - `apps/wshub/` — Independent nested open-source Tauri v2 faithful WSHub replacement (~4 MB, zero VBS; static MSVC Release needs no `WebView2Loader.dll`, local MinGW GNU builds ship it).
 
 ## Git Workflow & Optional Hooks
-See [docs/guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md](docs/guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md) for branch strategy, Conventional Commits, immutable CalVer tag releases, and GitHub Ruleset guidance.
+See [docs/guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md](docs/guides/GIT_WORKFLOW_AND_RELEASE_GUIDE.md) for branch strategy, merge policy, Conventional Commits, immutable CalVer tag releases, Dependabot grouping, and GitHub Ruleset status.
+
+- Open all feature, fix, docs, and dependency PRs against **`dev`** (short-lived branches should use **Squash Merge** into `dev`).
+- `main` is protected by Ruleset `Protect main` (no direct pushes, force pushes, or branch deletion). Long-lived `dev -> main` release sync PRs **must use a Merge Commit (`--no-ff`)**, never Squash Merge or fast-forward overwrites. Keep `delete_branch_on_merge = false`.
 
 Enable optional local hooks (`.githooks/pre-commit` and `.githooks/commit-msg`):
 ```powershell
@@ -45,15 +48,28 @@ Enable optional local hooks (`.githooks/pre-commit` and `.githooks/commit-msg`):
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 
+# Build frontends first (dist/) so Rust checks run with default features matching CI
+Push-Location apps\windsys-studio
+npm ci
+npm test
+npm run build
+Pop-Location
+
 Push-Location apps\windsys-studio\src-tauri
-cargo clippy --lib --no-default-features -- -D warnings
-cargo test --lib --no-default-features
+cargo clippy --lib -- -D warnings
+cargo test --lib
+Pop-Location
+
+Push-Location apps\wshub
+npm ci
+npm run build
 Pop-Location
 
 Push-Location apps\wshub\src-tauri
-cargo clippy --lib --no-default-features -- -D warnings
-cargo test --lib --no-default-features
+cargo clippy --lib -- -D warnings
+cargo test --lib
 Pop-Location
+# (If running on a clean clone without building dist/ first, pass --no-default-features.)
 
 # Dual-engine PowerShell + CLI integration + hygiene suite
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
