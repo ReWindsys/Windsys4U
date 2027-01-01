@@ -2,9 +2,24 @@ import * as React from 'react';
 import { Disc3, FileCode2, PackagePlus, AlertTriangle } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
-export type DragKind = 'none' | 'image' | 'profile' | 'software' | 'unknown';
+export type DragKind =
+  | 'none'
+  | 'image'
+  | 'profile'
+  | 'software'
+  | 'replace_pack'
+  | 'replace_toolbox'
+  | 'unknown';
 
-export function DragDropOverlay({ kind, leafName }: { kind: DragKind; leafName?: string }) {
+export function DragDropOverlay({
+  kind,
+  leafName,
+  targetName,
+}: {
+  kind: DragKind;
+  leafName?: string;
+  targetName?: string;
+}) {
   if (kind === 'none') return null;
 
   const meta = {
@@ -25,6 +40,18 @@ export function DragDropOverlay({ kind, leafName }: { kind: DragKind; leafName?:
       title: '松开以导入或替换本地软件',
       desc: '自动识别安装包签名或 WTDR.Pack 元信息，支持原样导入、封装任务、导入工具箱或替换核心组件',
       tone: 'border-success bg-success-soft/90 text-success',
+    },
+    replace_pack: {
+      icon: PackagePlus,
+      title: `松开以填入替换安装包${targetName ? `（${targetName}）` : ''}`,
+      desc: '支持 .exe / .msi / .zip / .pack / WTDR .7z，将直接填入当前替换弹窗',
+      tone: 'border-primary bg-primary-soft/90 text-primary',
+    },
+    replace_toolbox: {
+      icon: PackagePlus,
+      title: `松开以填入替换工具文件或目录${targetName ? `（${targetName}）` : ''}`,
+      desc: '支持便携文件夹（含带版本号点号的目录）、.exe / .msi / .bat / .cmd / .zip / .7z，将直接填入当前替换弹窗',
+      tone: 'border-info bg-info-soft/90 text-info',
     },
     unknown: {
       icon: AlertTriangle,

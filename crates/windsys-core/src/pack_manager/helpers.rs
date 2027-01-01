@@ -328,6 +328,126 @@ pub fn extract_version_from_file_name(pack_id: &str, file_name: &str) -> String 
     String::new()
 }
 
+/// Reads the Win32 PE `VS_FIXEDFILEINFO` FileVersion string (`a.b.c.d`, stripping trailing `.0`
+/// only for the 4th component if zero) using dynamically loaded `version.dll`.
+/// Returns `None` on non-Windows, missing files, or files without a version resource.
+#[cfg(windows)]
+pub(super) fn read_pe_file_version(path: &Path) -> Option<String> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::Foundation::FreeLibrary;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW};
+
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+    const VS_FFI_SIGNATURE: u32 = 0xFEEF_04BD;
+
+    #[repr(C)]
+    struct VsFixedFileInfo {
+        dw_signature: u32,
+        dw_struc_version: u32,
+        dw_file_version_ms: u32,
+        dw_file_version_ls: u32,
+        dw_product_version_ms: u32,
+        dw_product_version_ls: u32,
+        dw_file_flags_mask: u32,
+        dw_file_flags: u32,
+        dw_file_os: u32,
+        dw_file_type: u32,
+        dw_file_subtype: u32,
+        dw_file_date_ms: u32,
+        dw_file_date_ls: u32,
+    }
+
+    if !path.is_file() {
+        return None;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if !matches!(ext.as_str(), "exe" | "dll") {
+        return None;
+    }
+
+    let path_str = strip_win_verbatim_prefix(path);
+    let path_w: Vec<u16> = path_str.encode_utf16().chain(std::iter::once(0)).collect();
+    let dll_w: Vec<u16> = "version.dll\0".encode_utf16().collect();
+    let root_w: Vec<u16> = "\\\0".encode_utf16().collect();
+
+    unsafe {
+        let ver_dll = LoadLibraryExW(dll_w.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
+        if ver_dll.is_null() {
+            return None;
+        }
+        let get_size_ptr = GetProcAddress(ver_dll, b"GetFileVersionInfoSizeW\0".as_ptr());
+        let get_info_ptr = GetProcAddress(ver_dll, b"GetFileVersionInfoW\0".as_ptr());
+        let query_val_ptr = GetProcAddress(ver_dll, b"VerQueryValueW\0".as_ptr());
+        let (Some(get_size_p), Some(get_info_p), Some(query_val_p)) =
+            (get_size_ptr, get_info_ptr, query_val_ptr)
+        else {
+            FreeLibrary(ver_dll);
+            return None;
+        };
+
+        let get_size: unsafe extern "system" fn(*const u16, *mut u32) -> u32 =
+            std::mem::transmute_copy(&get_size_p);
+        let get_info: unsafe extern "system" fn(*const u16, u32, u32, *mut c_void) -> i32 =
+            std::mem::transmute_copy(&get_info_p);
+        let query_val: unsafe extern "system" fn(
+            *const c_void,
+            *const u16,
+            *mut *mut c_void,
+            *mut u32,
+        ) -> i32 = std::mem::transmute_copy(&query_val_p);
+
+        let mut handle = 0u32;
+        let size = get_size(path_w.as_ptr(), &mut handle);
+        if size == 0 || size > 4 * 1024 * 1024 {
+            FreeLibrary(ver_dll);
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        let ok_info = get_info(path_w.as_ptr(), 0, size, buf.as_mut_ptr().cast());
+        if ok_info == 0 {
+            FreeLibrary(ver_dll);
+            return None;
+        }
+        let mut lp_buf: *mut c_void = std::ptr::null_mut();
+        let mut u_len = 0u32;
+        let ok_q = query_val(buf.as_ptr().cast(), root_w.as_ptr(), &mut lp_buf, &mut u_len);
+        let result = if ok_q != 0
+            && !lp_buf.is_null()
+            && (u_len as usize) >= std::mem::size_of::<VsFixedFileInfo>()
+        {
+            let info = &*(lp_buf as *const VsFixedFileInfo);
+            if info.dw_signature == VS_FFI_SIGNATURE {
+                let maj = (info.dw_file_version_ms >> 16) & 0xFFFF;
+                let min = info.dw_file_version_ms & 0xFFFF;
+                let bld = (info.dw_file_version_ls >> 16) & 0xFFFF;
+                let rev = info.dw_file_version_ls & 0xFFFF;
+                if maj == 0 && min == 0 && bld == 0 && rev == 0 {
+                    None
+                } else if rev == 0 {
+                    Some(format!("{maj}.{min}.{bld}"))
+                } else {
+                    Some(format!("{maj}.{min}.{bld}.{rev}"))
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        FreeLibrary(ver_dll);
+        result
+    }
+}
+
+#[cfg(not(windows))]
+pub(super) fn read_pe_file_version(_path: &Path) -> Option<String> {
+    None
+}
+
 pub(super) fn get_local_pack_version_token(
     pack_meta: &Value,
     local_file_name: &str,

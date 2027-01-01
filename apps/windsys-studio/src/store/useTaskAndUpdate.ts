@@ -706,6 +706,8 @@ export function useTaskAndUpdateState(deps: UseTaskAndUpdateDeps) {
 
   const markItemReplaced = React.useCallback((kind: 'pack' | 'toolbox', id: string, fileName?: string) => {
     const key = `${kind}:${id}`;
+    const verLabel = fileName || '手动替换';
+    const skipReason = `已手动替换（${verLabel}），跳过自动更新检查；如需恢复在线更新请点击「重新拉取」`;
     setUpdateStatusMap((prev) => {
       const cur = prev[key];
       return {
@@ -714,14 +716,16 @@ export function useTaskAndUpdateState(deps: UseTaskAndUpdateDeps) {
           id,
           name: cur?.name,
           kind,
-          category: 'up_to_date',
+          category: 'skipped',
           updatable: cur?.updatable ?? true,
           hasUpdate: false,
-          status: 'up_to_date',
-          reason: '',
-          localVersion: fileName || '手动替换',
+          status: 'local_only',
+          reason: skipReason,
+          localVersion: verLabel,
           remoteVersion: cur?.remoteVersion || '',
           localFile: kind === 'pack' ? fileName : cur?.localFile,
+          localAvailable: true,
+          localSource: kind === 'pack' ? 'pack' : 'cache',
           error: '',
           manualDownloadUrl: cur?.manualDownloadUrl,
         },
@@ -736,11 +740,13 @@ export function useTaskAndUpdateState(deps: UseTaskAndUpdateDeps) {
           ? {
               ...it,
               hasUpdate: false,
-              category: 'up_to_date',
-              status: 'up_to_date',
-              localVersion: fileName || '手动替换',
+              category: 'skipped',
+              status: 'local_only',
+              localVersion: verLabel,
+              localAvailable: true,
+              localSource: kind === 'pack' ? 'pack' : 'cache',
               error: '',
-              reason: '',
+              reason: skipReason,
             }
           : it
       ),

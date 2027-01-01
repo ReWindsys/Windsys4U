@@ -614,7 +614,22 @@ export function SoftwareStep() {
 
   const renderPackBadge = (pk: PackItem, hit?: { name: string; sizeMb: number }) => {
     const st = getPackStatus(pk.id);
-    if (st?.status === 'update_failed') return <Badge variant="danger">更新失败</Badge>;
+    if (st?.status === 'update_failed' || st?.status === 'check_failed') {
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          {hit ? (
+            <Badge variant="success" title={`本地文件可用：${hit.name}`}>
+              本地可用
+            </Badge>
+          ) : (
+            <Badge variant="warning">本地缺失</Badge>
+          )}
+          <Badge variant="danger" title={st.error || st.reason || ''}>
+            {st.status === 'update_failed' ? '更新失败' : '检测失败'}
+          </Badge>
+        </span>
+      );
+    }
     if (!hit && requiredPackIdSet.has(pk.id.toLowerCase())) {
       return (
         <Badge variant="warning" className="whitespace-nowrap">
@@ -623,8 +638,13 @@ export function SoftwareStep() {
       );
     }
     if (st?.hasUpdate) return <Badge variant="warning">有可用更新</Badge>;
-    if (st?.status === 'check_failed') return <Badge variant="danger">检测失败</Badge>;
-    if (st?.category === 'skipped' && hit) return <Badge variant="neutral">已跳过</Badge>;
+    if (st?.category === 'skipped' && hit) {
+      return (
+        <Badge variant="neutral" title={st.reason || ''}>
+          {st.reason?.includes('手动替换') ? '已手动替换' : '已跳过'}
+        </Badge>
+      );
+    }
     if (st?.status === 'up_to_date' && hit) return <Badge variant="success">已是最新</Badge>;
     if (hit) return <Badge variant="success" title={hit.name}>已就绪</Badge>;
     return <Badge variant="warning">未打包</Badge>;
@@ -633,8 +653,24 @@ export function SoftwareStep() {
   const renderToolBadge = (t: ToolboxItem) => {
     const st = getToolStatus(t.id);
     const av = getToolAvail(t);
+    const localOk = Boolean(av?.available || st?.localAvailable);
     const locked = Boolean(av && !av.available && av.requiresWindsysToolsPlus);
-    if (st?.status === 'update_failed') return <Badge variant="danger">更新失败</Badge>;
+    if (st?.status === 'update_failed' || st?.status === 'check_failed') {
+      return (
+        <span className="inline-flex shrink-0 items-center gap-1">
+          {localOk ? (
+            <Badge variant="success" title="本地已有可用缓存或文件，构建不受影响">
+              本地可用
+            </Badge>
+          ) : (
+            <Badge variant="warning">本地缺失</Badge>
+          )}
+          <Badge variant="danger" title={st.error || st.reason || ''}>
+            {st.status === 'update_failed' ? '更新失败' : '检测失败'}
+          </Badge>
+        </span>
+      );
+    }
     if (locked) {
       return (
         <Badge variant="warning" className="whitespace-nowrap">
@@ -643,7 +679,13 @@ export function SoftwareStep() {
       );
     }
     if (st?.hasUpdate) return <Badge variant="warning">有可用更新</Badge>;
-    if (st?.status === 'check_failed') return <Badge variant="danger">检测失败</Badge>;
+    if (st?.category === 'skipped' && st.reason?.includes('手动替换')) {
+      return (
+        <Badge variant="neutral" title={st.reason}>
+          已手动替换
+        </Badge>
+      );
+    }
     if (st?.category === 'cannot_update') return <Badge variant="warning">无法自动更新</Badge>;
     if (st?.status === 'up_to_date') return <Badge variant="success">已是最新</Badge>;
     if (av && !av.available && av.onlineUpdatable) {

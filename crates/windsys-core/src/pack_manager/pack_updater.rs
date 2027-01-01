@@ -857,7 +857,12 @@ pub fn replace_core_pack_from_file(
             dest_name.to_string()
         };
 
-        let initial_tag = extract_version_from_file_name(pack_id, &leaf);
+        let mut initial_tag = extract_version_from_file_name(pack_id, &leaf);
+        if initial_tag.is_empty() {
+            if let Some(pe_ver) = read_pe_file_version(&meta_payload.join(&main_file)) {
+                initial_tag = pe_ver;
+            }
+        }
         let built = stage_and_build_core_pack(
             &stage_dir,
             &meta_payload,
@@ -1047,13 +1052,29 @@ pub fn replace_toolbox_tool_from_file(
             }
         }
 
+        let mut ver_tag = extract_version_from_file_name(tool_id, &leaf);
+        if ver_tag.is_empty() {
+            if let Some(te) = tool
+                .get("targetExe")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if let Ok(safe_te) = crate::encoding::sanitize_safe_rel_path(te) {
+                    ver_tag = read_pe_file_version(&tool_dest.join(safe_te)).unwrap_or_default();
+                }
+            }
+            if ver_tag.is_empty() {
+                ver_tag = read_pe_file_version(source_path).unwrap_or_default();
+            }
+        }
         set_toolbox_version_entry(
             repo_root,
             id,
             json!({
                 "source": "manual",
                 "fileName": leaf,
-                "tag": extract_version_from_file_name(tool_id, &leaf),
+                "tag": ver_tag,
                 "updatedAt": Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string()
             }),
         )?;

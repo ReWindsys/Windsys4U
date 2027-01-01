@@ -197,6 +197,8 @@ where
                     .unwrap_or("")
                     .to_string();
                 let hit = find_latest_matching_pack(&packs_dir, pattern);
+                let pack_local_avail = hit.is_some();
+                let pack_local_source = if pack_local_avail { "pack" } else { "missing" }.to_string();
                 let ver_entry = versions_state.get(&id);
                 let local_name = hit.as_ref().map(|(n, _)| n.clone()).unwrap_or_default();
                 let local_ver = get_local_pack_version_token(&meta, &local_name, ver_entry);
@@ -209,11 +211,13 @@ where
                         category: "skipped".into(),
                         updatable: false,
                         has_update: false,
-                        status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                        status: if pack_local_avail { "local_only" } else { "missing" }.into(),
                         reason: "由工具箱子项动态打包生成，请在「WindsysTool 工具箱」页签检查".into(),
                         local_version: local_ver,
                         remote_version: String::new(),
                         local_file: local_name,
+                        local_available: pack_local_avail,
+                        local_source: pack_local_source,
                         error: String::new(),
                         manual_download_url: manual_url,
                     });
@@ -229,11 +233,13 @@ where
                                 category: "skipped".into(),
                                 updatable: false,
                                 has_update: false,
-                                status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                                status: if pack_local_avail { "local_only" } else { "missing" }.into(),
                                 reason: "当前方案未勾选启用，跳过在线检查".into(),
                                 local_version: local_ver,
                                 remote_version: String::new(),
                                 local_file: local_name,
+                                local_available: pack_local_avail,
+                                local_source: pack_local_source,
                                 error: String::new(),
                                 manual_download_url: manual_url,
                             });
@@ -242,7 +248,7 @@ where
                 }
 
                 if matches!(src_type, "esd_legacy" | "esd_legacy_modernized") {
-                    if hit.is_none() && pack_item_requires_windsys_tools_plus(&meta) {
+                    if !pack_local_avail && pack_item_requires_windsys_tools_plus(&meta) {
                         let dl_url = if manual_url.is_empty() {
                             WINDSYS_TOOLS_PLUS_RELEASES_URL.to_string()
                         } else {
@@ -260,6 +266,8 @@ where
                             local_version: local_ver,
                             remote_version: String::new(),
                             local_file: local_name,
+                            local_available: false,
+                            local_source: "missing".into(),
                             error: String::new(),
                             manual_download_url: dl_url,
                         });
@@ -275,11 +283,46 @@ where
                         category: "skipped".into(),
                         updatable: false,
                         has_update: false,
-                        status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                        status: if pack_local_avail { "local_only" } else { "missing" }.into(),
                         reason: reason.into(),
                         local_version: local_ver,
                         remote_version: String::new(),
                         local_file: local_name,
+                        local_available: pack_local_avail,
+                        local_source: pack_local_source,
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    });
+                }
+
+                // Honor manual replacements: skip online overwrite checks while keeping single-item re-fetch available
+                if pack_local_avail
+                    && ver_entry.and_then(|e| e.get("source").and_then(Value::as_str))
+                        == Some("manual")
+                {
+                    let display_ver = if !local_ver.is_empty() {
+                        local_ver.as_str()
+                    } else if !local_name.is_empty() {
+                        local_name.as_str()
+                    } else {
+                        "手动版"
+                    };
+                    return Some(SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "pack".into(),
+                        category: "skipped".into(),
+                        updatable: true,
+                        has_update: false,
+                        status: "local_only".into(),
+                        reason: format!(
+                            "已手动替换（{display_ver}），跳过自动更新检查；如需恢复在线更新请点击「重新拉取」"
+                        ),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: local_name,
+                        local_available: true,
+                        local_source: "pack".into(),
                         error: String::new(),
                         manual_download_url: manual_url,
                     });
@@ -390,11 +433,13 @@ where
                             category: "skipped".into(),
                             updatable: false,
                             has_update: false,
-                            status: if hit.is_some() { "local_only" } else { "missing" }.into(),
+                            status: if pack_local_avail { "local_only" } else { "missing" }.into(),
                             reason: "无在线检查规则".into(),
                             local_version: local_ver,
                             remote_version: String::new(),
                             local_file: local_name,
+                            local_available: pack_local_avail,
+                            local_source: pack_local_source,
                             error: String::new(),
                             manual_download_url: manual_url,
                         });
@@ -413,7 +458,7 @@ where
                         category: if has_upd { "update_available" } else { "up_to_date" }.into(),
                         updatable: true,
                         has_update: has_upd,
-                        status: if hit.is_none() {
+                        status: if !pack_local_avail {
                             "missing"
                         } else if has_upd {
                             "update_available"
@@ -425,6 +470,8 @@ where
                         local_version: lv,
                         remote_version: remote_ver,
                         local_file: local_name,
+                        local_available: pack_local_avail,
+                        local_source: pack_local_source,
                         error: String::new(),
                         manual_download_url: manual_url,
                     },
@@ -440,6 +487,8 @@ where
                         local_version: local_ver,
                         remote_version: String::new(),
                         local_file: local_name,
+                        local_available: pack_local_avail,
+                        local_source: pack_local_source,
                         error: err_msg,
                         manual_download_url: manual_url,
                     },
@@ -527,6 +576,35 @@ where
                     && fs::read_dir(&cache_dir)
                         .map(|mut rd| rd.next().is_some())
                         .unwrap_or(false);
+                let tb_resolved_src = resolve_toolbox_item_source(&tool, &repo_root_owned);
+                let tb_local_avail = has_cache || tb_resolved_src.is_some();
+                let tb_local_source = match src_type {
+                    "built_in_script" => {
+                        if tb_resolved_src.is_some() { "builtin" } else { "missing" }
+                    }
+                    "user_imported" => {
+                        if tb_resolved_src.is_some() { "custom" } else { "missing" }
+                    }
+                    "local_runtime" => {
+                        if has_cache {
+                            "cache"
+                        } else if tb_resolved_src.is_some() {
+                            "runtime"
+                        } else {
+                            "missing"
+                        }
+                    }
+                    _ => {
+                        if has_cache {
+                            "cache"
+                        } else if tb_resolved_src.is_some() {
+                            "legacy"
+                        } else {
+                            "missing"
+                        }
+                    }
+                }
+                .to_string();
                 let ver_entry = versions_state.get(&id);
                 let local_ver = ver_entry
                     .and_then(|e| e.get("tag").and_then(Value::as_str))
@@ -557,6 +635,8 @@ where
                         local_version: local_ver,
                         remote_version: String::new(),
                         local_file: String::new(),
+                        local_available: tb_local_avail,
+                        local_source: tb_local_source,
                         error: String::new(),
                         manual_download_url: manual_url,
                     });
@@ -567,7 +647,7 @@ where
                 ) {
                     if src_type == "esd_legacy"
                         && toolbox_item_requires_windsys_tools_plus(&tool)
-                        && resolve_toolbox_item_source(&tool, &repo_root_owned).is_none()
+                        && tb_resolved_src.is_none()
                     {
                         let dl_url = if manual_url.is_empty() {
                             WINDSYS_TOOLS_PLUS_RELEASES_URL.to_string()
@@ -586,6 +666,8 @@ where
                             local_version: local_ver,
                             remote_version: String::new(),
                             local_file: String::new(),
+                            local_available: false,
+                            local_source: "missing".into(),
                             error: String::new(),
                             manual_download_url: dl_url,
                         });
@@ -610,13 +692,56 @@ where
                         local_version: local_ver,
                         remote_version: String::new(),
                         local_file: String::new(),
+                        local_available: tb_local_avail,
+                        local_source: tb_local_source,
                         error: String::new(),
                         manual_download_url: manual_url,
                     });
                 }
-                if tool.get("scrapeOnly").and_then(Value::as_bool).unwrap_or(false) {
+                let scrape_only = tool.get("scrapeOnly").and_then(Value::as_bool).unwrap_or(false);
+                // Honor manual replacements: skip online overwrite checks while preserving re-fetch
+                if has_cache
+                    && ver_entry.and_then(|e| e.get("source").and_then(Value::as_str))
+                        == Some("manual")
+                {
+                    let ver_file = ver_entry
+                        .and_then(|e| e.get("fileName").and_then(Value::as_str))
+                        .unwrap_or("");
+                    let display_ver = if !local_ver.is_empty() {
+                        local_ver.as_str()
+                    } else if !ver_file.is_empty() {
+                        ver_file
+                    } else {
+                        "手动版"
+                    };
+                    return Some(SoftwareUpdateItem {
+                        id,
+                        name,
+                        kind: "toolbox".into(),
+                        category: "skipped".into(),
+                        updatable: !scrape_only,
+                        has_update: false,
+                        status: "local_only".into(),
+                        reason: format!(
+                            "已手动替换（{display_ver}），跳过自动更新检查；{}",
+                            if scrape_only {
+                                "如需更换请继续手动替换"
+                            } else {
+                                "如需恢复在线更新请点击「重新拉取」"
+                            }
+                        ),
+                        local_version: local_ver,
+                        remote_version: String::new(),
+                        local_file: ver_file.to_string(),
+                        local_available: true,
+                        local_source: "cache".into(),
+                        error: String::new(),
+                        manual_download_url: manual_url,
+                    });
+                }
+                if scrape_only {
                     if toolbox_item_requires_windsys_tools_plus(&tool)
-                        && resolve_toolbox_item_source(&tool, &repo_root_owned).is_none()
+                        && tb_resolved_src.is_none()
                     {
                         let dl_url = if manual_url.is_empty() {
                             WINDSYS_TOOLS_PLUS_RELEASES_URL.to_string()
@@ -635,6 +760,8 @@ where
                             local_version: local_ver,
                             remote_version: String::new(),
                             local_file: String::new(),
+                            local_available: false,
+                            local_source: "missing".into(),
                             error: String::new(),
                             manual_download_url: dl_url,
                         });
@@ -651,6 +778,8 @@ where
                         local_version: local_ver,
                         remote_version: String::new(),
                         local_file: String::new(),
+                        local_available: tb_local_avail,
+                        local_source: tb_local_source,
                         error: String::new(),
                         manual_download_url: manual_url,
                     });
@@ -792,6 +921,8 @@ where
                         local_version: local_ver,
                         remote_version: remote_ver,
                         local_file: String::new(),
+                        local_available: tb_local_avail,
+                        local_source: tb_local_source,
                         error: String::new(),
                         manual_download_url: manual_url,
                     },
@@ -807,6 +938,8 @@ where
                         local_version: local_ver,
                         remote_version: String::new(),
                         local_file: String::new(),
+                        local_available: tb_local_avail,
+                        local_source: tb_local_source,
                         error: err_msg,
                         manual_download_url: manual_url,
                     },
@@ -980,6 +1113,93 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(true));
         let res = check_updates_async(&root, "All", &[], None, None, false, cancel, |_, _| {}).await;
         assert_eq!(res.unwrap_err(), CANCELLED_ERR_MSG);
+    }
+
+    #[tokio::test]
+    async fn check_updates_skips_manual_replacements_without_network() {
+        let root = std::env::temp_dir().join(format!("ws_chk_manual_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let cat = root.join("catalog");
+        let packs = root.join(r"assets\packs");
+        let tb_cache = root.join(r"assets\toolbox-cache");
+        fs::create_dir_all(&cat).unwrap();
+        fs::create_dir_all(&packs).unwrap();
+        fs::create_dir_all(tb_cache.join("gh_tool")).unwrap();
+        fs::create_dir_all(tb_cache.join("scrape_tool")).unwrap();
+        fs::create_dir_all(tb_cache.join("direct_tool")).unwrap();
+
+        fs::write(packs.join("Chrome_Standalone_X64_Pack.7z"), b"fake").unwrap();
+        fs::write(packs.join("7Zip_X64_Pack.7z"), b"fake").unwrap();
+        fs::write(packs.join("Scrape_X64_Pack.7z"), b"fake").unwrap();
+        fs::write(
+            packs.join(".versions.json"),
+            serde_json::to_string(&json!({
+                "chrome": { "source": "manual", "tag": "159.0.8154.113", "fileName": "Chrome_Standalone_X64_Pack.7z" },
+                "7zip": { "source": "manual", "tag": "", "fileName": "7Zip_X64_Pack.7z" },
+                "scrape_pack": { "source": "manual", "tag": "1.2.3", "fileName": "Scrape_X64_Pack.7z" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(tb_cache.join(r"gh_tool\tool.exe"), b"MZ").unwrap();
+        fs::write(tb_cache.join(r"scrape_tool\tool.exe"), b"MZ").unwrap();
+        fs::write(tb_cache.join(r"direct_tool\tool.exe"), b"MZ").unwrap();
+        fs::write(
+            tb_cache.join(".versions.json"),
+            serde_json::to_string(&json!({
+                "gh_tool": { "source": "manual", "tag": "2.0", "fileName": "gh_tool.exe" },
+                "scrape_tool": { "source": "manual", "tag": "", "fileName": "my_custom_dir" },
+                "direct_tool": { "source": "manual", "tag": "3.1", "fileName": "direct_tool.zip" }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        fs::write(
+            cat.join("packs-catalog.yaml"),
+            "packs:\n\
+- id: chrome\n  name: Chrome\n  sourceType: direct_url\n  downloadUrl: https://invalid.local/chrome.exe\n  packFilePattern: Chrome*_X64_Pack.7z\n  defaultPackFile: Chrome_Standalone_X64_Pack.7z\n\
+- id: 7zip\n  name: 7-Zip\n  sourceType: github_release\n  repo: invalid/repo\n  assetRegex: .*\n  packFilePattern: 7Zip*_X64_Pack.7z\n  defaultPackFile: 7Zip_X64_Pack.7z\n\
+- id: scrape_pack\n  name: ScrapePack\n  sourceType: page_scrape\n  pageUrl: https://invalid.local/\n  linkRegex: href=\"([^\"]+)\"\n  packFilePattern: Scrape*_X64_Pack.7z\n  defaultPackFile: Scrape_X64_Pack.7z\n",
+        )
+        .unwrap();
+        fs::write(
+            cat.join("toolbox-catalog.yaml"),
+            "tools:\n\
+- id: gh_tool\n  name: GhTool\n  enabled: true\n  sourceType: github_release\n  repo: invalid/repo\n  assetRegex: .*\n\
+- id: scrape_tool\n  name: ScrapeTool\n  enabled: true\n  sourceType: page_scrape\n  pageUrl: https://invalid.local/\n  linkRegex: href=\"([^\"]+)\"\n\
+- id: direct_tool\n  name: DirectTool\n  enabled: true\n  sourceType: direct_url\n  downloadUrl: https://invalid.local/d.zip\n",
+        )
+        .unwrap();
+
+        let res = check_updates_async(
+            &root,
+            "All",
+            &[],
+            Some(&["chrome".into(), "7zip".into(), "scrape_pack".into()]),
+            None,
+            false,
+            Arc::new(AtomicBool::new(false)),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        let items = res["items"].as_array().unwrap();
+        assert_eq!(items.len(), 6);
+        for it in items {
+            assert_eq!(it["category"], "skipped", "id={:?}", it["id"]);
+            assert_eq!(it["hasUpdate"], false, "id={:?}", it["id"]);
+            assert_eq!(it["updatable"], true, "id={:?}", it["id"]);
+            assert_eq!(it["localAvailable"], true, "id={:?}", it["id"]);
+            assert!(
+                it["reason"].as_str().unwrap_or("").contains("已手动替换"),
+                "id={:?} reason={:?}",
+                it["id"],
+                it["reason"]
+            );
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 
 }

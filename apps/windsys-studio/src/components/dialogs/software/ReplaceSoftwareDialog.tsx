@@ -54,11 +54,28 @@ export function ReplaceSoftwareDialog() {
       setSourcePath(filePath);
       setError('');
       setNote('');
-      if (!target || target.kind !== 'pack' || !packMeta) return;
+      if (!target) return;
 
       const lower = filePath.toLowerCase();
-      if (lower.endsWith('.7z')) {
-        setNote('检测到 .7z 归档：将验证是否包含 @@Pack@@\\Config.ini 并直接替换。');
+      if (target.kind === 'toolbox') {
+        try {
+          const info = await studioApi.inspectImportFile(filePath);
+          if (info.IsDirectory) {
+            setNote('已选择便携目录：替换后请点击工具箱顶栏「本地重打包」生成新工具箱包。');
+          } else if (lower.endsWith('.zip') || lower.endsWith('.7z')) {
+            setNote('检测到压缩归档：将自动解压至本地工具缓存，替换后请点击「本地重打包」。');
+          } else {
+            setNote(info.SignatureNote || '已选择工具文件：替换后请点击工具箱顶栏「本地重打包」。');
+          }
+        } catch {
+          setNote('已选择本地路径：替换后请点击工具箱顶栏「本地重打包」。');
+        }
+        return;
+      }
+
+      if (!packMeta) return;
+      if (lower.endsWith('.7z') || lower.endsWith('.pack')) {
+        setNote('检测到 .7z / .pack 归档：将验证是否包含 @@Pack@@\\Config.ini 并直接替换。');
         setSilentArgs('');
         return;
       }
@@ -228,6 +245,11 @@ export function ReplaceSoftwareDialog() {
                   isPack
                     ? '选择新的安装文件（支持 .exe / .msi / .zip / 已封装 WTDR .7z）'
                     : '选择新的工具文件或文件夹（支持 .exe / .msi / .bat / .cmd / .zip / .7z / 文件夹）'
+                }
+                description={
+                  isPack
+                    ? '提示：也可直接从资源管理器拖入安装包到此窗口，不会跳转至导入向导。'
+                    : '提示：也可直接从资源管理器拖入工具文件或便携目录到此窗口，不会跳转至导入向导。'
                 }
               >
                 <PathInput

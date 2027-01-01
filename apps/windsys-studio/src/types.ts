@@ -154,6 +154,8 @@ export interface SoftwareUpdateItem {
   localVersion?: string;
   remoteVersion?: string;
   localFile?: string;
+  localAvailable?: boolean;
+  localSource?: string;
   error?: string;
   manualDownloadUrl?: string;
 }
@@ -175,6 +177,7 @@ export interface ReplaceTarget {
   id: string;
   initialPath?: string;
   errorHint?: string;
+  dropNonce?: number;
 }
 
 export interface VolumeItem {

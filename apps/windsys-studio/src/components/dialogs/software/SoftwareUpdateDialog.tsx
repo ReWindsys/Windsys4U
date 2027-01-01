@@ -400,10 +400,23 @@ export function SoftwareUpdateDialog() {
                   return (
                     <div key={key} className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5 text-[12px]">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-danger" />
                           <span className="truncate font-medium text-fg">{it.name || it.id}</span>
-                          <Badge variant="danger">{key in uc.failedMap ? '更新失败' : '无法自动更新'}</Badge>
+                          <Badge variant="danger">
+                            {key in uc.failedMap
+                              ? '更新失败'
+                              : it.status === 'check_failed'
+                              ? '检测失败'
+                              : '无法自动更新'}
+                          </Badge>
+                          {it.localAvailable !== undefined && (
+                            <Badge variant={it.localAvailable ? 'success' : 'warning'}>
+                              {it.localAvailable
+                                ? `本地已有旧版${it.localVersion ? ` (${it.localVersion})` : ''}`
+                                : '本地无文件'}
+                            </Badge>
+                          )}
                         </div>
                         <div className="mt-0.5 break-words text-[11px] text-fg-muted">{errText}</div>
                       </div>
@@ -445,7 +458,7 @@ export function SoftwareUpdateDialog() {
           {/* Group 5: Skipped */}
           {skippedItems.length > 0 && (
             <CollapsibleGroup
-              title="跳过检查更新（本地内置 / 未启用 / 脚本）"
+              title="跳过检查更新（手动替换 / 本地内置 / 未启用 / 脚本）"
               count={skippedItems.length}
               defaultOpen={false}
               className="rounded-[7px] border border-border overflow-clip"
@@ -456,19 +469,34 @@ export function SoftwareUpdateDialog() {
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         <span className="truncate font-medium text-fg">{it.name || it.id}</span>
-                        <Badge variant="neutral">已跳过</Badge>
+                        <Badge variant="neutral">
+                          {it.reason?.includes('手动替换') ? '已手动替换' : '已跳过'}
+                        </Badge>
                       </div>
                       <div className="truncate text-[11px] text-fg-muted">{it.reason || '无在线更新源'}</div>
                     </div>
-                    {canReplaceItem(it) && (
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => s.setReplaceTarget({ kind: it.kind, id: it.id })}
-                      >
-                        手动替换
-                      </Button>
-                    )}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {it.updatable && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={isBusy}
+                          onClick={() => s.runUpdateInCenter(it.kind, [it.id])}
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          恢复在线版
+                        </Button>
+                      )}
+                      {canReplaceItem(it) && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => s.setReplaceTarget({ kind: it.kind, id: it.id })}
+                        >
+                          手动替换
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>

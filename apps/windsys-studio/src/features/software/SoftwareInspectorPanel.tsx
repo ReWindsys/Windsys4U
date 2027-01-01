@@ -154,6 +154,20 @@ export function SoftwareInspectorPanel({
                 </AlertBanner>
               )}
 
+              {st?.status === 'check_failed' && (
+                <AlertBanner
+                  tone={hit ? 'warning' : 'danger'}
+                  title={hit ? '在线检测失败（本地旧包仍可用）' : '在线检测失败（本地无文件）'}
+                >
+                  <div className="break-words text-[11.5px]">{st.error || st.reason}</div>
+                  <div className="mt-1 text-[11px] opacity-90">
+                    {hit
+                      ? `离线构建可正常使用当前本地包：${hit.name}。`
+                      : '当前本地尚无可用安装包，请检查网络/代理或手动替换。'}
+                  </div>
+                </AlertBanner>
+              )}
+
               {st?.status === 'update_failed' && (
                 <AlertBanner
                   tone="danger"
@@ -507,6 +521,24 @@ export function SoftwareInspectorPanel({
                 return (
                   <AlertBanner tone="info" title="尚未下载缓存">
                     本地暂无缓存文件，可勾选后点击「在线更新此项」自动拉取最新便携版。
+                  </AlertBanner>
+                );
+              })()}
+
+              {st?.status === 'check_failed' && (() => {
+                const av = getToolAvail(selectedTool);
+                const localOk = Boolean(av?.available || st.localAvailable);
+                return (
+                  <AlertBanner
+                    tone={localOk ? 'warning' : 'danger'}
+                    title={localOk ? '在线检测失败（本地已有可用文件）' : '在线检测失败（本地无缓存）'}
+                  >
+                    <div className="break-words text-[11.5px]">{st.error || st.reason}</div>
+                    <div className="mt-1 text-[11px] opacity-90">
+                      {localOk
+                        ? '本地已有可用工具文件或缓存，重打包与构建不受本次检测失败影响。'
+                        : '当前本地尚无该工具文件，请检查网络/代理或手动替换。'}
+                    </div>
                   </AlertBanner>
                 );
               })()}

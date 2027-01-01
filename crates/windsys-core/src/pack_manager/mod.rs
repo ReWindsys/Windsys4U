@@ -29,6 +29,10 @@ pub struct SoftwareUpdateItem {
     pub local_version: String,
     pub remote_version: String,
     pub local_file: String,
+    #[serde(default)]
+    pub local_available: bool,
+    #[serde(default)]
+    pub local_source: String,
     pub error: String,
     pub manual_download_url: String,
 }
