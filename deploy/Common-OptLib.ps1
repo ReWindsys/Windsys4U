@@ -101,7 +101,10 @@ function Get-EeaMode {
 }
 
 function Invoke-RevertTempEeaDeviceRegion {
-    param([scriptblock]$LogWriter = $null)
+    param(
+        [int]$ExpectedTempGeoId = 68,
+        [scriptblock]$LogWriter = $null
+    )
     $path = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Control Panel\DeviceRegion'
     $name = 'DeviceRegion'
     $prevVal = '<ABSENT>'
@@ -116,6 +119,11 @@ function Invoke-RevertTempEeaDeviceRegion {
             return $true
         }
         $prevVal = [string]$existing.$name
+        $curInt = 0
+        if ([int]::TryParse($prevVal.Trim(), [ref]$curInt) -and $curInt -ne $ExpectedTempGeoId) {
+            Write-CommonOptLog -Message "INFO: DeviceRegion is already $prevVal (not temporary EEA $ExpectedTempGeoId); leaving untouched." -LogWriter $LogWriter
+            return $true
+        }
         Remove-ItemProperty -LiteralPath $path -Name $name -Force -ErrorAction Stop
         $after = Get-ItemProperty -LiteralPath $path -Name $name -ErrorAction SilentlyContinue
         if ($null -eq $after -or $null -eq $after.PSObject.Properties[$name]) {
@@ -336,6 +344,40 @@ function Invoke-SmartPowerPlan {
     }
 }
 
+function Get-EdgeWebView2Status {
+    $wvBaseDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'
+    $wvBins = @()
+    if (Test-Path -LiteralPath $wvBaseDir) {
+        $wvBins = @(Get-ChildItem -Path $wvBaseDir -Recurse -Filter 'msedgewebview2.exe' -ErrorAction SilentlyContinue |
+            Sort-Object LastWriteTime -Descending)
+    }
+    $wvVer = ''
+    foreach ($regPath in @(
+        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+        'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
+        'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+    )) {
+        try {
+            $wvReg = Get-ItemProperty -LiteralPath $regPath -Name 'pv' -ErrorAction SilentlyContinue
+            if ($null -ne $wvReg -and $null -ne $wvReg.PSObject.Properties['pv']) {
+                $cand = ([string]$wvReg.pv).Trim()
+                if (-not [string]::IsNullOrWhiteSpace($cand) -and $cand -ne '0.0.0.0') {
+                    $wvVer = $cand
+                    break
+                }
+            }
+        } catch { }
+    }
+    $wvPresent = ($wvBins.Count -gt 0) -or (-not [string]::IsNullOrWhiteSpace($wvVer))
+    $wvPath = if ($wvBins.Count -gt 0) { $wvBins[0].FullName } else { $wvBaseDir }
+    return @{
+        Present = $wvPresent
+        Version = $wvVer
+        Path    = $wvPath
+        BaseDir = $wvBaseDir
+    }
+}
+
 function Invoke-EeaEdgeUninstall {
     param(
         [string]$ContextLabel = 'SYSTEM-level',
@@ -343,6 +385,7 @@ function Invoke-EeaEdgeUninstall {
     )
     $edgeAppDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application'
     if (Test-Path -LiteralPath $edgeAppDir) {
+        $wvBefore = Get-EdgeWebView2Status
         Stop-Process -Name 'msedge' -Force -ErrorAction SilentlyContinue
         $setupCandidates = @(Get-ChildItem -Path $edgeAppDir -Recurse -Filter 'setup.exe' -ErrorAction SilentlyContinue |
             Where-Object { $_.Directory.Name -eq 'Installer' -and $_.FullName -notmatch 'EdgeWebView' } |
@@ -359,25 +402,13 @@ function Invoke-EeaEdgeUninstall {
             }
 
             # Mandatory post-uninstall EdgeWebView2 runtime integrity check (deploy/AGENTS.md rule 4)
-            $wvBaseDir = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\EdgeWebView\Application'
-            $wvBins = @()
-            if (Test-Path -LiteralPath $wvBaseDir) {
-                $wvBins = @(Get-ChildItem -Path $wvBaseDir -Recurse -Filter 'msedgewebview2.exe' -ErrorAction SilentlyContinue |
-                    Sort-Object LastWriteTime -Descending)
-            }
-            $wvVer = ''
-            try {
-                $wvReg = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -Name 'pv' -ErrorAction SilentlyContinue
-                if ($null -ne $wvReg -and $null -ne $wvReg.PSObject.Properties['pv']) {
-                    $wvVer = [string]$wvReg.pv
-                }
-            } catch { }
-            $wvPresent = ($wvBins.Count -gt 0) -or (-not [string]::IsNullOrWhiteSpace($wvVer))
-            if ($wvPresent) {
-                $wvPath = if ($wvBins.Count -gt 0) { $wvBins[0].FullName } else { $wvBaseDir }
-                Write-CommonOptLog -Message "EdgeWebView2 integrity verified: present=True version=$wvVer path=$wvPath" -LogWriter $LogWriter
+            $wvAfter = Get-EdgeWebView2Status
+            if ($wvAfter.Present) {
+                Write-CommonOptLog -Message "EdgeWebView2 integrity verified: present=True version=$($wvAfter.Version) path=$($wvAfter.Path)" -LogWriter $LogWriter
+            } elseif ($wvBefore.Present) {
+                Write-CommonOptLog -Message "WARN: EdgeWebView2 integrity check failed after Edge uninstall (dir=$($wvAfter.BaseDir), regVersion=$($wvAfter.Version))" -LogWriter $LogWriter
             } else {
-                Write-CommonOptLog -Message "WARN: EdgeWebView2 integrity check failed after Edge uninstall (dir=$wvBaseDir, regVersion=$wvVer)" -LogWriter $LogWriter
+                Write-CommonOptLog -Message "INFO: EdgeWebView2 was not preinstalled on this OS image before Edge uninstall; skipping integrity warning (dir=$($wvAfter.BaseDir))." -LogWriter $LogWriter
             }
         } else {
             Write-CommonOptLog -Message 'INFO: Edge installer setup.exe not found; skipped.' -LogWriter $LogWriter
