@@ -4,7 +4,7 @@
 
 # Windsys For You
 
-**向 [Windsys Project](https://windsys.org/) 与原作者 Whatk 致敬 —— 延续「也许是最适合年轻人使用的第三方社区系统」理念的开源 Windows 11 离线定制工作流。**
+**向 [Windsys Project](https://windsys.org/) 与原作者 Whatk 致敬 —— 延续「也许是最适合年轻人使用的第三方社区系统」理念的开源 Windows 10 / 11 离线定制工作流。**
 
 <p>
   <a href="#-致敬-windsys-project-与原作者-whatk">致敬初心</a> ·
@@ -18,7 +18,7 @@
 </p>
 
 <p>
-  <img alt="Platform" src="https://img.shields.io/badge/Windows_11-24H2_~_26H2+-0078D4?style=flat-square&logo=windows11&logoColor=white" />
+  <img alt="Platform" src="https://img.shields.io/badge/Windows_10_%2F_11-19045_~_26H2+-0078D4?style=flat-square&logo=windows11&logoColor=white" />
   <img alt="Rust Core" src="https://img.shields.io/badge/Core-Rust-CE422B?style=flat-square&logo=rust&logoColor=white" />
   <img alt="Desktop UI" src="https://img.shields.io/badge/Studio-Tauri_v2_%2B_React_19-24C8D8?style=flat-square&logo=tauri&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/License-MIT-3B82F6?style=flat-square" />
@@ -30,7 +30,7 @@
 
 ---
 
-> 你只需从 [UUP dump](https://uupdump.net/) 下载原版 Windows 11 镜像，交给 **Windsys For You**（图形端 **Windsys Studio** 或命令行 **windsys-cli**），即可透明、可复现、离线地构建出只属于你自己的定制系统镜像。
+> 你只需从 [UUP dump](https://uupdump.net/) 下载原版 Windows 10 / 11 镜像，交给 **Windsys For You**（图形端 **Windsys Studio** 或命令行 **windsys-cli**），即可透明、可复现、离线地构建出只属于你自己的定制系统镜像。
 
 ---
 
@@ -102,14 +102,15 @@
 - 🛡️ **DISM 卸载提交加固与离线 Hive 显式校验**
   工作与挂载目录自动关闭内容索引属性，离线注册表 `OfflineHiveGuard` 显式重试卸载并校验键消失；遇杀毒或索引占用触发 DISM `0xC1420117` 时自动重试、清理残留挂载并用 `wimlib verify` 或 `DISM /Get-WimInfo` 复核提交完整性。
 - 🎨 **开源透明组件替代闭源遗产**
-  - [`apps/wshub/`](apps/wshub/)：基于 **Tauri v2**（部署期纯原生 Win32 + GDI+ 渲染，启用 Per-Monitor V2 DPI 与纯黑无边框衬底防止高分屏白边，桌面「关于系统」使用 WebView2）忠实复刻的 `WSHub.exe`
+  - [`apps/wshub/`](apps/wshub/)：基于 **Tauri v2**（部署期纯原生 Win32 + GDI+ 渲染，启用 Per-Monitor V2 DPI 与纯黑无边框衬底防止高分屏白边；桌面「关于系统」使用 WebView2，在未预装 WebView2 Runtime 的系统上自动平滑降级为原生 Win32/GDI 视图 `native_about.rs`）忠实复刻的 `WSHub.exe`
   - [`crates/windsys-deploy/`](crates/windsys-deploy/)：原生 Win32 GUI 接管守护 `WindsysTakeover.exe`（解决 Windows 11 26H2+ 部署结束阶段可能卡住不进 OOBE 的问题）
 - 🧠 **面向现代 Win11 与兼容 Win10 的贴心细节**
+  - 自动探测源镜像系统版本、架构与 SKU，新增 `${os}`（`Win10`/`Win11`）、`${osShort}`（`W10`/`W11`）、`${arch}`、`${edition}`、`${editionShort}` 动态模板变量，内置预设输出名、ISO 卷标、多卷名称与主机名前缀均自动适配；
   - 74 项系统调优重组为 9 大语义分组（含安全 `DisablePCA` 组策略且保留 `PcaSvc`、Win10 任务栏「资讯和兴趣」策略、以及类 LTSC 动态识别 Win10/Win11 `ProductVersion`）；检测到 Windows 10 源镜像时自动将仅 Win11 生效的选项置灰折叠并支持悬停说明，同时无损保留原配置值；
   - 支持自定义桌面壁纸（关闭 Spotlight 防止首登覆写）与非锁定自定义锁屏壁纸（WinRT `LockScreen::SetImageFileAsync`，无 `PersonalizationCSP` 锁定）；
   - 智能电源计划 `auto`：台式机 S3 自动启用卓越性能，笔记本 S0ix / AMD 双 CCD X3D 保持平衡；
   - 离线禁用 `Windows Recall`、禁用 `BitLocker` 自动设备加密、双端 `LabConfig` 硬件检查绕过、`OOBE\BypassNRO`、原生 `sudo inline` 模式；
-  - 可选纯注册表 **欧盟 / EEA 区域**开关（仅写 `DeviceRegion`，绝不篡改签名系统文件 `IntegratedServicesRegionPolicySet.json`），启用后支持按需卸载 Edge 本体并严格保留 `EdgeWebView2`。
+  - 可选三态 **欧盟 / EEA 与 Edge 卸载模式**（`关闭` / `仅卸载 Edge 本体（不保留 EEA 权益）` / `完整欧盟 / EEA 合规模式`；仅写纯注册表 `DeviceRegion`，绝不篡改签名系统文件 `IntegratedServicesRegionPolicySet.json`），卸载 Edge 时严格保留 `EdgeWebView2`。
 
 ---
 
@@ -132,7 +133,7 @@
 
 ### 方式 A：下载开箱即用 Release 便携包（推荐）
 
-1. 前往 [UUP dump](https://uupdump.net/) 下载原版 **Windows 11 x64** 镜像（ISO / WIM / ESD 均可）。
+1. 前往 [UUP dump](https://uupdump.net/) 下载原版 **Windows 10 / 11 x64** 镜像（ISO / WIM / ESD 均可）。
 2. 从 GitHub Releases 下载并解压 `Windsys-For-You-<tag>-win-x64.zip`：
    - 根目录直接双击 **`Windsys Studio.exe`**（Release 版采用 MSVC 静态 CRT 与静态 WebView2Loader，无需额外 `WebView2Loader.dll` 或 `VCRUNTIME140.dll`，同目录附带 `windsys-cli.exe`；无需安装 Node.js / Rust）
    - `WSHub.exe` 已内置于 **`runtime/wshub/`**，默认开启，可在第 2 步按需关闭
@@ -168,8 +169,11 @@ sudo powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\Build.ps1 `
 环境要求：**Windows 11 x64**、**Node.js 22 LTS**、**Rust stable**（MSVC 或 MinGW-w64 UCRT）。可先运行 [`scripts/Install-DevToolchain.ps1`](scripts/Install-DevToolchain.ps1) 安装工具链。
 
 ```powershell
-# 编译原生 Rust CLI 引擎
-cargo build --release -p windsys-cli
+# 一键编译并暂存本仓自研运行时产物（windsys-cli.exe / WindsysTakeover.exe / WSHub.exe）
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Build-RuntimeBinaries.ps1
+
+# 或手动分别编译原生 Rust CLI 引擎
+cargo build --release -p windsys-cli -p windsys-deploy
 
 # 编译 Tauri v2 WSHub -> runtime\wshub\
 cd apps\wshub; npm ci; npm run build; npx tauri build --no-bundle
@@ -198,8 +202,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\Pack-WindsysTo
 # 1. Rust 核心工作区单元测试
 cargo test --workspace
 
-# 2. Windsys Studio 后端单元测试（干净克隆未构建 dist/ 亦可直接运行）
-Push-Location apps\windsys-studio\src-tauri; cargo test --lib --no-default-features; Pop-Location
+# 2. 双 Tauri 应用前端单测、构建与默认特性 Rust 单元测试（干净克隆未构建 dist/ 可加 --no-default-features）
+Push-Location apps\windsys-studio; npm ci; npm test; npm run build; Pop-Location
+Push-Location apps\windsys-studio\src-tauri; cargo test --lib; Pop-Location
+Push-Location apps\wshub; npm ci; npm run build; Pop-Location
+Push-Location apps\wshub\src-tauri; cargo test --lib; Pop-Location
 
 # 3. 非管理员双引擎回归测试（PS 5.1 / PS 7，含 CLI 集成、编码与卫生红线检查）
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
@@ -239,7 +246,7 @@ sudo .\windsys-cli.exe test-elevated
 ## ❓ 常见问题
 
 <details>
-<summary><strong>Q1：为什么不直接提供封装好的 Windows 11 镜像下载？</strong></summary>
+<summary><strong>Q1：为什么不直接提供封装好的 Windows 10 / 11 镜像下载？</strong></summary>
 
 出于版权合规、镜像安全与可追溯性考虑，**Windsys For You** 不分发任何微软系统镜像。所有用户都应自行从 [UUP dump](https://uupdump.net/) 或微软官方渠道获取原版镜像，并在本地透明地完成定制构建。
 
