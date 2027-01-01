@@ -47,5 +47,5 @@
 - 涉及目标系统部署链、离线注册表策略或 Win10/Win11 新版本发布前验收时，按 [`docs/guides/VM_E2E_VERIFICATION_GUIDE.md`](docs/guides/VM_E2E_VERIFICATION_GUIDE.md) 执行 VirtualBox 5 阶段全自动端到端实测验收（`Admin`、`NewAccount`、`OSUpdate` 与只读 Hive 审计）。
 
 ## Git 分支与合并约束
-- 日常开发、外部贡献者 PR 与 Dependabot 自动更新一律面向 **`dev`** 分支；严禁直推受 Ruleset `Protect main`（ID `31031281`）保护的 `main` 分支。
+- 日常开发、外部贡献者 PR 与 Dependabot 自动更新一律面向 **`dev`** 分支；严禁直推受 Ruleset `Protect main`（ID `31031281`，必过检查为 `enforce-main-pr-source` 与 `ci-gate`）保护的 `main` 分支。
 - **合并策略**：短期主题/Dependabot 分支合入 `dev` 推荐使用 **Squash Merge**；长期分支 `dev → main` **必须使用 `--no-ff` 真合并 PR**（严禁 `--ff-only` 覆盖或对长期分支使用 Squash Merge，以免丢失共同基点、引发反复冲突或使发版 Tag 与 `main` 脱节），并保持仓库 `delete_branch_on_merge = false`。

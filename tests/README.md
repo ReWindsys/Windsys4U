@@ -18,5 +18,8 @@
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
 pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1
+
+# 仅运行轻量编码/EOL/卫生红线与 SemVer 一致性检查（跨平台兼容，供 CI docs-and-hygiene 常驻使用）
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Workflow.ps1 -HygieneOnly
 ```
 如需实测真实提权 DISM 挂载与离线注册表写入，请参阅 [scripts/Test-ElevatedPipeline.ps1](../scripts/Test-ElevatedPipeline.ps1)（或运行 `sudo .\target\release\windsys-cli.exe test-elevated`）。

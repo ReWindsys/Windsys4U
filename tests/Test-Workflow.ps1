@@ -8,7 +8,8 @@
 #>
 param(
     [switch]$SkipCargoTests,
-    [switch]$SkipNodeTests
+    [switch]$SkipNodeTests,
+    [switch]$HygieneOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -81,7 +82,7 @@ Write-Host "==========================================================" -Foregro
 # 1. Syntax & UTF-8 BOM check on every active .ps1 file
 Write-Host "`n[1] PowerShell Syntax & UTF-8 BOM Checks" -ForegroundColor Yellow
 $psFiles = Get-ChildItem -LiteralPath $RepoRoot -Recurse -Filter '*.ps1' -File | Where-Object {
-    $_.FullName -notmatch '\\(work|downloads|assets|node_modules|target|dist)\\'
+    $_.FullName -notmatch '[\\/](work|downloads|assets|node_modules|target|dist)[\\/]'
 }
 $parseErrors = 0
 $missingBom = 0
@@ -101,7 +102,7 @@ Assert-True ($parseErrors -eq 0) "All $($psFiles.Count) .ps1 files parse cleanly
 Assert-True ($missingBom -eq 0) "All $($psFiles.Count) .ps1 files have UTF-8 BOM" "missing=$missingBom"
 $noBomExts = @('.rs', '.ts', '.tsx', '.yaml', '.yml', '.json', '.toml', '.md', '.css', '.html')
 $textAuditFiles = Get-ChildItem -LiteralPath $RepoRoot -Recurse -File | Where-Object {
-    $_.FullName -notmatch '\\(work|downloads|assets|tools|node_modules|target|dist|\.git|runtime|release_stage)\\' -and
+    $_.FullName -notmatch '[\\/](work|downloads|assets|tools|node_modules|target|dist|\.git|runtime|release_stage)[\\/]' -and
     $noBomExts -contains $_.Extension.ToLowerInvariant()
 }
 $strayBomFiles = @()
@@ -122,6 +123,9 @@ Assert-True ($mixedEolFiles.Count -eq 0) "All $($textAuditFiles.Count) non-.ps1 
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'engine'))) 'Legacy engine/ directory retired cleanly'
 
 # 2. Locate windsys-cli.exe (prefer newer target\release build in dev workspaces)
+$toolsObj = $null
+$cliExe = $null
+if (-not $HygieneOnly) {
 Write-Host "`n[2] Rust Core Engine & CLI Checks" -ForegroundColor Yellow
 $cliCandidates = @(
     (Join-Path $RepoRoot 'target\release\windsys-cli.exe'),
@@ -144,13 +148,16 @@ if ($cliExe) {
     $toolsObj = ($toolsRaw | Select-Object -Last 1) | ConvertFrom-Json
     Assert-True ($toolsObj.rustEngine -eq $true -and $toolsObj.tools.sevenZipPath -ne $null) 'windsys-cli tools reports rustEngine=true and 7-Zip ready'
 }
+} else {
+    Write-Host "`n[2] Rust Core Engine & CLI Checks [SKIP via -HygieneOnly]" -ForegroundColor DarkGray
+}
 
 # 3. Repository hygiene scan (zero banned legacy .NET 3.5 / codename tokens)
 Write-Host "`n[3] NetFx3 & Legacy Codename Hygiene Check" -ForegroundColor Yellow
 $netFxHits = @()
 $codenameHits = @()
 $scanFiles = Get-ChildItem -LiteralPath $RepoRoot -Recurse -File | Where-Object {
-    $_.FullName -notmatch '\\(work|downloads|assets|tools|node_modules|target|dist|\.git|runtime)\\' -and
+    $_.FullName -notmatch '[\\/](work|downloads|assets|tools|node_modules|target|dist|\.git|runtime)[\\/]' -and
     $_.Extension -in @('.ps1', '.yaml', '.yml', '.ts', '.tsx', '.css', '.html', '.rs', '.json', '.md', '.toml') -and
     $_.Name -notin @('Test-Workflow.ps1', 'Init-FromOldEsd.ps1')
 }
@@ -167,6 +174,7 @@ Assert-True ($netFxHits.Count -eq 0) 'Zero NetFx3 references across active repo 
 Assert-True ($codenameHits.Count -eq 0) 'Zero Owari/Oat legacy codenames across active repo files' ($codenameHits -join ', ')
 
 # 4. Runtime directory, WSHub, built-in profiles & original ESD integrity
+if (-not $HygieneOnly) {
 Write-Host "`n[4] Runtime Directory, WSHub, Profiles & Source ESD Audit" -ForegroundColor Yellow
 foreach ($req in @('wtdr\WTDR.exe', 'wtdr\WTDR.Pack.exe', 'wtdr\WindsysTakeover.exe', 'wtdr\Wallpaper.jpg', 'other\Deploying_Helper.exe', 'reg\7zip_ext.reg')) {
     $reqHint = if ($req -eq 'wtdr\WindsysTakeover.exe') { 'Run .\scripts\Build-RuntimeBinaries.ps1' } else { '' }
@@ -710,14 +718,18 @@ if ($SkipNodeTests) {
     }
 }
 
+} else {
+    Write-Host "`n[4]-[9] Runtime, Integration, DryRun & Unit Suites [SKIP via -HygieneOnly]" -ForegroundColor DarkGray
+}
+
 # 10. Subproject structure check
 Write-Host "`n[10] Nested Subproject Artifacts Check" -ForegroundColor Yellow
 Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'Cargo.toml')) 'Root Cargo.toml present'
-Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates\windsys-core\Cargo.toml')) 'crates/windsys-core/Cargo.toml present'
-Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates\windsys-cli\Cargo.toml')) 'crates/windsys-cli/Cargo.toml present'
-Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'apps\windsys-studio\package.json')) 'apps/windsys-studio/package.json present'
-Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'apps\wshub\src-tauri\Cargo.toml')) 'apps/wshub/src-tauri/Cargo.toml present'
-$verScript = Join-Path $RepoRoot 'scripts\Set-AppVersion.ps1'
+Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates/windsys-core/Cargo.toml')) 'crates/windsys-core/Cargo.toml present'
+Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'crates/windsys-cli/Cargo.toml')) 'crates/windsys-cli/Cargo.toml present'
+Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'apps/windsys-studio/package.json')) 'apps/windsys-studio/package.json present'
+Assert-True (Test-Path -LiteralPath (Join-Path $RepoRoot 'apps/wshub/src-tauri/Cargo.toml')) 'apps/wshub/src-tauri/Cargo.toml present'
+$verScript = Join-Path $RepoRoot 'scripts/Set-AppVersion.ps1'
 Assert-True (Test-Path -LiteralPath $verScript -PathType Leaf) 'scripts/Set-AppVersion.ps1 present'
 if (Test-Path -LiteralPath $verScript -PathType Leaf) {
     $prevEapVer = $ErrorActionPreference
