@@ -331,7 +331,7 @@ jobs:
 
       - name: Publish GitHub Release
         if: env.IS_DRY_RUN != 'true'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           name: 'Windsys For You ${{ env.RELEASE_TAG }}'
