@@ -960,6 +960,7 @@ fn apply_ntuser_hive_tweaks(
     pid: u32,
     profile: &Value,
     t: &ResolvedTweaks<'_>,
+    on_log: &mut dyn FnMut(&str),
 ) -> Result<(), String> {
     let guard = OfflineHiveGuard::load(ntuser_hive, &format!("WF_DEFUSER_{pid}"))?;
     let rk = guard.reg_key();
@@ -1028,15 +1029,19 @@ fn apply_ntuser_hive_tweaks(
     }
     // Machine policy HKLM\SOFTWARE\Policies\Microsoft\Dsh\AllowNewsAndInterests=0 already
     // disables and hides Win11 taskbar widgets. Skip redundant offline NTUSER.DAT\...\TaskbarDa
-    // because host Win11 UCPD.sys blocks reg.exe writes to it even on offline hives;
-    // Apply-DesktopOpt.ps1 handles online fallback silently if ever allowed.
-    // For Windows 10, seed News & Interests taskbar view mode = 2 (Turn off) in Default NTUSER.DAT.
+    // because host Win11 UCPD.sys blocks reg.exe writes to it even on offline hives.
+    // For Windows 10, seed News & Interests taskbar view mode = 2 (Turn off) softly: host Win11
+    // UCPD.sys also blocks offline writes to ShellFeedsTaskbarViewMode, while Win10 hosts write
+    // it offline and Windows Feeds\EnableFeeds=0 + Apply-DesktopOpt.ps1 cover the target Win10 OS.
     if t.disable_widgets {
-        set_offline_reg_value(
+        set_offline_reg_value_soft_with_log(
             &format!(r"{rk}\Software\Microsoft\Windows\CurrentVersion\Feeds"),
             "ShellFeedsTaskbarViewMode",
             "REG_DWORD",
             "2",
+            guard.mount_name(),
+            "Win10 News and Interests taskbar view mode",
+            on_log,
         )?;
     }
     if t.disable_pde {
@@ -1470,7 +1475,7 @@ pub fn apply_offline_registry_tweaks_with_log(
     }
     // 4. Default User NTUSER.DAT Hive
     if ntuser_hive.is_file() {
-        apply_ntuser_hive_tweaks(&ntuser_hive, pid, profile, &resolved)?;
+        apply_ntuser_hive_tweaks(&ntuser_hive, pid, profile, &resolved, on_log)?;
     }
 
     Ok(())
