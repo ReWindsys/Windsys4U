@@ -185,6 +185,42 @@ pub fn read_windsys_ini() -> Option<WindsysIni> {
     })
 }
 
+/// Reads `[OOBE_BG] BlackTheme` from `%SystemDrive%\Windsys_Setup\WTDR\WTDR_Config.ini`.
+/// Defaults to `true` (pure black full-screen backdrop) unless explicitly configured as `0`.
+pub fn read_oobe_black_theme() -> bool {
+    let sys_drive = std::env::var_os("SystemDrive")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\"));
+    let cfg_path = sys_drive
+        .join("Windsys_Setup")
+        .join("WTDR")
+        .join("WTDR_Config.ini");
+    let Ok(bytes) = fs::read(cfg_path) else {
+        return true;
+    };
+    let raw = String::from_utf8_lossy(&bytes);
+    let mut in_section = false;
+    for line in raw.lines() {
+        let t = line.trim().trim_start_matches('\u{feff}');
+        if t.is_empty() || t.starts_with(';') || t.starts_with('#') {
+            continue;
+        }
+        if t.starts_with('[') && t.ends_with(']') {
+            in_section = t[1..t.len() - 1].trim().eq_ignore_ascii_case("OOBE_BG");
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        if let Some((k, v)) = t.split_once('=') {
+            if k.trim().eq_ignore_ascii_case("BlackTheme") {
+                return v.trim() != "0";
+            }
+        }
+    }
+    true
+}
+
 #[cfg(windows)]
 unsafe fn reg_read_string(
     hkey: windows_sys::Win32::System::Registry::HKEY,
