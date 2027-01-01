@@ -82,7 +82,7 @@ jobs:
             studio=true
             ps_tests=true
           elif [ -n "${CODE_CHANGED}" ]; then
-            if printf '%s\n' "${CODE_CHANGED}" | grep -qE '^(crates/|apps/wshub/|deploy/|catalog/|profiles/|runtime/|assets/|scripts/|tests/|Build\.ps1$|Update-Packs\.ps1$|Cargo\.(toml|lock)$|\.cargo/|\.gitignore$|\.gitattributes$|apps/windsys-studio/src/features/tweaks/TweaksStep\.tsx$)'; then
+            if printf '%s\n' "${CODE_CHANGED}" | grep -qE '^(crates/|apps/wshub/|deploy/|catalog/|profiles/|runtime/|assets/|scripts/|tests/|Build\.ps1$|Update-Packs\.ps1$|Cargo\.(toml|lock)$|\.cargo/|\.gitignore$|\.gitattributes$|apps/windsys-studio/src/(lib/validation\.ts$|features/tweaks/))'; then
               ps_tests=true
             fi
             if [ "${ps_tests}" = "true" ] || printf '%s\n' "${CODE_CHANGED}" | grep -qE '^(crates/|Cargo\.(toml|lock)$|\.cargo/)'; then
